@@ -13,7 +13,9 @@ interface ShopScreenProps {
 const TABS: { id: ShopCategory; label: string }[] = [
   { id: 'head', label: 'Phụ kiện tóc' },
   { id: 'decor', label: 'Trang trí Spa' },
-  { id: 'skin', label: 'Hiệu ứng đặc biệt' },
+  { id: 'skin', label: 'Hiệu ứng' },
+  { id: 'costume', label: 'Trang phục' },
+  { id: 'skill', label: 'Thẻ kỹ năng' },
 ];
 
 export const ShopScreen: React.FC<ShopScreenProps> = ({
@@ -27,6 +29,8 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
   const isEquipped = (item: ShopItem): boolean => {
     if (item.cat === 'head') return state.equipped.head === item.id;
     if (item.cat === 'skin') return state.equipped.skin === item.id;
+    if (item.cat === 'costume') return state.equipped.costume === item.id;
+    if (item.cat === 'skill') return Boolean(item.skillId && state.equipped.skill === item.skillId);
     return state.equipped.decor.includes(item.id);
   };
 

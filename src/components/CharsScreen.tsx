@@ -124,7 +124,11 @@ export const CharsScreen: React.FC<CharsScreenProps> = ({
                 <div className="text-[13px] font-extrabold text-violet-950 tracking-wide">
                   {char.name}
                 </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">{char.trait}</div>
+                <div className="text-[11px] text-slate-500 mt-0.5">
+                  {state.characterStyle === 'anime2d' && char.animeRoleLabel
+                    ? char.animeRoleLabel
+                    : char.trait}
+                </div>
                 <div className="text-[11px] font-medium text-violet-700 mt-1 leading-snug">
                   {char.pref}
                 </div>

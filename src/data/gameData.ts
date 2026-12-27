@@ -1,10 +1,13 @@
 import {
+  AchievementDef,
   CameraPresetId,
   CharacterData,
   LightingPreset,
   LightingPresetId,
   MoodPreset,
+  RoomChallenge,
   ShopItem,
+  SkillDef,
   SpaStepConfig,
   ToolConfig,
   ToolId,
@@ -36,6 +39,9 @@ export const CHARACTERS: CharacterData[] = [
     portraitTint: '#ffffff',
     pixarPortraitUrl: '/src/assets/images/pixar_mai_portrait_1798388492186.jpg',
     pixarPortraitTint: '#ffffff',
+    animePortraitUrl: '/src/assets/images/anime_magic_portrait_1798389485462.jpg',
+    animePortraitTint: '#ffffff',
+    animeRoleLabel: 'Công chúa phép thuật',
   },
   {
     id: 'minhanh',
@@ -62,6 +68,9 @@ export const CHARACTERS: CharacterData[] = [
     portraitTint: '#ffffff',
     pixarPortraitUrl: '/src/assets/images/pixar_minhanh_portrait_1798388492365.jpg',
     pixarPortraitTint: '#ffffff',
+    animePortraitUrl: '/src/assets/images/anime_maid_portrait_1798389485496.jpg',
+    animePortraitTint: '#ffffff',
+    animeRoleLabel: 'Công chúa hầu gái pastel',
   },
   {
     id: 'linh',
@@ -88,6 +97,9 @@ export const CHARACTERS: CharacterData[] = [
     portraitTint: '#ffffff',
     pixarPortraitUrl: '/src/assets/images/pixar_linh_portrait_1798388489755.jpg',
     pixarPortraitTint: '#ffffff',
+    animePortraitUrl: '/src/assets/images/anime_elf_portrait_1798389485199.jpg',
+    animePortraitTint: '#ffffff',
+    animeRoleLabel: 'Công chúa pháp sư elf',
   },
   {
     id: 'char4',
@@ -114,6 +126,9 @@ export const CHARACTERS: CharacterData[] = [
     portraitTint: '#ffffff',
     pixarPortraitUrl: '/src/assets/images/pixar_trang_portrait_1798388491094.jpg',
     pixarPortraitTint: '#ffffff',
+    animePortraitUrl: '/src/assets/images/anime_gothic_portrait_1798389484970.jpg',
+    animePortraitTint: '#ffffff',
+    animeRoleLabel: 'Công chúa gothic lolita',
   },
   {
     id: 'vy',
@@ -140,6 +155,9 @@ export const CHARACTERS: CharacterData[] = [
     portraitTint: '#ffffff',
     pixarPortraitUrl: '/src/assets/images/pixar_vy_portrait_1798388489739.jpg',
     pixarPortraitTint: '#ffffff',
+    animePortraitUrl: '/src/assets/images/anime_kimono_portrait_1798389485292.jpg',
+    animePortraitTint: '#ffffff',
+    animeRoleLabel: 'Công chúa kimono hồng',
   },
   {
     id: 'ngoc',
@@ -166,6 +184,9 @@ export const CHARACTERS: CharacterData[] = [
     portraitTint: '#ffffff',
     pixarPortraitUrl: '/src/assets/images/pixar_ngoc_portrait_1798388499272.jpg',
     pixarPortraitTint: '#ffffff',
+    animePortraitUrl: '/src/assets/images/anime_idol_portrait_1798389486727.jpg',
+    animePortraitTint: '#ffffff',
+    animeRoleLabel: 'Công chúa thần tượng idol',
   },
   {
     id: 'ha',
@@ -194,6 +215,10 @@ export const CHARACTERS: CharacterData[] = [
     pixarPortraitUrl: '/src/assets/images/pixar_minhanh_portrait_1798388492365.jpg',
     pixarPortraitTint: '#ffe8ee',
     pixarPortraitCssFilter: 'hue-rotate(-14deg) saturate(1.08)',
+    animePortraitUrl: '/src/assets/images/anime_magic_portrait_1798389485462.jpg',
+    animePortraitTint: '#ffebf4',
+    animePortraitCssFilter: 'hue-rotate(-18deg) saturate(1.08)',
+    animeRoleLabel: 'Công chúa sao hồng',
   },
   {
     id: 'phuong',
@@ -222,6 +247,10 @@ export const CHARACTERS: CharacterData[] = [
     pixarPortraitUrl: '/src/assets/images/pixar_trang_portrait_1798388491094.jpg',
     pixarPortraitTint: '#fff0de',
     pixarPortraitCssFilter: 'sepia(0.1) saturate(1.12)',
+    animePortraitUrl: '/src/assets/images/anime_gothic_portrait_1798389484970.jpg',
+    animePortraitTint: '#fff0e6',
+    animePortraitCssFilter: 'hue-rotate(12deg) sepia(0.06) saturate(1.08)',
+    animeRoleLabel: 'Công chúa ren hổ phách',
   },
   {
     id: 'chi',
@@ -250,6 +279,10 @@ export const CHARACTERS: CharacterData[] = [
     pixarPortraitUrl: '/src/assets/images/pixar_linh_portrait_1798388489755.jpg',
     pixarPortraitTint: '#eeeefa',
     pixarPortraitCssFilter: 'contrast(1.04) saturate(0.9)',
+    animePortraitUrl: '/src/assets/images/anime_elf_portrait_1798389485199.jpg',
+    animePortraitTint: '#e6f5ff',
+    animePortraitCssFilter: 'hue-rotate(-28deg) saturate(1.05)',
+    animeRoleLabel: 'Công chúa băng nguyệt elf',
   },
   {
     id: 'an',
@@ -278,6 +311,10 @@ export const CHARACTERS: CharacterData[] = [
     pixarPortraitUrl: '/src/assets/images/pixar_vy_portrait_1798388489739.jpg',
     pixarPortraitTint: '#efe5ff',
     pixarPortraitCssFilter: 'hue-rotate(18deg) saturate(1.14) brightness(1.03)',
+    animePortraitUrl: '/src/assets/images/anime_idol_portrait_1798389486727.jpg',
+    animePortraitTint: '#f3e9ff',
+    animePortraitCssFilter: 'hue-rotate(24deg) saturate(1.12) brightness(1.02)',
+    animeRoleLabel: 'Công chúa idol ngân hà',
   },
 ];
 
@@ -392,6 +429,129 @@ export const SHOP_ITEMS: ShopItem[] = [
     price: 450,
     reqLevel: 5,
   },
+
+  {
+    id: 'cos_sakura',
+    cat: 'costume',
+    icon: '👘',
+    name: 'Áo Choàng Lụa Hoa Đào',
+    desc: 'Trang phục lụa hồng tăng +10% điểm thưởng màn chơi.',
+    price: 240,
+    reqLevel: 2,
+  },
+  {
+    id: 'cos_star',
+    cat: 'costume',
+    icon: '🎀',
+    name: 'Lễ Phục Công Chúa Sao',
+    desc: 'Trang phục pastel viền ánh kim tăng +15% Xu khi xong màn.',
+    price: 380,
+    reqLevel: 3,
+  },
+
+  {
+    id: 'sk_speed',
+    cat: 'skill',
+    icon: '💨',
+    name: 'Thẻ Kỹ Năng: Tăng Tốc',
+    desc: 'Giảm thời gian hồi chiêu Tăng Tốc trong trận 4 người.',
+    price: 160,
+    reqLevel: 1,
+    skillId: 'speed',
+  },
+  {
+    id: 'sk_combo',
+    cat: 'skill',
+    icon: '🔥',
+    name: 'Thẻ Kỹ Năng: Nhân Combo',
+    desc: 'Khuếch đại hệ số combo khi chơi đơn & thi đấu Online.',
+    price: 220,
+    reqLevel: 2,
+    skillId: 'combo',
+  },
+];
+
+export const SKILLS: SkillDef[] = [
+  {
+    id: 'speed',
+    name: 'Tăng tốc',
+    icon: '💨',
+    desc: '+45% tốc độ chăm sóc trong 8 giây',
+    cooldownSec: 16,
+    durationSec: 8,
+    color: 'from-sky-400 to-cyan-500',
+  },
+  {
+    id: 'precision',
+    name: 'Chính xác',
+    icon: '🎯',
+    desc: 'Tự làm sạch thêm 1 tạp chất & ×1.5 điểm mụn (8s)',
+    cooldownSec: 18,
+    durationSec: 8,
+    color: 'from-amber-400 to-orange-500',
+  },
+  {
+    id: 'combo',
+    name: 'Nhân combo',
+    icon: '🔥',
+    desc: 'Nhân đôi hệ số điểm Tingle trong 8 giây',
+    cooldownSec: 22,
+    durationSec: 8,
+    color: 'from-pink-500 to-rose-500',
+  },
+  {
+    id: 'slow',
+    name: 'Làm chậm',
+    icon: '❄️',
+    desc: 'Làm chậm đối thủ dẫn đầu trong 5 giây',
+    cooldownSec: 24,
+    durationSec: 5,
+    color: 'from-indigo-500 to-violet-600',
+  },
+];
+
+export const ROOM_CHALLENGES: RoomChallenge[] = [
+  {
+    id: 'ch_foam',
+    title: 'Thử thách: Sạch bóng bọt xốp',
+    desc: 'Vuốt Sữa rửa mặt đủ 6 lần để nhận thưởng nóng!',
+    targetTool: 'foam',
+    targetCount: 6,
+    bonusCoins: 40,
+  },
+  {
+    id: 'ch_extract',
+    title: 'Thử thách: Bậc thầy gắp mụn',
+    desc: 'Chạm gắp sạch 3 nốt tạp chất trên mặt!',
+    targetTool: 'extract',
+    targetCount: 3,
+    bonusCoins: 55,
+  },
+  {
+    id: 'ch_combo',
+    title: 'Thử thách: Giữ nhịp Combo',
+    desc: 'Đạt chuỗi combo ×4 trở lên trong trận!',
+    targetTool: 'combo',
+    targetCount: 4,
+    bonusCoins: 50,
+  },
+  {
+    id: 'ch_glow',
+    title: 'Thử thách: Đôi môi căng bóng',
+    desc: 'Thoa Son dưỡng bóng đủ 5 lần để tỏa sáng!',
+    targetTool: 'gloss',
+    targetCount: 5,
+    bonusCoins: 45,
+  },
+];
+
+export const ACHIEVEMENTS: AchievementDef[] = [
+  { id: 'first_spa', icon: '✨', title: 'Buổi Spa đầu tiên', desc: 'Hoàn thành 1 màn chăm sóc da.' },
+  { id: 'spa_5', icon: '💆', title: 'Chuyên viên tận tâm', desc: 'Hoàn thành 5 màn Spa.' },
+  { id: 'rich_500', icon: '💰', title: 'Túi xu rủng rỉnh', desc: 'Sở hữu từ 500 Coin trở lên.' },
+  { id: 'collector_3', icon: '🛍️', title: 'Tín đồ thời trang', desc: 'Sở hữu 3 vật phẩm trong kho đồ.' },
+  { id: 'first_win', icon: '🏆', title: 'Nhà vô địch Spa', desc: 'Giành hạng 1 trong trận 4 người.' },
+  { id: 'anime_fan', icon: '🎀', title: 'Mê công chúa Anime', desc: 'Mở khóa từ 4 nhân vật trở lên.' },
 ];
 
 export const TOOLS: ToolConfig[] = [
@@ -467,6 +627,14 @@ export const TOOL_MAP: Record<ToolId, ToolConfig> = TOOLS.reduce(
     return acc;
   },
   {} as Record<ToolId, ToolConfig>
+);
+
+export const SHOP_ITEM_MAP: Record<string, ShopItem> = SHOP_ITEMS.reduce(
+  (acc, item) => {
+    acc[item.id] = item;
+    return acc;
+  },
+  {} as Record<string, ShopItem>
 );
 
 export const SPA_STEPS: SpaStepConfig[] = [
@@ -578,22 +746,22 @@ export const DAILY_REWARDS = [60, 90, 120, 160, 220];
 export const RULES_LIST = [
   {
     num: '1',
-    title: 'Phòng Spa 3D & Camera tự do',
-    desc: 'Kéo chuột ở vùng nền để xoay nhẹ góc nhìn 3D, hoặc chọn nhanh góc Mặt trước, Góc nghiêng, Cận cảnh và Toàn cảnh.',
+    title: '3 Phong cách nhân vật sống động',
+    desc: 'Chọn tự do giữa Chân dung người thật, Công chúa Anime 2D Nhật Bản (6 archetype nguyên bản) và Hoạt hình 3D Pixar — đủ 7 biểu cảm & hiệu ứng spa.',
   },
   {
     num: '2',
     title: 'Quy trình chăm sóc da 4 bước',
-    desc: 'Làm sạch bọt xốp → Gắp sạch tạp chất/mụn nhỏ trên da 3D → Đắp mặt nạ & lăn đá ngọc → Đánh phấn má & son dưỡng bóng.',
+    desc: 'Làm sạch bọt xốp → Gắp sạch tạp chất/mụn nhỏ → Đắp mặt nạ & lăn đá ngọc → Đánh phấn má & son dưỡng bóng để hoàn tất biến hình.',
   },
   {
     num: '3',
-    title: 'Dụng cụ 3D & Âm thanh chân thật',
-    desc: '8 dụng cụ 3D di chuyển trực tiếp theo tay bạn, kết hợp tiếng Pink Noise, tiếng bọt, tiếng pop sạch mụn, mưa nền và chuông thiền.',
+    title: 'Tài khoản, Bảng xếp hạng & Chợ Coin',
+    desc: 'Đăng nhập để lưu bài thật trên đám mây, đua top toàn cục/tuần, xem lịch sử giao dịch Coin và mua bán phụ kiện/trang phục/thẻ kỹ năng với người chơi khác.',
   },
   {
     num: '4',
-    title: 'So sánh Trước / Sau & Trang trí 3D',
-    desc: 'Hoàn tất để kéo thanh so sánh Glow-Up Trước/Sau, nhận sao đánh giá, Xu thưởng và mở khóa phụ kiện 3D hiển thị ngay trên nhân vật.',
+    title: 'Thi đấu Online tối đa 4 người/phòng',
+    desc: 'Tạo mã phòng hoặc vào phòng bạn bè, thêm BOT nếu cần, hoàn thành thử thách bất ngờ và dùng 4 kỹ năng có hồi chiêu để giành hạng nhất!',
   },
 ];

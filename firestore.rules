@@ -7,21 +7,16 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // Core primitives
     function isSignedIn() {
       return request.auth != null;
     }
 
-    function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
     }
 
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
-    }
-
-    function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
     }
 
     function incoming() {
@@ -33,14 +28,12 @@ service cloud.firestore {
     }
 
     function isValidBoundedStringList(lst, maxSize) {
-      return lst is list && lst.size() <= maxSize && (lst.size() == 0 || lst[0] is string);
+      return lst is list && lst.size() <= maxSize;
     }
 
-    function isValidPlayerSave(data) {
+    function isValidPlayerSave(data, userId) {
       return data.ownerId is string
-        && data.ownerId == request.auth.uid
-        && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
-        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == userId
         && data.coins is int && data.coins >= 0 && data.coins <= 10000000
         && data.exp is int && data.exp >= 0 && data.exp <= 100000
         && data.level is int && data.level >= 1 && data.level <= 999
@@ -48,7 +41,6 @@ service cloud.firestore {
         && data.sessionsCompleted is int && data.sessionsCompleted >= 0 && data.sessionsCompleted <= 100000
         && isValidBoundedStringList(data.unlockedChars, 30)
         && data.selectedChar is string && data.selectedChar.size() >= 1 && data.selectedChar.size() <= 40
-        && data.selectedChar.matches('^[a-zA-Z0-9_\\-]+$')
         && data.characterStyle is string && data.characterStyle in ['realistic', 'anime2d', 'pixar3d']
         && isValidBoundedStringList(data.ownedItems, 40)
         && data.equippedHead is string && data.equippedHead.size() <= 40
@@ -62,55 +54,148 @@ service cloud.firestore {
         && data.questSessions is int && data.questSessions >= 0 && data.questSessions <= 100000
         && data.questTouches is int && data.questTouches >= 0 && data.questTouches <= 10000000
         && data.questClaimed is list && data.questClaimed.size() == 3
-        && data.questClaimed[0] is bool
-        && data.questClaimed[1] is bool
-        && data.questClaimed[2] is bool
-        && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
+    // ================= 1. PRIVATE PLAYER SAVES =================
     match /playerSaves/{userId} {
-      // Strictly owner-only single-document access; no list scraping allowed
       allow get: if isValidId(userId) && isOwner(userId);
       allow list: if false;
 
-      allow create: if isVerified()
-        && isValidId(userId)
+      allow create: if isValidId(userId)
         && isOwner(userId)
-        && incoming().keys().hasAll([
-          'ownerId', 'coins', 'exp', 'level', 'totalTingles', 'sessionsCompleted',
-          'unlockedChars', 'selectedChar', 'characterStyle', 'ownedItems',
-          'equippedHead', 'equippedDecor', 'equippedSkin', 'lighting',
-          'bestStars', 'dailyDay', 'dailyClaimed', 'lastDailyDate',
-          'questSessions', 'questTouches', 'questClaimed', 'createdAt', 'updatedAt'
-        ])
-        && incoming().keys().hasOnly([
-          'ownerId', 'coins', 'exp', 'level', 'totalTingles', 'sessionsCompleted',
-          'unlockedChars', 'selectedChar', 'characterStyle', 'ownedItems',
-          'equippedHead', 'equippedDecor', 'equippedSkin', 'lighting',
-          'bestStars', 'dailyDay', 'dailyClaimed', 'lastDailyDate',
-          'questSessions', 'questTouches', 'questClaimed', 'createdAt', 'updatedAt'
-        ])
-        && isValidPlayerSave(incoming())
-        && incoming().createdAt == request.time
+        && isValidPlayerSave(incoming(), userId)
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerified()
-        && isValidId(userId)
+      allow update: if isValidId(userId)
         && isOwner(userId)
-        && isValidPlayerSave(incoming())
+        && isValidPlayerSave(incoming(), userId)
         && incoming().ownerId == existing().ownerId
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'coins', 'exp', 'level', 'totalTingles', 'sessionsCompleted',
-          'unlockedChars', 'selectedChar', 'characterStyle', 'ownedItems',
-          'equippedHead', 'equippedDecor', 'equippedSkin', 'lighting',
-          'bestStars', 'dailyDay', 'dailyClaimed', 'lastDailyDate',
-          'questSessions', 'questTouches', 'questClaimed', 'updatedAt'
-        ]);
+        && incoming().updatedAt == request.time;
 
-      allow delete: if isVerified() && isValidId(userId) && isOwner(userId);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // Immutable coin transaction ledger
+      match /transactions/{txId} {
+        allow get, list: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId)
+          && isOwner(userId)
+          && incoming().ownerId == userId
+          && incoming().type in ['earn', 'spend', 'market_buy', 'market_sell', 'multiplayer']
+          && incoming().amount is int
+          && incoming().balanceAfter is int && incoming().balanceAfter >= 0
+          && incoming().reason is string && incoming().reason.size() <= 120;
+        allow update, delete: if false;
+      }
+    }
+
+    // ================= 2. PUBLIC REAL LEADERBOARD =================
+    match /leaderboard/{userId} {
+      // Non-PII public rankings readable by everyone
+      allow get, list: if true;
+
+      allow create, update: if isValidId(userId)
+        && isOwner(userId)
+        && incoming().userId == userId
+        && incoming().displayName is string && incoming().displayName.size() <= 40
+        && incoming().level is int && incoming().level >= 1 && incoming().level <= 999
+        && incoming().totalTingles is int && incoming().totalTingles >= 0 && incoming().totalTingles <= 100000000
+        && incoming().wins is int && incoming().wins >= 0 && incoming().wins <= 100000
+        && incoming().matchesPlayed is int && incoming().matchesPlayed >= 0 && incoming().matchesPlayed <= 100000
+        && incoming().weeklyScore is int && incoming().weeklyScore >= 0 && incoming().weeklyScore <= 100000000;
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    // ================= 3. TRANSACTIONAL PLAYER MARKETPLACE =================
+    match /marketListings/{listingId} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && incoming().sellerId == request.auth.uid
+        && incoming().itemId is string && incoming().itemId.size() >= 1 && incoming().itemId.size() <= 40
+        && incoming().price is int && incoming().price >= 10 && incoming().price <= 50000
+        && incoming().status == 'active'
+        && incoming().buyerId == ''
+        && incoming().sellerClaimed == false;
+
+      allow update: if isSignedIn()
+        && incoming().sellerId == existing().sellerId
+        && incoming().itemId == existing().itemId
+        && incoming().price == existing().price
+        && (
+          // Seller cancels active listing
+          (existing().sellerId == request.auth.uid
+            && existing().status == 'active'
+            && incoming().status == 'cancelled')
+          ||
+          // Another player buys active listing
+          (existing().status == 'active'
+            && existing().sellerId != request.auth.uid
+            && incoming().status == 'sold'
+            && incoming().buyerId == request.auth.uid
+            && incoming().sellerClaimed == false)
+          ||
+          // Seller claims escrow coin payout once sold
+          (existing().sellerId == request.auth.uid
+            && existing().status == 'sold'
+            && existing().sellerClaimed == false
+            && incoming().status == 'sold'
+            && incoming().sellerClaimed == true)
+        );
+
+      allow delete: if false;
+    }
+
+    // ================= 4. REAL-TIME 4-PLAYER SPA ROOMS =================
+    match /rooms/{roomCode} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && roomCode.size() >= 4 && roomCode.size() <= 8
+        && incoming().roomCode == roomCode
+        && incoming().hostId == request.auth.uid
+        && incoming().status == 'lobby';
+
+      allow update: if isSignedIn()
+        && incoming().roomCode == existing().roomCode
+        && incoming().hostId == existing().hostId
+        && incoming().status in ['lobby', 'playing', 'finished']
+        && (
+          existing().hostId == request.auth.uid
+          || incoming().status == 'finished'
+        );
+
+      allow delete: if isSignedIn() && existing().hostId == request.auth.uid;
+
+      match /members/{memberId} {
+        allow get, list: if isSignedIn();
+
+        allow create, update: if isSignedIn()
+          && (
+            memberId == request.auth.uid
+            || (memberId.matches('^bot_[1-3]$')
+                && get(/databases/$(database)/documents/rooms/$(roomCode)).data.hostId == request.auth.uid)
+          )
+          && incoming().progress is number && incoming().progress >= 0 && incoming().progress <= 100
+          && incoming().score is number && incoming().score >= 0 && incoming().score <= 1000000;
+
+        allow delete: if isSignedIn()
+          && (
+            memberId == request.auth.uid
+            || (memberId.matches('^bot_[1-3]$')
+                && get(/databases/$(database)/documents/rooms/$(roomCode)).data.hostId == request.auth.uid)
+          );
+      }
+
+      match /effects/{effectId} {
+        allow get, list: if isSignedIn();
+        allow create: if isSignedIn()
+          && incoming().fromId == request.auth.uid
+          && incoming().skillId in ['speed', 'precision', 'combo', 'slow']
+          && incoming().durationMs is int && incoming().durationMs >= 1000 && incoming().durationMs <= 15000;
+        allow update, delete: if false;
+      }
     }
   }
 }

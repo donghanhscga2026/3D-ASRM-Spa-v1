@@ -1,6 +1,7 @@
-import { GameState } from '../types/game';
+import { CoinTransaction, GameState } from '../types/game';
 
 const SAVE_KEY = 'asmr_spa_save_v6';
+const TX_KEY = 'asmr_spa_tx_local_v1';
 
 export function getTodayKey(): string {
   const d = new Date();
@@ -10,12 +11,26 @@ export function getTodayKey(): string {
   return `${y}-${m}-${day}`;
 }
 
+export function getCurrentWeekKey(): string {
+  const d = new Date();
+  const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const dayNum = date.getUTCDay() || 7;
+  date.setUTCDate(date.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil((((date.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
+  return `${date.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+}
+
 export const DEFAULT_STATE: GameState = {
   coins: 250,
   exp: 0,
   level: 1,
   totalTingles: 0,
   sessionsCompleted: 0,
+  wins: 0,
+  matchesPlayed: 0,
+  weeklyScore: 0,
+  weeklyKey: getCurrentWeekKey(),
   unlockedChars: ['mai', 'minhanh'],
   selectedChar: 'mai',
   characterStyle: 'realistic',
@@ -24,7 +39,10 @@ export const DEFAULT_STATE: GameState = {
     head: null,
     decor: ['dec_lights'],
     skin: null,
+    costume: null,
+    skill: null,
   },
+  achievements: [],
   lighting: 'dawn',
   bestStars: 0,
   dailyDay: 1,
@@ -35,6 +53,7 @@ export const DEFAULT_STATE: GameState = {
     touches: 0,
     claimed: [false, false, false],
   },
+  displayName: 'Khách Spa',
 };
 
 export function expNeededFor(lv: number): number {
@@ -47,9 +66,19 @@ export function loadState(): GameState {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return base;
     const parsed = JSON.parse(raw) as Partial<GameState>;
+    const currentWeek = getCurrentWeekKey();
     const merged: GameState = {
       ...base,
       ...parsed,
+      coins: typeof parsed.coins === 'number' && parsed.coins >= 0 ? Math.round(parsed.coins) : base.coins,
+      wins: typeof parsed.wins === 'number' ? parsed.wins : 0,
+      matchesPlayed: typeof parsed.matchesPlayed === 'number' ? parsed.matchesPlayed : 0,
+      weeklyScore:
+        parsed.weeklyKey === currentWeek && typeof parsed.weeklyScore === 'number'
+          ? parsed.weeklyScore
+          : 0,
+      weeklyKey: currentWeek,
+      achievements: Array.isArray(parsed.achievements) ? parsed.achievements : [],
       unlockedChars: Array.isArray(parsed.unlockedChars)
         ? parsed.unlockedChars
         : base.unlockedChars,
@@ -64,6 +93,8 @@ export function loadState(): GameState {
         head: parsed.equipped?.head ?? null,
         decor: Array.isArray(parsed.equipped?.decor) ? parsed.equipped.decor : [],
         skin: parsed.equipped?.skin ?? null,
+        costume: parsed.equipped?.costume ?? null,
+        skill: parsed.equipped?.skill ?? null,
       },
       lighting:
         parsed.lighting === 'dawn' ||
@@ -80,6 +111,9 @@ export function loadState(): GameState {
             ? [...parsed.quests.claimed, false, false, false].slice(0, 3)
             : [false, false, false],
       },
+      displayName: typeof parsed.displayName === 'string' && parsed.displayName.trim()
+        ? parsed.displayName.trim().slice(0, 32)
+        : 'Khách Spa',
     };
 
     const today = getTodayKey();
@@ -100,4 +134,26 @@ export function saveState(state: GameState): void {
   } catch {
     // Ignore storage quota or private mode failures
   }
+}
+
+export function loadLocalTransactions(): CoinTransaction[] {
+  try {
+    const raw = localStorage.getItem(TX_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.slice(0, 40) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function appendLocalTransaction(tx: CoinTransaction): CoinTransaction[] {
+  const existing = loadLocalTransactions();
+  const next = [tx, ...existing].slice(0, 40);
+  try {
+    localStorage.setItem(TX_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage error
+  }
+  return next;
 }

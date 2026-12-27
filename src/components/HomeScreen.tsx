@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, ShoppingBag, BookOpen, Gift, Trophy, Check } from 'lucide-react';
+import { Play, ShoppingBag, Gift, Trophy, Check, Users, Store } from 'lucide-react';
 import { DAILY_REWARDS } from '../data/gameData';
 import { CharacterData, GameState, QuestDef, ScreenId } from '../types/game';
 import { CharacterAvatar } from './CharacterAvatar';
@@ -74,30 +74,46 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-2.5">
             <button
               type="button"
               onClick={onStartQuick}
-              className="sm:col-span-2 inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-pink-500 to-violet-500 px-7 py-3.5 text-base font-bold text-white shadow-[0_8px_22px_rgba(139,92,246,0.32)] hover:-translate-y-0.5 hover:shadow-[0_12px_28px_rgba(139,92,246,0.4)] active:translate-y-0 transition-all cursor-pointer whitespace-nowrap"
+              className="col-span-2 inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-pink-500 to-violet-500 px-7 py-3.5 text-base font-bold text-white shadow-[0_8px_22px_rgba(139,92,246,0.32)] hover:-translate-y-0.5 hover:shadow-[0_12px_28px_rgba(139,92,246,0.4)] active:translate-y-0 transition-all cursor-pointer whitespace-nowrap"
             >
               <Play className="h-4.5 w-4.5 fill-current" />
-              Bắt đầu chơi
+              Chơi đơn Spa 3D
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('multiplayer')}
+              className="col-span-2 inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-rose-400 to-amber-400 px-6 py-2.5 text-sm font-bold text-white shadow-[0_6px_18px_rgba(244,63,94,0.25)] hover:-translate-y-0.5 transition-all cursor-pointer whitespace-nowrap"
+            >
+              <Users className="h-4 w-4" />
+              Đấu 4 người online
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('market')}
+              className="inline-flex items-center justify-center gap-1.5 rounded-full border border-purple-200 bg-white px-4 py-2 text-xs md:text-sm font-semibold text-violet-900 shadow-sm hover:bg-purple-50 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Store className="h-4 w-4 text-emerald-500" />
+              Chợ trao đổi
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('leaderboard')}
+              className="inline-flex items-center justify-center gap-1.5 rounded-full border border-purple-200 bg-white px-4 py-2 text-xs md:text-sm font-semibold text-violet-900 shadow-sm hover:bg-purple-50 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Trophy className="h-4 w-4 text-amber-500" />
+              Bảng đua top
             </button>
             <button
               type="button"
               onClick={() => onNavigate('shop')}
-              className="inline-flex items-center justify-center gap-2 rounded-full border border-purple-200 bg-white px-5 py-2.5 text-sm font-semibold text-violet-900 shadow-sm hover:bg-purple-50 transition-colors cursor-pointer whitespace-nowrap"
+              className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-full border border-purple-200 bg-purple-50/70 px-4 py-2 text-xs font-semibold text-violet-900 hover:bg-purple-100/80 transition-colors cursor-pointer whitespace-nowrap"
             >
-              <ShoppingBag className="h-4 w-4 text-pink-500" />
-              Cửa hàng phụ kiện
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('rules')}
-              className="inline-flex items-center justify-center gap-2 rounded-full border border-purple-200 bg-white px-5 py-2.5 text-sm font-semibold text-violet-900 shadow-sm hover:bg-purple-50 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <BookOpen className="h-4 w-4 text-violet-500" />
-              Luật chơi
+              <ShoppingBag className="h-3.5 w-3.5 text-pink-500" />
+              Cửa hàng phụ kiện & trang phục
             </button>
           </div>
         </div>

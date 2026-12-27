@@ -1,4 +1,12 @@
-export type ScreenId = 'home' | 'rules' | 'chars' | 'shop' | 'game';
+export type ScreenId =
+  | 'home'
+  | 'rules'
+  | 'chars'
+  | 'shop'
+  | 'market'
+  | 'leaderboard'
+  | 'multiplayer'
+  | 'game';
 
 export type MoodId =
   | 'idle'
@@ -19,7 +27,9 @@ export type ToolId =
   | 'brush'
   | 'gloss';
 
-export type ShopCategory = 'head' | 'decor' | 'skin';
+export type ShopCategory = 'head' | 'decor' | 'skin' | 'costume' | 'skill';
+
+export type SkillCardId = 'speed' | 'precision' | 'combo' | 'slow';
 
 export type HairStyle = 'soft' | 'bob' | 'side' | 'wave' | 'twin';
 
@@ -68,6 +78,10 @@ export interface CharacterData {
   pixarPortraitUrl: string;
   pixarPortraitTint?: string;
   pixarPortraitCssFilter?: string;
+  animePortraitUrl: string;
+  animePortraitTint?: string;
+  animePortraitCssFilter?: string;
+  animeRoleLabel: string;
 }
 
 export interface ShopItem {
@@ -78,6 +92,24 @@ export interface ShopItem {
   desc: string;
   price: number;
   reqLevel: number;
+  skillId?: SkillCardId;
+}
+
+export interface SkillDef {
+  id: SkillCardId;
+  name: string;
+  icon: string;
+  desc: string;
+  cooldownSec: number;
+  durationSec: number;
+  color: string;
+}
+
+export interface AchievementDef {
+  id: string;
+  icon: string;
+  title: string;
+  desc: string;
 }
 
 export interface ToolConfig {
@@ -118,6 +150,10 @@ export interface GameState {
   level: number;
   totalTingles: number;
   sessionsCompleted: number;
+  wins: number;
+  matchesPlayed: number;
+  weeklyScore: number;
+  weeklyKey: string;
   unlockedChars: string[];
   selectedChar: string;
   characterStyle: CharacterStyle;
@@ -126,7 +162,10 @@ export interface GameState {
     head: string | null;
     decor: string[];
     skin: string | null;
+    costume: string | null;
+    skill: SkillCardId | null;
   };
+  achievements: string[];
   lighting: LightingPresetId;
   bestStars: number;
   dailyDay: number;
@@ -137,6 +176,92 @@ export interface GameState {
     touches: number;
     claimed: boolean[];
   };
+  displayName?: string;
+}
+
+export interface CoinTransaction {
+  id: string;
+  type: 'earn' | 'spend' | 'market_buy' | 'market_sell' | 'multiplayer';
+  amount: number;
+  balanceAfter: number;
+  reason: string;
+  createdAt: number;
+}
+
+export interface LeaderboardEntry {
+  userId: string;
+  displayName: string;
+  avatarUrl: string;
+  level: number;
+  totalTingles: number;
+  wins: number;
+  matchesPlayed: number;
+  weeklyScore: number;
+  weeklyKey: string;
+  isSample?: boolean;
+}
+
+export interface MarketListing {
+  id: string;
+  sellerId: string;
+  sellerName: string;
+  itemId: string;
+  price: number;
+  status: 'active' | 'sold' | 'cancelled';
+  buyerId: string;
+  sellerClaimed: boolean;
+  createdAt: number;
+}
+
+export interface RoomChallenge {
+  id: string;
+  title: string;
+  desc: string;
+  targetTool: ToolId | 'extract' | 'combo';
+  targetCount: number;
+  bonusCoins: number;
+}
+
+export interface RoomDoc {
+  roomCode: string;
+  hostId: string;
+  status: 'lobby' | 'playing' | 'finished';
+  challenge: RoomChallenge;
+  matchDurationSec: number;
+  startedAtMs: number;
+  endsAtMs: number;
+  rematchCount: number;
+  updatedAtMs: number;
+}
+
+export interface RoomMember {
+  memberId: string;
+  displayName: string;
+  avatarUrl: string;
+  charId: string;
+  charStyle: CharacterStyle;
+  isBot: boolean;
+  ready: boolean;
+  progress: number;
+  score: number;
+  combo: number;
+  spotsCleared: number;
+  mood: MoodId;
+  activeTool: ToolId;
+  slowedUntilMs: number;
+  lastHeartbeatMs: number;
+  finishedAtMs: number;
+  rank: number;
+}
+
+export interface RoomEffect {
+  id: string;
+  fromId: string;
+  fromName: string;
+  targetId: string;
+  skillId: SkillCardId;
+  durationMs: number;
+  createdAtMs: number;
 }
 
 export interface QuestDef {

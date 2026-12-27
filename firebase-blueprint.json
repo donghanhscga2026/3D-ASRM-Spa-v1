@@ -2,148 +2,111 @@
   "entities": {
     "PlayerSave": {
       "title": "PlayerSave",
-      "description": "Cloud-synced player progress, unlocked characters, style preference, equipped items, daily check-in, and quest counters for ASMR Spa 3D.",
+      "description": "Cloud-synced player progress, profile, coin balance, wins, unlocked characters, style preference, equipped items, achievements, and quest counters.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "description": "Firebase Auth UID owning this save document.",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "coins": {
-          "type": "integer",
-          "description": "Current player coin balance."
-        },
-        "exp": {
-          "type": "integer",
-          "description": "Experience points within the current level."
-        },
-        "level": {
-          "type": "integer",
-          "description": "Current player level."
-        },
-        "totalTingles": {
-          "type": "integer",
-          "description": "Cumulative ASMR tingle score."
-        },
-        "sessionsCompleted": {
-          "type": "integer",
-          "description": "Total completed spa sessions."
-        },
-        "unlockedChars": {
-          "type": "array",
-          "description": "IDs of unlocked characters (bounded to max 30 entries)."
-        },
-        "selectedChar": {
-          "type": "string",
-          "description": "Currently selected character ID.",
-          "maxLength": 40,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "characterStyle": {
-          "type": "string",
-          "description": "Active character art style.",
-          "enum": ["realistic", "anime2d", "pixar3d"],
-          "maxLength": 20
-        },
-        "ownedItems": {
-          "type": "array",
-          "description": "IDs of purchased shop items (bounded to max 40 entries)."
-        },
-        "equippedHead": {
-          "type": "string",
-          "description": "Equipped head accessory ID or empty string.",
-          "maxLength": 40
-        },
-        "equippedDecor": {
-          "type": "array",
-          "description": "Equipped decor item IDs (bounded to max 20 entries)."
-        },
-        "equippedSkin": {
-          "type": "string",
-          "description": "Equipped particle skin ID or empty string.",
-          "maxLength": 40
-        },
-        "lighting": {
-          "type": "string",
-          "description": "Selected spa lighting preset.",
-          "enum": ["dawn", "sunset", "lavender"],
-          "maxLength": 20
-        },
-        "bestStars": {
-          "type": "integer",
-          "description": "Highest star rating earned (0..3)."
-        },
-        "dailyDay": {
-          "type": "integer",
-          "description": "Current daily check-in streak day (1..5)."
-        },
-        "dailyClaimed": {
-          "type": "boolean",
-          "description": "Whether today's daily reward has been claimed."
-        },
-        "lastDailyDate": {
-          "type": "string",
-          "description": "ISO date string YYYY-MM-DD or empty string.",
-          "maxLength": 20
-        },
-        "questSessions": {
-          "type": "integer",
-          "description": "Quest progress counter for completed sessions."
-        },
-        "questTouches": {
-          "type": "integer",
-          "description": "Quest progress counter for stroke interactions."
-        },
-        "questClaimed": {
-          "type": "array",
-          "description": "Fixed-length 3 boolean array indicating claimed quests."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when the save document was first created."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when the save document was last updated."
-        }
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 40 },
+        "coins": { "type": "integer" },
+        "exp": { "type": "integer" },
+        "level": { "type": "integer" },
+        "totalTingles": { "type": "integer" },
+        "sessionsCompleted": { "type": "integer" },
+        "wins": { "type": "integer" },
+        "matchesPlayed": { "type": "integer" },
+        "weeklyScore": { "type": "integer" },
+        "weeklyKey": { "type": "string", "maxLength": 16 },
+        "unlockedChars": { "type": "array" },
+        "selectedChar": { "type": "string", "maxLength": 40 },
+        "characterStyle": { "type": "string", "enum": ["realistic", "anime2d", "pixar3d"] },
+        "ownedItems": { "type": "array" },
+        "equippedHead": { "type": "string", "maxLength": 40 },
+        "equippedDecor": { "type": "array" },
+        "equippedSkin": { "type": "string", "maxLength": 40 },
+        "equippedCostume": { "type": "string", "maxLength": 40 },
+        "equippedSkill": { "type": "string", "maxLength": 40 },
+        "achievements": { "type": "array" },
+        "lighting": { "type": "string", "enum": ["dawn", "sunset", "lavender"] },
+        "bestStars": { "type": "integer" },
+        "dailyDay": { "type": "integer" },
+        "dailyClaimed": { "type": "boolean" },
+        "lastDailyDate": { "type": "string", "maxLength": 20 },
+        "questSessions": { "type": "integer" },
+        "questTouches": { "type": "integer" },
+        "questClaimed": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": [
-        "ownerId",
-        "coins",
-        "exp",
-        "level",
-        "totalTingles",
-        "sessionsCompleted",
-        "unlockedChars",
-        "selectedChar",
-        "characterStyle",
-        "ownedItems",
-        "equippedHead",
-        "equippedDecor",
-        "equippedSkin",
-        "lighting",
-        "bestStars",
-        "dailyDay",
-        "dailyClaimed",
-        "lastDailyDate",
-        "questSessions",
-        "questTouches",
-        "questClaimed",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["ownerId", "coins", "level", "characterStyle", "updatedAt"]
+    },
+    "CoinTransaction": {
+      "title": "CoinTransaction",
+      "description": "Immutable owner-scoped coin ledger entry.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "type": { "type": "string", "enum": ["earn", "spend", "market_buy", "market_sell", "multiplayer"] },
+        "amount": { "type": "integer" },
+        "balanceAfter": { "type": "integer" },
+        "reason": { "type": "string", "maxLength": 120 },
+        "createdAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "type", "amount", "balanceAfter", "reason", "createdAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public non-PII player ranking document.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string", "maxLength": 40 },
+        "avatarUrl": { "type": "string", "maxLength": 300 },
+        "level": { "type": "integer" },
+        "totalTingles": { "type": "integer" },
+        "wins": { "type": "integer" },
+        "matchesPlayed": { "type": "integer" },
+        "weeklyScore": { "type": "integer" },
+        "weeklyKey": { "type": "string", "maxLength": 16 }
+      },
+      "required": ["userId", "displayName", "level", "totalTingles"]
+    },
+    "MarketListing": {
+      "title": "MarketListing",
+      "description": "Player-to-player marketplace listing with atomic escrow payout.",
+      "type": "object",
+      "properties": {
+        "sellerId": { "type": "string" },
+        "sellerName": { "type": "string", "maxLength": 40 },
+        "itemId": { "type": "string", "maxLength": 40 },
+        "price": { "type": "integer" },
+        "status": { "type": "string", "enum": ["active", "sold", "cancelled"] },
+        "buyerId": { "type": "string" },
+        "sellerClaimed": { "type": "boolean" },
+        "createdAtMs": { "type": "integer" }
+      },
+      "required": ["sellerId", "itemId", "price", "status", "sellerClaimed"]
+    },
+    "MultiplayerRoom": {
+      "title": "MultiplayerRoom",
+      "description": "Real-time 4-player online spa competition room.",
+      "type": "object",
+      "properties": {
+        "roomCode": { "type": "string" },
+        "hostId": { "type": "string" },
+        "status": { "type": "string", "enum": ["lobby", "playing", "finished"] },
+        "matchDurationSec": { "type": "integer" }
+      },
+      "required": ["roomCode", "hostId", "status"]
     }
   },
   "firestore": {
-    "/playerSaves/{userId}": {
-      "schema": {
-        "$ref": "#/entities/PlayerSave"
-      },
-      "description": "Stores one private, owner-only save document per authenticated player."
-    }
+    "/playerSaves/{userId}": { "schema": { "$ref": "#/entities/PlayerSave" } },
+    "/playerSaves/{userId}/transactions/{txId}": { "schema": { "$ref": "#/entities/CoinTransaction" } },
+    "/leaderboard/{userId}": { "schema": { "$ref": "#/entities/LeaderboardEntry" } },
+    "/marketListings/{listingId}": { "schema": { "$ref": "#/entities/MarketListing" } },
+    "/rooms/{roomCode}": { "schema": { "$ref": "#/entities/MultiplayerRoom" } },
+    "/rooms/{roomCode}/members/{memberId}": { "schema": { "type": "object" } },
+    "/rooms/{roomCode}/effects/{effectId}": { "schema": { "type": "object" } }
   }
 }
