@@ -137,23 +137,16 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
     setBusyId(sellItemId);
     setErrorMsg(null);
     try {
-      await createMarketListing(
+      const { nextOwned, nextEquipped } = await createMarketListing(
         userUid,
         state.displayName || userDisplayName || 'Người chơi Spa',
         sellItemId,
         numericPrice
       );
-      const nextOwned = state.ownedItems.filter((x) => x !== sellItemId);
       onSyncFromMarket(
         {
           ownedItems: nextOwned,
-          equipped: {
-            head: state.equipped.head === sellItemId ? null : state.equipped.head,
-            skin: state.equipped.skin === sellItemId ? null : state.equipped.skin,
-            costume: state.equipped.costume === sellItemId ? null : state.equipped.costume,
-            skill: state.equipped.skill,
-            decor: state.equipped.decor.filter((d) => d !== sellItemId),
-          },
+          equipped: nextEquipped,
         },
         `Đã đăng bán vật phẩm giá ${numericPrice} Coin!`
       );

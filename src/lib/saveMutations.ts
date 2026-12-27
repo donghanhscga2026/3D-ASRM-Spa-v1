@@ -1,0 +1,516 @@
+import {
+  CoinTransaction,
+  GameState,
+  ShopItem,
+  SkillCardId,
+} from '../types/game';
+import { expNeededFor, getCurrentWeekKey, getTodayKey } from './storage';
+
+export interface MutationResult {
+  state: GameState;
+  patch: Record<string, unknown>;
+  tx?: Omit<CoinTransaction, 'id' | 'createdAt'>;
+  meta?: {
+    alreadyApplied?: boolean;
+    leveledUp?: boolean;
+    coinsDelta?: number;
+    expDelta?: number;
+    tinglesDelta?: number;
+    stars?: number;
+    spotsCleared?: number;
+  };
+}
+
+export function clampInt(val: number, min: number, max: number): number {
+  if (!Number.isFinite(val)) return min;
+  return Math.max(min, Math.min(max, Math.round(val)));
+}
+
+export function evaluateAchievements(next: GameState): string[] {
+  const set = new Set(next.achievements || []);
+  if (next.sessionsCompleted >= 1) set.add('first_spa');
+  if (next.sessionsCompleted >= 5) set.add('spa_5');
+  if (next.coins >= 500) set.add('rich_500');
+  if (next.ownedItems.length >= 3) set.add('collector_3');
+  if (next.wins >= 1) set.add('first_win');
+  if (next.characterStyle === 'anime2d') set.add('anime_fan');
+  return Array.from(set).slice(0, 30);
+}
+
+function advanceExpAndLevel(
+  curExp: number,
+  curLevel: number,
+  gainExp: number
+): { exp: number; level: number; leveledUp: boolean } {
+  let nextExp = Math.max(0, Math.round(curExp)) + Math.max(0, Math.round(gainExp));
+  let nextLevel = Math.max(1, Math.round(curLevel));
+  let leveledUp = false;
+  while (nextExp >= expNeededFor(nextLevel) && nextLevel < 999) {
+    nextExp -= expNeededFor(nextLevel);
+    nextLevel += 1;
+    leveledUp = true;
+  }
+  return { exp: clampInt(nextExp, 0, 100000), level: clampInt(nextLevel, 1, 999), leveledUp };
+}
+
+/**
+ * Compute daily reward atomically against server state.
+ */
+export function computeDailyRewardMutation(
+  server: GameState,
+  dailyRewards: number[],
+  todayKey = getTodayKey()
+): MutationResult {
+  let day = clampInt(server.dailyDay, 1, 5);
+  let claimed = Boolean(server.dailyClaimed);
+
+  if (server.lastDailyDate && server.lastDailyDate !== todayKey && claimed) {
+    day = (day % 5) + 1;
+    claimed = false;
+  }
+
+  if (claimed && server.lastDailyDate === todayKey) {
+    return {
+      state: server,
+      patch: {},
+      meta: { alreadyApplied: true, coinsDelta: 0 },
+    };
+  }
+
+  const reward = Math.max(0, Math.round(dailyRewards[(day - 1) % dailyRewards.length] || 0));
+  const nextCoins = clampInt(server.coins + reward, 0, 10000000);
+  const nextState: GameState = {
+    ...server,
+    coins: nextCoins,
+    dailyDay: day,
+    dailyClaimed: true,
+    lastDailyDate: todayKey,
+  };
+  nextState.achievements = evaluateAchievements(nextState);
+
+  return {
+    state: nextState,
+    patch: {
+      coins: nextCoins,
+      dailyDay: day,
+      dailyClaimed: true,
+      lastDailyDate: todayKey,
+      achievements: nextState.achievements,
+    },
+    tx: {
+      type: 'earn',
+      amount: reward,
+      balanceAfter: nextCoins,
+      reason: `Điểm danh ngày ${day}`,
+    },
+    meta: { coinsDelta: reward },
+  };
+}
+
+/**
+ * Compute quest claim atomically against server state.
+ */
+export function computeQuestClaimMutation(
+  server: GameState,
+  idx: number,
+  target: number,
+  currentProgress: number,
+  reward: number
+): MutationResult {
+  if (idx < 0 || idx > 2) {
+    throw new Error('Nhiệm vụ không hợp lệ.');
+  }
+  if (server.quests.claimed[idx]) {
+    return {
+      state: server,
+      patch: {},
+      meta: { alreadyApplied: true, coinsDelta: 0 },
+    };
+  }
+  if (currentProgress < target) {
+    throw new Error('Bạn chưa hoàn thành mục tiêu nhiệm vụ này.');
+  }
+
+  const cleanReward = Math.max(0, Math.round(reward));
+  const nextCoins = clampInt(server.coins + cleanReward, 0, 10000000);
+  const nextClaimed: [boolean, boolean, boolean] = [
+    Boolean(server.quests.claimed[0]),
+    Boolean(server.quests.claimed[1]),
+    Boolean(server.quests.claimed[2]),
+  ];
+  nextClaimed[idx] = true;
+
+  const nextState: GameState = {
+    ...server,
+    coins: nextCoins,
+    quests: {
+      ...server.quests,
+      claimed: nextClaimed,
+    },
+  };
+  nextState.achievements = evaluateAchievements(nextState);
+
+  return {
+    state: nextState,
+    patch: {
+      coins: nextCoins,
+      questClaimed: nextClaimed,
+      achievements: nextState.achievements,
+    },
+    tx: {
+      type: 'earn',
+      amount: cleanReward,
+      balanceAfter: nextCoins,
+      reason: `Hoàn thành nhiệm vụ #${idx + 1}`,
+    },
+    meta: { coinsDelta: cleanReward },
+  };
+}
+
+/**
+ * Compute character unlock atomically against server state.
+ */
+export function computeUnlockCharMutation(
+  server: GameState,
+  charId: string,
+  charName: string,
+  price: number
+): MutationResult {
+  if (server.unlockedChars.includes(charId)) {
+    return {
+      state: { ...server, selectedChar: charId },
+      patch: { selectedChar: charId },
+      meta: { alreadyApplied: true, coinsDelta: 0 },
+    };
+  }
+
+  const cleanPrice = Math.max(0, Math.round(price));
+  if (server.coins < cleanPrice) {
+    throw new Error(`Chưa đủ Coin! Cần ${cleanPrice} Coin (hiện có ${server.coins}).`);
+  }
+
+  const nextCoins = clampInt(server.coins - cleanPrice, 0, 10000000);
+  const nextUnlocked = Array.from(new Set([...server.unlockedChars, charId])).slice(0, 30);
+  const nextState: GameState = {
+    ...server,
+    coins: nextCoins,
+    unlockedChars: nextUnlocked,
+    selectedChar: charId,
+  };
+
+  return {
+    state: nextState,
+    patch: {
+      coins: nextCoins,
+      unlockedChars: nextUnlocked,
+      selectedChar: charId,
+    },
+    tx: {
+      type: 'spend',
+      amount: -cleanPrice,
+      balanceAfter: nextCoins,
+      reason: `Mở khóa nhân vật ${charName}`,
+    },
+    meta: { coinsDelta: -cleanPrice },
+  };
+}
+
+/**
+ * Compute shop item purchase + auto-equip atomically against server state.
+ */
+export function computeBuyShopItemMutation(
+  server: GameState,
+  item: ShopItem
+): MutationResult {
+  if (server.ownedItems.includes(item.id)) {
+    return {
+      state: server,
+      patch: {},
+      meta: { alreadyApplied: true, coinsDelta: 0 },
+    };
+  }
+
+  const cleanPrice = Math.max(0, Math.round(item.price));
+  if (server.coins < cleanPrice) {
+    throw new Error(`Chưa đủ Coin! Cần ${cleanPrice} Coin (hiện có ${server.coins}).`);
+  }
+
+  const nextCoins = clampInt(server.coins - cleanPrice, 0, 10000000);
+  const nextOwned = Array.from(new Set([...server.ownedItems, item.id])).slice(0, 40);
+  const nextHead = item.cat === 'head' ? item.id : server.equipped.head;
+  const nextSkin = item.cat === 'skin' ? item.id : server.equipped.skin;
+  const nextCostume = item.cat === 'costume' ? item.id : server.equipped.costume;
+  const nextSkill: SkillCardId | null =
+    item.cat === 'skill' ? (item.skillId ?? null) : server.equipped.skill;
+  const nextDecor =
+    item.cat === 'decor'
+      ? Array.from(new Set([...server.equipped.decor, item.id])).slice(0, 20)
+      : server.equipped.decor;
+
+  const nextState: GameState = {
+    ...server,
+    coins: nextCoins,
+    ownedItems: nextOwned,
+    equipped: {
+      head: nextHead,
+      skin: nextSkin,
+      costume: nextCostume,
+      skill: nextSkill,
+      decor: nextDecor,
+    },
+  };
+  nextState.achievements = evaluateAchievements(nextState);
+
+  return {
+    state: nextState,
+    patch: {
+      coins: nextCoins,
+      ownedItems: nextOwned,
+      equippedHead: nextHead || '',
+      equippedSkin: nextSkin || '',
+      equippedCostume: nextCostume || '',
+      equippedSkill: nextSkill || '',
+      equippedDecor: nextDecor,
+      achievements: nextState.achievements,
+    },
+    tx: {
+      type: 'spend',
+      amount: -cleanPrice,
+      balanceAfter: nextCoins,
+      reason: `Mua ${item.name}`,
+    },
+    meta: { coinsDelta: -cleanPrice },
+  };
+}
+
+/**
+ * Toggle equip only if server confirms ownership.
+ */
+export function computeToggleEquipMutation(
+  server: GameState,
+  item: ShopItem
+): MutationResult {
+  if (!server.ownedItems.includes(item.id)) {
+    throw new Error('Vật phẩm không có trong kho đồ mới nhất trên máy chủ.');
+  }
+
+  let nextEquipped = { ...server.equipped };
+  const patch: Record<string, unknown> = {};
+
+  if (item.cat === 'head') {
+    const val = server.equipped.head === item.id ? null : item.id;
+    nextEquipped.head = val;
+    patch.equippedHead = val || '';
+  } else if (item.cat === 'skin') {
+    const val = server.equipped.skin === item.id ? null : item.id;
+    nextEquipped.skin = val;
+    patch.equippedSkin = val || '';
+  } else if (item.cat === 'costume') {
+    const val = server.equipped.costume === item.id ? null : item.id;
+    nextEquipped.costume = val;
+    patch.equippedCostume = val || '';
+  } else if (item.cat === 'skill') {
+    const sid = item.skillId ?? null;
+    const val = server.equipped.skill === sid ? null : sid;
+    nextEquipped.skill = val;
+    patch.equippedSkill = val || '';
+  } else {
+    const exists = server.equipped.decor.includes(item.id);
+    const nextDecor = exists
+      ? server.equipped.decor.filter((x) => x !== item.id)
+      : Array.from(new Set([...server.equipped.decor, item.id])).slice(0, 20);
+    nextEquipped.decor = nextDecor;
+    patch.equippedDecor = nextDecor;
+  }
+
+  return {
+    state: { ...server, equipped: nextEquipped },
+    patch,
+  };
+}
+
+/**
+ * Compute solo spa session reward atomically against server state.
+ */
+export function computeSoloCompleteMutation(
+  server: GameState,
+  params: {
+    charName: string;
+    charCoinMul: number;
+    charExpMul: number;
+    score: number;
+    finalCombo: number;
+    spotsCleared: number;
+    usedFavTool: boolean;
+    touchesDelta: number;
+    weekKey?: string;
+  }
+): MutationResult {
+  const costumeScoreMul = server.equipped.costume === 'cos_sakura' ? 1.1 : 1;
+  const costumeCoinMul = server.equipped.costume === 'cos_star' ? 1.15 : 1;
+  const boostedScore = Math.max(0, Math.round(params.score * costumeScoreMul));
+  const starBonus = (params.spotsCleared >= 4 ? 1 : 0) + (params.usedFavTool ? 1 : 0);
+  const stars = Math.min(3, 1 + starBonus);
+  const rwCoins = Math.round(
+    (95 + server.level * 15 + params.spotsCleared * 12) * params.charCoinMul * costumeCoinMul
+  );
+  const rwExp = Math.round((65 + params.finalCombo * 5 + stars * 12) * params.charExpMul);
+
+  const { exp: nextExp, level: nextLevel, leveledUp } = advanceExpAndLevel(
+    server.exp,
+    server.level,
+    rwExp
+  );
+  const currentWeek = params.weekKey || getCurrentWeekKey();
+  const nextCoins = clampInt(server.coins + rwCoins, 0, 10000000);
+  const nextTotalTingles = clampInt(server.totalTingles + boostedScore, 0, 100000000);
+  const nextWeeklyScore = clampInt(
+    (server.weeklyKey === currentWeek ? server.weeklyScore : 0) + boostedScore,
+    0,
+    100000000
+  );
+  const nextSessions = clampInt(server.sessionsCompleted + 1, 0, 100000);
+  const nextQuestSessions = clampInt(server.quests.sessions + 1, 0, 100000);
+  const nextQuestTouches = clampInt(
+    server.quests.touches + Math.max(0, Math.round(params.touchesDelta)),
+    0,
+    10000000
+  );
+  const nextBestStars = Math.max(server.bestStars, stars);
+
+  const nextState: GameState = {
+    ...server,
+    coins: nextCoins,
+    exp: nextExp,
+    level: nextLevel,
+    totalTingles: nextTotalTingles,
+    weeklyScore: nextWeeklyScore,
+    weeklyKey: currentWeek,
+    sessionsCompleted: nextSessions,
+    bestStars: nextBestStars,
+    quests: {
+      ...server.quests,
+      sessions: nextQuestSessions,
+      touches: nextQuestTouches,
+    },
+  };
+  nextState.achievements = evaluateAchievements(nextState);
+
+  return {
+    state: nextState,
+    patch: {
+      coins: nextCoins,
+      exp: nextExp,
+      level: nextLevel,
+      totalTingles: nextTotalTingles,
+      weeklyScore: nextWeeklyScore,
+      weeklyKey: currentWeek,
+      sessionsCompleted: nextSessions,
+      bestStars: nextBestStars,
+      questSessions: nextQuestSessions,
+      questTouches: nextQuestTouches,
+      achievements: nextState.achievements,
+    },
+    tx: {
+      type: 'earn',
+      amount: rwCoins,
+      balanceAfter: nextCoins,
+      reason: `Hoàn thành màn Spa (${params.charName}, ${stars}★)`,
+    },
+    meta: {
+      coinsDelta: rwCoins,
+      expDelta: rwExp,
+      tinglesDelta: boostedScore,
+      stars,
+      spotsCleared: params.spotsCleared,
+      leveledUp,
+    },
+  };
+}
+
+/**
+ * Compute multiplayer match reward atomically against server state.
+ * Note: caller MUST check deterministic tx doc ID `mp_${matchId}` inside the Firestore transaction!
+ */
+export function computeMultiplayerRewardMutation(
+  server: GameState,
+  params: {
+    rank: number;
+    score: number;
+    rankCoins: number;
+    challengeBonus: number;
+    expReward: number;
+    weekKey?: string;
+  }
+): MutationResult {
+  const rankCoins = Math.max(0, Math.round(params.rankCoins));
+  const challengeBonus = Math.max(0, Math.round(params.challengeBonus));
+  const totalCoins = rankCoins + challengeBonus;
+  const cleanScore = Math.max(0, Math.round(params.score));
+  const expReward = Math.max(0, Math.round(params.expReward));
+
+  const { exp: nextExp, level: nextLevel, leveledUp } = advanceExpAndLevel(
+    server.exp,
+    server.level,
+    expReward
+  );
+  const currentWeek = params.weekKey || getCurrentWeekKey();
+  const nextCoins = clampInt(server.coins + totalCoins, 0, 10000000);
+  const nextTotalTingles = clampInt(server.totalTingles + cleanScore, 0, 100000000);
+  const nextWeeklyScore = clampInt(
+    (server.weeklyKey === currentWeek ? server.weeklyScore : 0) + cleanScore,
+    0,
+    100000000
+  );
+  const nextMatchesPlayed = clampInt(server.matchesPlayed + 1, 0, 100000);
+  const nextWins = clampInt(server.wins + (params.rank === 1 ? 1 : 0), 0, 100000);
+
+  const nextState: GameState = {
+    ...server,
+    coins: nextCoins,
+    exp: nextExp,
+    level: nextLevel,
+    totalTingles: nextTotalTingles,
+    weeklyScore: nextWeeklyScore,
+    weeklyKey: currentWeek,
+    matchesPlayed: nextMatchesPlayed,
+    wins: nextWins,
+  };
+  nextState.achievements = evaluateAchievements(nextState);
+
+  const reasonParts = [`Đấu 4 người — Hạng #${params.rank}`];
+  if (challengeBonus > 0) {
+    reasonParts.push(`(+${challengeBonus} thử thách)`);
+  }
+
+  return {
+    state: nextState,
+    patch: {
+      coins: nextCoins,
+      exp: nextExp,
+      level: nextLevel,
+      totalTingles: nextTotalTingles,
+      weeklyScore: nextWeeklyScore,
+      weeklyKey: currentWeek,
+      matchesPlayed: nextMatchesPlayed,
+      wins: nextWins,
+      achievements: nextState.achievements,
+    },
+    tx: {
+      type: 'multiplayer',
+      amount: totalCoins,
+      balanceAfter: nextCoins,
+      reason: reasonParts.join(' ').slice(0, 100),
+    },
+    meta: {
+      coinsDelta: totalCoins,
+      expDelta: expReward,
+      tinglesDelta: cleanScore,
+      leveledUp,
+    },
+  };
+}
+
+export function sanitizeTxDocId(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80);
+}

@@ -51,7 +51,12 @@ interface MultiplayerScreenProps {
   userDisplayName: string | null;
   userPhotoUrl: string | null;
   onRequestAuth: () => void;
-  onFinishMultiplayer: (rank: number, score: number, challengeBonus: number) => void;
+  onFinishMultiplayer: (
+    matchId: string,
+    rank: number,
+    score: number,
+    challengeBonus: number
+  ) => void;
   onNavigate: (screen: ScreenId) => void;
 }
 
@@ -247,7 +252,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     });
   }, [members]);
 
-  // Grant rewards once when match finishes
+  // Grant rewards once when match finishes (idempotent via matchId on server)
   useEffect(() => {
     if (room?.status !== 'finished' || !userUid) return;
     const matchKey = `${room.roomCode}_${room.startedAtMs}`;
@@ -257,7 +262,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     const rankIdx = rankedMembers.findIndex((m) => m.memberId === userUid);
     const rank = rankIdx >= 0 ? rankIdx + 1 : 4;
     const chBonus = challengeDone ? room.challenge.bonusCoins : 0;
-    onFinishMultiplayer(rank, myScore, chBonus);
+    onFinishMultiplayer(matchKey, rank, myScore, chBonus);
     audioEngine.playChime(rank === 1 ? 'levelup' : 'complete');
   }, [room, userUid, rankedMembers, rewardedMatchKey, challengeDone, myScore, onFinishMultiplayer]);
 
@@ -602,7 +607,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
 
   // ================= VIEW 2: LOBBY =================
   if (room.status === 'lobby') {
-    const canStart = isHost && members.length >= 1;
+    const canStart = isHost && members.length >= 2;
     const hasBots = members.some((m) => m.isBot);
 
     return (
@@ -724,15 +729,22 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
               </button>
             )}
             {isHost && (
-              <button
-                type="button"
-                disabled={!canStart}
-                onClick={() => startMatch(room.roomCode, members, 75)}
-                className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-pink-500 to-violet-500 px-8 py-3 text-sm font-bold text-white shadow-lg hover:-translate-y-0.5 transition-all cursor-pointer"
-              >
-                <Play className="h-4 w-4 fill-current" />
-                Bắt đầu trận đấu ({members.length}/4)
-              </button>
+              <div className="flex flex-col items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={!canStart}
+                  onClick={() => startMatch(room.roomCode, members, 75)}
+                  className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-pink-500 to-violet-500 px-8 py-3 text-sm font-bold text-white shadow-lg hover:-translate-y-0.5 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0"
+                >
+                  <Play className="h-4 w-4 fill-current" />
+                  Bắt đầu trận đấu ({members.length}/4)
+                </button>
+                {members.length < 2 && (
+                  <span className="text-[11px] font-semibold text-amber-800">
+                    Cần tối thiểu 2 người để bắt đầu (giường thiếu để trống, không tự thêm BOT)
+                  </span>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -894,15 +906,46 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
           </div>
         </div>
 
-        {/* LIVE 3 OPPONENT BEDS + RANKING */}
+        {/* LIVE ALL 4 BEDS + RANKING */}
         <div className="flex flex-col gap-2.5">
           <div className="rounded-3xl bg-white/95 border border-purple-100 p-3.5 shadow-sm flex-1">
-            <div className="text-xs font-extrabold text-violet-950 mb-2.5 flex items-center gap-1.5">
-              <Trophy className="h-4 w-4 text-amber-500" />
-              Bảng xếp hạng trực tiếp
+            <div className="text-xs font-extrabold text-violet-950 mb-2.5 flex items-center justify-between gap-1.5">
+              <span className="flex items-center gap-1.5">
+                <Trophy className="h-4 w-4 text-amber-500" />
+                Cả 4 giường đấu trực tiếp
+              </span>
+              <span className="text-[10px] font-bold text-slate-500 tabular-nums">
+                {members.length}/4 người
+              </span>
             </div>
             <div className="space-y-2.5">
-              {rankedMembers.map((m, idx) => {
+              {Array.from({ length: 4 }).map((_, slotIdx) => {
+                const m = rankedMembers[slotIdx];
+                if (!m) {
+                  return (
+                    <div
+                      key={`empty_${slotIdx}`}
+                      className="rounded-2xl border-2 border-dashed border-purple-200/90 bg-purple-50/40 p-3 flex items-center gap-2.5 text-purple-400"
+                    >
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-purple-100 text-[11px] font-black text-purple-400 tabular-nums">
+                        {slotIdx + 1}
+                      </span>
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-dashed border-purple-200 bg-white/70">
+                        <Users className="h-4 w-4 text-purple-300" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-bold text-purple-500">
+                          Giường {slotIdx + 1} · Giường trống
+                        </div>
+                        <div className="text-[10px] text-purple-400">
+                          Không có người chơi / bot
+                        </div>
+                      </div>
+                      <span className="text-[11px] font-bold text-purple-300">Trống</span>
+                    </div>
+                  );
+                }
+
                 const ch = CHARACTERS.find((c) => c.id === m.charId) || CHARACTERS[0];
                 const isMe = m.memberId === userUid;
                 const stale = !m.isBot && Date.now() - m.lastHeartbeatMs > 12000;
@@ -916,7 +959,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                   >
                     <div className="flex items-center gap-2.5 mb-1.5">
                       <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-violet-600 text-[11px] font-black text-white tabular-nums">
-                        {idx + 1}
+                        {slotIdx + 1}
                       </span>
                       <div className="h-10 w-10 rounded-xl overflow-hidden border border-white shrink-0">
                         <CharacterAvatar character={ch} style={m.charStyle as CharacterStyle} />

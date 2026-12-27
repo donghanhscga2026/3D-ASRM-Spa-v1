@@ -238,13 +238,16 @@ export async function createMarketListing(
   sellerName: string,
   itemId: string,
   price: number
-): Promise<GameState | null> {
+): Promise<{
+  nextOwned: string[];
+  nextEquipped: GameState['equipped'];
+}> {
   const cleanPrice = Math.max(10, Math.min(50000, Math.round(price)));
   const saveRef = doc(db, SAVES_COL, uid);
   const listingRef = doc(collection(db, MARKET_COL));
 
   try {
-    await runTransaction(db, async (txn) => {
+    return await runTransaction(db, async (txn) => {
       const saveSnap = await txn.get(saveRef);
       if (!saveSnap.exists()) {
         throw new Error('Cần lưu dữ liệu trước khi đăng bán.');
@@ -256,9 +259,10 @@ export async function createMarketListing(
       }
 
       const nextOwned = owned.filter((x) => x !== itemId);
-      const nextHead = data.equippedHead === itemId ? '' : data.equippedHead || '';
-      const nextSkin = data.equippedSkin === itemId ? '' : data.equippedSkin || '';
-      const nextCostume = data.equippedCostume === itemId ? '' : data.equippedCostume || '';
+      const nextHead = data.equippedHead === itemId ? '' : String(data.equippedHead || '');
+      const nextSkin = data.equippedSkin === itemId ? '' : String(data.equippedSkin || '');
+      const nextCostume = data.equippedCostume === itemId ? '' : String(data.equippedCostume || '');
+      const nextSkill = String(data.equippedSkill || '');
       const nextDecor = Array.isArray(data.equippedDecor)
         ? data.equippedDecor.filter((x: string) => x !== itemId)
         : [];
@@ -284,8 +288,26 @@ export async function createMarketListing(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+
+      const validSkill =
+        nextSkill === 'speed' ||
+        nextSkill === 'precision' ||
+        nextSkill === 'combo' ||
+        nextSkill === 'slow'
+          ? nextSkill
+          : null;
+
+      return {
+        nextOwned,
+        nextEquipped: {
+          head: nextHead || null,
+          skin: nextSkin || null,
+          costume: nextCostume || null,
+          skill: validSkill,
+          decor: nextDecor,
+        },
+      };
     });
-    return null;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, MARKET_COL);
   }

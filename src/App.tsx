@@ -10,17 +10,29 @@ import {
 } from 'firebase/auth';
 import { CHARACTERS, DAILY_REWARDS, SHOP_ITEMS } from './data/gameData';
 import { audioEngine } from './lib/audioEngine';
-import { loadCloudSave, saveCloudProgress } from './lib/cloudSync';
+import {
+  ensureCloudSaveExists,
+  loadCloudSave,
+  runSaveMutation,
+  subscribeCloudSave,
+  subscribeCloudTransactions,
+  syncQuestTouchesDelta,
+  updateCloudPreferences,
+} from './lib/cloudSync';
 import { auth, googleProvider } from './lib/firebase';
 import {
-  fetchCloudTransactions,
-  recordCloudTransaction,
-  syncLeaderboardEntry,
-} from './lib/socialService';
+  computeBuyShopItemMutation,
+  computeDailyRewardMutation,
+  computeMultiplayerRewardMutation,
+  computeQuestClaimMutation,
+  computeSoloCompleteMutation,
+  computeToggleEquipMutation,
+  computeUnlockCharMutation,
+  evaluateAchievements,
+} from './lib/saveMutations';
+import { fetchCloudTransactions, syncLeaderboardEntry } from './lib/socialService';
 import {
   appendLocalTransaction,
-  expNeededFor,
-  getCurrentWeekKey,
   getTodayKey,
   loadLocalTransactions,
   loadState,
@@ -70,17 +82,6 @@ function mapAuthErrorVi(err: unknown): string {
   return 'Chưa thể hoàn tất đăng nhập. Vui lòng thử lại.';
 }
 
-function evaluateAchievements(next: GameState): string[] {
-  const set = new Set(next.achievements || []);
-  if (next.sessionsCompleted >= 1) set.add('first_spa');
-  if (next.sessionsCompleted >= 5) set.add('spa_5');
-  if (next.coins >= 500) set.add('rich_500');
-  if (next.ownedItems.length >= 3) set.add('collector_3');
-  if (next.wins >= 1) set.add('first_win');
-  if (next.characterStyle === 'anime2d') set.add('anime_fan');
-  return Array.from(set);
-}
-
 const MULTI_RANK_REWARDS: Record<number, { coins: number; exp: number }> = {
   1: { coins: 180, exp: 110 },
   2: { coins: 120, exp: 80 },
@@ -104,22 +105,36 @@ export default function App() {
   );
 
   const [user, setUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
   const [isCloudBusy, setIsCloudBusy] = useState(false);
-  const cloudDocExistsRef = useRef(false);
-  const skipNextCloudSaveRef = useRef(false);
-  const cloudSaveTimerRef = useRef<number | null>(null);
   const stateRef = useRef(state);
   const userRef = useRef<User | null>(null);
+  const pendingTouchesRef = useRef(0);
+  const touchesFlushTimerRef = useRef<number | null>(null);
+  const saveUnsubRef = useRef<(() => void) | null>(null);
+  const txUnsubRef = useRef<(() => void) | null>(null);
+  const seenRemoteSaveRef = useRef(false);
 
   useEffect(() => {
     stateRef.current = state;
+    // Local cache only — NEVER blindly pushed back over the cloud save!
     saveState(state);
   }, [state]);
 
   useEffect(() => {
     userRef.current = user;
   }, [user]);
+
+  const flushTouchesDelta = useCallback(async () => {
+    const activeUser = userRef.current;
+    const delta = pendingTouchesRef.current;
+    if (!activeUser || delta <= 0) return;
+    pendingTouchesRef.current = 0;
+    try {
+      await syncQuestTouchesDelta(activeUser.uid, stateRef.current, delta);
+    } catch {
+      pendingTouchesRef.current += delta;
+    }
+  }, []);
 
   const refreshTransactions = useCallback(async (uid?: string | null) => {
     const targetUid = uid === undefined ? userRef.current?.uid : uid;
@@ -131,7 +146,7 @@ export default function App() {
     }
   }, []);
 
-  const logCoinTx = useCallback(
+  const recordLocalOnlyTx = useCallback(
     (
       type: CoinTransaction['type'],
       amount: number,
@@ -147,106 +162,82 @@ export default function App() {
         createdAt: Date.now(),
       };
       const localNext = appendLocalTransaction(tx);
-      setTransactions((prev) => [tx, ...prev].slice(0, 35));
-      const activeUser = userRef.current;
-      if (activeUser) {
-        void recordCloudTransaction(activeUser.uid, {
-          type: tx.type,
-          amount: tx.amount,
-          balanceAfter: tx.balanceAfter,
-          reason: tx.reason,
-        });
-      } else {
-        setTransactions(localNext);
-      }
+      setTransactions(localNext);
     },
     []
   );
 
-  // Subscribe to Firebase Auth readiness & initial cloud save load
+  // Subscribe to Firebase Auth readiness & REAL-TIME cloud save + ledger listeners
   useEffect(() => {
+    const detachListeners = () => {
+      saveUnsubRef.current?.();
+      saveUnsubRef.current = null;
+      txUnsubRef.current?.();
+      txUnsubRef.current = null;
+      seenRemoteSaveRef.current = false;
+    };
+
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+      detachListeners();
       setUser(nextUser);
       userRef.current = nextUser;
-      setAuthReady(true);
+      pendingTouchesRef.current = 0;
+
       if (!nextUser) {
-        cloudDocExistsRef.current = false;
         setTransactions(loadLocalTransactions());
         return;
       }
 
       setIsCloudBusy(true);
       try {
-        const remote = await loadCloudSave(nextUser.uid);
-        if (remote) {
-          cloudDocExistsRef.current = true;
-          skipNextCloudSaveRef.current = true;
-          const mergedDisplayName =
-            remote.displayName && remote.displayName !== 'Khách Spa'
-              ? remote.displayName
-              : nextUser.displayName || 'Người chơi Spa';
-          const normalized = { ...remote, displayName: mergedDisplayName };
-          setState(normalized);
-          void syncLeaderboardEntry(
-            nextUser.uid,
-            normalized,
-            mergedDisplayName,
-            nextUser.photoURL || ''
-          );
-        } else {
-          cloudDocExistsRef.current = false;
-          const seedName = nextUser.displayName || stateRef.current.displayName || 'Người chơi Spa';
-          const seedState = { ...stateRef.current, displayName: seedName };
-          setState(seedState);
-          await saveCloudProgress(nextUser.uid, seedState, false);
-          cloudDocExistsRef.current = true;
-          void syncLeaderboardEntry(
-            nextUser.uid,
-            seedState,
-            seedName,
-            nextUser.photoURL || ''
-          );
+        // Ensure a remote doc exists atomically WITHOUT overwriting any existing cloud doc
+        const seedName =
+          nextUser.displayName || stateRef.current.displayName || 'Người chơi Spa';
+        const seedState: GameState = { ...stateRef.current, displayName: seedName };
+        const authoritative = await ensureCloudSaveExists(nextUser.uid, seedState);
+        setState(authoritative);
+        seenRemoteSaveRef.current = true;
+
+        // Attach real-time listeners so multiple tabs/devices stay immediately synchronized
+        saveUnsubRef.current = subscribeCloudSave(nextUser.uid, (remote) => {
+          if (!remote) return;
+          setState(remote);
+          seenRemoteSaveRef.current = true;
+        });
+
+        txUnsubRef.current = subscribeCloudTransactions(nextUser.uid, (list) => {
+          setTransactions(list);
+        });
+
+        // Update displayName only if missing on server and provided by Google profile
+        if (
+          (!authoritative.displayName || authoritative.displayName === 'Khách Spa') &&
+          nextUser.displayName
+        ) {
+          void updateCloudPreferences(nextUser.uid, { displayName: nextUser.displayName });
         }
-        const txList = await fetchCloudTransactions(nextUser.uid);
-        setTransactions(txList);
+
+        void syncLeaderboardEntry(
+          nextUser.uid,
+          authoritative,
+          authoritative.displayName || nextUser.displayName || 'Người chơi Spa',
+          nextUser.photoURL || ''
+        );
       } catch {
-        // Error logged by handleFirestoreError; local progress remains safe
+        // Error logged by handleFirestoreError; local cache remains readable
       } finally {
         setIsCloudBusy(false);
       }
     });
+
     return () => {
       unsubscribe();
-      if (cloudSaveTimerRef.current !== null) {
-        window.clearTimeout(cloudSaveTimerRef.current);
+      detachListeners();
+      if (touchesFlushTimerRef.current !== null) {
+        window.clearTimeout(touchesFlushTimerRef.current);
       }
     };
   }, []);
-
-  // Debounced cloud sync (>= 1.5s) while authenticated
-  useEffect(() => {
-    if (!authReady || !user) return;
-    if (skipNextCloudSaveRef.current) {
-      skipNextCloudSaveRef.current = false;
-      return;
-    }
-    if (cloudSaveTimerRef.current !== null) {
-      window.clearTimeout(cloudSaveTimerRef.current);
-    }
-    cloudSaveTimerRef.current = window.setTimeout(async () => {
-      try {
-        await saveCloudProgress(user.uid, stateRef.current, cloudDocExistsRef.current);
-        cloudDocExistsRef.current = true;
-      } catch {
-        // Error logged by handleFirestoreError
-      }
-    }, 1500);
-    return () => {
-      if (cloudSaveTimerRef.current !== null) {
-        window.clearTimeout(cloudSaveTimerRef.current);
-      }
-    };
-  }, [authReady, user, state]);
 
   useEffect(() => {
     return () => {
@@ -265,7 +256,7 @@ export default function App() {
     }
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null);
-    }, 2600);
+    }, 2800);
   }, []);
 
   const selectedChar = useMemo(() => {
@@ -331,15 +322,31 @@ export default function App() {
 
   const handleChangeLighting = useCallback((preset: LightingPresetId) => {
     setState((prev) => ({ ...prev, lighting: preset }));
+    const activeUser = userRef.current;
+    if (activeUser) {
+      void updateCloudPreferences(activeUser.uid, { lighting: preset });
+    }
   }, []);
 
   const handleChangeCharacterStyle = useCallback(
     (style: CharacterStyle) => {
       audioEngine.playChime('click');
-      setState((prev) => {
-        const next: GameState = { ...prev, characterStyle: style };
-        return { ...next, achievements: evaluateAchievements(next) };
+      const nextAchievements = evaluateAchievements({
+        ...stateRef.current,
+        characterStyle: style,
       });
+      setState((prev) => ({
+        ...prev,
+        characterStyle: style,
+        achievements: nextAchievements,
+      }));
+      const activeUser = userRef.current;
+      if (activeUser) {
+        void updateCloudPreferences(activeUser.uid, {
+          characterStyle: style,
+          achievements: nextAchievements,
+        });
+      }
       const labels: Record<CharacterStyle, string> = {
         realistic: 'Đã chuyển sang Chân dung người thật!',
         anime2d: 'Đã chuyển sang Công chúa Anime 2D Nhật Bản!',
@@ -355,7 +362,7 @@ export default function App() {
     setIsCloudBusy(true);
     try {
       await signInWithPopup(auth, googleProvider);
-      showToast('Đã đăng nhập Google và đồng bộ dữ liệu!');
+      showToast('Đã đăng nhập Google và bật đồng bộ thời gian thực!');
       setAccountOpen(false);
     } catch (err) {
       const msg = mapAuthErrorVi(err);
@@ -372,7 +379,7 @@ export default function App() {
       setIsCloudBusy(true);
       try {
         await signInWithEmailAndPassword(auth, email, password);
-        showToast('Đăng nhập thành công! Đã tải tiến trình đám mây.');
+        showToast('Đăng nhập thành công! Đã đồng bộ hồ sơ đám mây.');
         setAccountOpen(false);
       } catch (err) {
         setAuthError(mapAuthErrorVi(err));
@@ -391,11 +398,10 @@ export default function App() {
         const cred = await createUserWithEmailAndPassword(auth, email, password);
         const cleanName = displayName.trim().slice(0, 32) || 'Người chơi Spa';
         await updateProfile(cred.user, { displayName: cleanName });
-        const nextState = { ...stateRef.current, displayName: cleanName };
-        setState(nextState);
-        await saveCloudProgress(cred.user.uid, nextState, false);
-        cloudDocExistsRef.current = true;
-        void syncLeaderboardEntry(cred.user.uid, nextState, cleanName, '');
+        const seedState = { ...stateRef.current, displayName: cleanName };
+        const authoritative = await ensureCloudSaveExists(cred.user.uid, seedState);
+        setState(authoritative);
+        void syncLeaderboardEntry(cred.user.uid, authoritative, cleanName, '');
         showToast('Tạo tài khoản thành công và đã đồng bộ đám mây!');
         setAccountOpen(false);
       } catch (err) {
@@ -411,6 +417,7 @@ export default function App() {
     setIsCloudBusy(true);
     setAuthError(null);
     try {
+      await flushTouchesDelta();
       await signOut(auth);
       showToast('Đã đăng xuất. Tiến trình vẫn lưu trên thiết bị.');
     } catch {
@@ -418,31 +425,35 @@ export default function App() {
     } finally {
       setIsCloudBusy(false);
     }
-  }, [showToast]);
+  }, [flushTouchesDelta, showToast]);
 
   const handleSaveNow = useCallback(async () => {
     saveState(stateRef.current);
     if (!user) {
-      showToast('Đã lưu trên thiết bị (chế độ khách). Đăng nhập để lưu đám mây!');
+      showToast('Đã lưu trên thiết bị (chế độ khách). Đăng nhập để đồng bộ đám mây!');
       return;
     }
     setIsCloudBusy(true);
     try {
-      await saveCloudProgress(user.uid, stateRef.current, cloudDocExistsRef.current);
-      cloudDocExistsRef.current = true;
-      await syncLeaderboardEntry(
-        user.uid,
-        stateRef.current,
-        stateRef.current.displayName || user.displayName || 'Người chơi Spa',
-        user.photoURL || ''
-      );
-      showToast('Đã lưu đám mây & cập nhật bảng đua top!');
+      // Flush any pending touch counter delta atomically, then reload latest cloud save
+      await flushTouchesDelta();
+      const latest = await loadCloudSave(user.uid);
+      if (latest) {
+        setState(latest);
+        await syncLeaderboardEntry(
+          user.uid,
+          latest,
+          latest.displayName || user.displayName || 'Người chơi Spa',
+          user.photoURL || ''
+        );
+      }
+      showToast('Đã đồng bộ bản mới nhất từ đám mây & cập nhật bảng đua top!');
     } catch {
-      showToast('Chưa thể lưu đám mây lúc này. Dữ liệu vẫn an toàn trên máy.');
+      showToast('Chưa thể đồng bộ đám mây lúc này.');
     } finally {
       setIsCloudBusy(false);
     }
-  }, [user, showToast]);
+  }, [user, flushTouchesDelta, showToast]);
 
   const handleUpdateDisplayName = useCallback(
     (name: string) => {
@@ -451,6 +462,7 @@ export default function App() {
       setState((prev) => ({ ...prev, displayName: clean }));
       if (user) {
         void updateProfile(user, { displayName: clean }).catch(() => {});
+        void updateCloudPreferences(user.uid, { displayName: clean });
         void syncLeaderboardEntry(
           user.uid,
           { ...stateRef.current, displayName: clean },
@@ -463,190 +475,232 @@ export default function App() {
     [user, showToast]
   );
 
-  const handleClaimDaily = useCallback(() => {
-    if (state.dailyClaimed) return;
-    const reward = DAILY_REWARDS[(state.dailyDay - 1) % DAILY_REWARDS.length];
-    const nextCoins = state.coins + reward;
-    setState((prev) => {
-      const next: GameState = {
-        ...prev,
-        coins: prev.coins + reward,
-        dailyClaimed: true,
-        lastDailyDate: getTodayKey(),
-      };
-      return { ...next, achievements: evaluateAchievements(next) };
-    });
-    logCoinTx('earn', reward, nextCoins, `Điểm danh ngày ${state.dailyDay}`);
-    audioEngine.playChime('reward');
-    showToast(`Nhận thưởng điểm danh +${reward} Coin!`);
-  }, [state.dailyClaimed, state.dailyDay, state.coins, logCoinTx, showToast]);
+  const handleClaimDaily = useCallback(async () => {
+    const activeUser = userRef.current;
+    if (!activeUser) {
+      const m = computeDailyRewardMutation(stateRef.current, DAILY_REWARDS, getTodayKey());
+      if (m.meta?.alreadyApplied) return;
+      setState(m.state);
+      if (m.tx) recordLocalOnlyTx(m.tx.type, m.tx.amount, m.tx.balanceAfter, m.tx.reason);
+      audioEngine.playChime('reward');
+      showToast(`Nhận thưởng điểm danh +${m.meta?.coinsDelta || 0} Coin!`);
+      return;
+    }
+
+    try {
+      const { result, alreadyApplied } = await runSaveMutation(
+        activeUser.uid,
+        stateRef.current,
+        (server) => computeDailyRewardMutation(server, DAILY_REWARDS, getTodayKey())
+      );
+      setState(result.state);
+      if (alreadyApplied) {
+        showToast('Bạn đã nhận quà điểm danh hôm nay rồi!');
+        return;
+      }
+      audioEngine.playChime('reward');
+      showToast(`Nhận thưởng điểm danh +${result.meta?.coinsDelta || 0} Coin!`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Chưa thể nhận quà điểm danh.');
+    }
+  }, [recordLocalOnlyTx, showToast]);
 
   const handleClaimQuest = useCallback(
-    (idx: number, reward: number) => {
-      if (state.quests.claimed[idx]) return;
-      const nextCoins = state.coins + reward;
-      setState((prev) => {
-        const nextClaimed = [...prev.quests.claimed];
-        nextClaimed[idx] = true;
-        const next: GameState = {
-          ...prev,
-          coins: prev.coins + reward,
-          quests: {
-            ...prev.quests,
-            claimed: nextClaimed,
-          },
-        };
-        return { ...next, achievements: evaluateAchievements(next) };
-      });
-      logCoinTx('earn', reward, nextCoins, `Hoàn thành nhiệm vụ #${idx + 1}`);
-      audioEngine.playChime('reward');
-      showToast(`Hoàn thành nhiệm vụ! +${reward} Coin`);
+    async (idx: number, reward: number) => {
+      const q = quests.find((item) => item.idx === idx);
+      if (!q) return;
+      const activeUser = userRef.current;
+
+      if (!activeUser) {
+        try {
+          const m = computeQuestClaimMutation(
+            stateRef.current,
+            idx,
+            q.target,
+            q.prog,
+            reward
+          );
+          if (m.meta?.alreadyApplied) return;
+          setState(m.state);
+          if (m.tx) recordLocalOnlyTx(m.tx.type, m.tx.amount, m.tx.balanceAfter, m.tx.reason);
+          audioEngine.playChime('reward');
+          showToast(`Hoàn thành nhiệm vụ! +${reward} Coin`);
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'Chưa hoàn thành nhiệm vụ.');
+        }
+        return;
+      }
+
+      try {
+        await flushTouchesDelta();
+        const { result, alreadyApplied } = await runSaveMutation(
+          activeUser.uid,
+          stateRef.current,
+          (server) => {
+            const liveProg =
+              idx === 0
+                ? server.quests.sessions
+                : idx === 1
+                  ? server.quests.touches
+                  : server.ownedItems.length;
+            return computeQuestClaimMutation(server, idx, q.target, liveProg, reward);
+          }
+        );
+        setState(result.state);
+        if (alreadyApplied) {
+          showToast('Nhiệm vụ này đã được nhận thưởng trước đó!');
+          return;
+        }
+        audioEngine.playChime('reward');
+        showToast(`Hoàn thành nhiệm vụ! +${reward} Coin`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Chưa thể nhận thưởng nhiệm vụ.');
+      }
     },
-    [state.quests.claimed, state.coins, logCoinTx, showToast]
+    [quests, flushTouchesDelta, recordLocalOnlyTx, showToast]
   );
 
   const handleSelectChar = useCallback(
     (id: string) => {
       const char = CHARACTERS.find((c) => c.id === id);
       if (!char) return;
-      if (!state.unlockedChars.includes(id)) {
+      if (!stateRef.current.unlockedChars.includes(id)) {
         showToast(`Cần mở khóa ${char.name} (${char.price} Coin)`);
         return;
       }
       audioEngine.playChime('click');
       setState((prev) => ({ ...prev, selectedChar: id }));
+      const activeUser = userRef.current;
+      if (activeUser) {
+        void updateCloudPreferences(activeUser.uid, { selectedChar: id });
+      }
     },
-    [state.unlockedChars, showToast]
+    [showToast]
   );
 
   const handleUnlockChar = useCallback(
-    (id: string) => {
+    async (id: string) => {
       const char = CHARACTERS.find((c) => c.id === id);
       if (!char) return;
-      if (state.coins < char.price) {
-        showToast(`Chưa đủ Coin! Cần ${char.price} Coin.`);
+      const activeUser = userRef.current;
+
+      if (!activeUser) {
+        try {
+          const m = computeUnlockCharMutation(
+            stateRef.current,
+            id,
+            char.name,
+            char.price
+          );
+          setState(m.state);
+          if (m.tx) recordLocalOnlyTx(m.tx.type, m.tx.amount, m.tx.balanceAfter, m.tx.reason);
+          audioEngine.playChime('reward');
+          showToast(`Đã mở khóa ${char.name}!`);
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'Chưa đủ Coin.');
+        }
         return;
       }
-      const nextCoins = Math.max(0, state.coins - char.price);
-      setState((prev) => ({
-        ...prev,
-        coins: Math.max(0, prev.coins - char.price),
-        unlockedChars: prev.unlockedChars.includes(id)
-          ? prev.unlockedChars
-          : [...prev.unlockedChars, id],
-        selectedChar: id,
-      }));
-      logCoinTx('spend', -char.price, nextCoins, `Mở khóa nhân vật ${char.name}`);
-      audioEngine.playChime('reward');
-      showToast(`Đã mở khóa ${char.name}!`);
+
+      try {
+        const { result, alreadyApplied } = await runSaveMutation(
+          activeUser.uid,
+          stateRef.current,
+          (server) => computeUnlockCharMutation(server, id, char.name, char.price)
+        );
+        setState(result.state);
+        audioEngine.playChime('reward');
+        showToast(
+          alreadyApplied
+            ? `${char.name} đã được mở khóa từ trước!`
+            : `Đã mở khóa ${char.name}!`
+        );
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Chưa thể mở khóa nhân vật.');
+      }
     },
-    [state.coins, logCoinTx, showToast]
+    [recordLocalOnlyTx, showToast]
   );
 
   const handleBuyItem = useCallback(
-    (id: string) => {
+    async (id: string) => {
       const item = SHOP_ITEMS.find((i) => i.id === id);
-      if (!item || state.ownedItems.includes(id)) return;
-      if (state.coins < item.price) {
-        showToast(`Chưa đủ Coin! Cần ${item.price} Coin.`);
+      if (!item) return;
+      const activeUser = userRef.current;
+
+      if (!activeUser) {
+        try {
+          const m = computeBuyShopItemMutation(stateRef.current, item);
+          if (m.meta?.alreadyApplied) return;
+          setState(m.state);
+          if (m.tx) recordLocalOnlyTx(m.tx.type, m.tx.amount, m.tx.balanceAfter, m.tx.reason);
+          audioEngine.playChime('reward');
+          showToast(`Đã mua & trang bị ${item.name}!`);
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'Chưa đủ Coin.');
+        }
         return;
       }
-      const nextCoins = Math.max(0, state.coins - item.price);
-      setState((prev) => {
-        const nextEquipped = {
-          head: item.cat === 'head' ? id : prev.equipped.head,
-          skin: item.cat === 'skin' ? id : prev.equipped.skin,
-          costume: item.cat === 'costume' ? id : prev.equipped.costume,
-          skill: item.cat === 'skill' ? (item.skillId ?? null) : prev.equipped.skill,
-          decor:
-            item.cat === 'decor' && !prev.equipped.decor.includes(id)
-              ? [...prev.equipped.decor, id]
-              : prev.equipped.decor,
-        };
-        const next: GameState = {
-          ...prev,
-          coins: Math.max(0, prev.coins - item.price),
-          ownedItems: [...prev.ownedItems, id],
-          equipped: nextEquipped,
-        };
-        return { ...next, achievements: evaluateAchievements(next) };
-      });
-      logCoinTx('spend', -item.price, nextCoins, `Mua ${item.name}`);
-      audioEngine.playChime('reward');
-      showToast(`Đã mua & trang bị ${item.name}!`);
+
+      try {
+        const { result, alreadyApplied } = await runSaveMutation(
+          activeUser.uid,
+          stateRef.current,
+          (server) => computeBuyShopItemMutation(server, item)
+        );
+        setState(result.state);
+        if (alreadyApplied) {
+          showToast(`Bạn đã sở hữu ${item.name} rồi!`);
+          return;
+        }
+        audioEngine.playChime('reward');
+        showToast(`Đã mua & trang bị ${item.name}! (-${item.price} Coin)`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Chưa thể mua vật phẩm.');
+      }
     },
-    [state.coins, state.ownedItems, logCoinTx, showToast]
+    [recordLocalOnlyTx, showToast]
   );
 
-  const handleToggleEquip = useCallback((id: string) => {
-    const item = SHOP_ITEMS.find((i) => i.id === id);
-    if (!item) return;
-    audioEngine.playChime('click');
-    setState((prev) => {
-      if (item.cat === 'head') {
-        return {
-          ...prev,
-          equipped: {
-            ...prev.equipped,
-            head: prev.equipped.head === id ? null : id,
-          },
-        };
+  const handleToggleEquip = useCallback(
+    async (id: string) => {
+      const item = SHOP_ITEMS.find((i) => i.id === id);
+      if (!item) return;
+      audioEngine.playChime('click');
+      const activeUser = userRef.current;
+
+      if (!activeUser) {
+        try {
+          const m = computeToggleEquipMutation(stateRef.current, item);
+          setState(m.state);
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'Không thể trang bị.');
+        }
+        return;
       }
-      if (item.cat === 'skin') {
-        return {
-          ...prev,
-          equipped: {
-            ...prev.equipped,
-            skin: prev.equipped.skin === id ? null : id,
-          },
-        };
+
+      try {
+        const { result } = await runSaveMutation(
+          activeUser.uid,
+          stateRef.current,
+          (server) => computeToggleEquipMutation(server, item)
+        );
+        setState(result.state);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Chưa thể cập nhật trang bị.');
       }
-      if (item.cat === 'costume') {
-        return {
-          ...prev,
-          equipped: {
-            ...prev.equipped,
-            costume: prev.equipped.costume === id ? null : id,
-          },
-        };
-      }
-      if (item.cat === 'skill') {
-        const sid = item.skillId ?? null;
-        return {
-          ...prev,
-          equipped: {
-            ...prev.equipped,
-            skill: prev.equipped.skill === sid ? null : sid,
-          },
-        };
-      }
-      const exists = prev.equipped.decor.includes(id);
-      return {
-        ...prev,
-        equipped: {
-          ...prev.equipped,
-          decor: exists
-            ? prev.equipped.decor.filter((x) => x !== id)
-            : [...prev.equipped.decor, id],
-        },
-      };
-    });
-  }, []);
+    },
+    [showToast]
+  );
 
   const handleSyncFromMarket = useCallback(
     (patch: Partial<GameState>, toastMsg: string) => {
-      skipNextCloudSaveRef.current = true;
-      setState((prev) => {
-        const next: GameState = { ...prev, ...patch };
-        return { ...next, achievements: evaluateAchievements(next) };
-      });
-      if (userRef.current) {
-        void refreshTransactions(userRef.current.uid);
-      }
+      // Pure UI update with authoritative server transaction return values — NO cloud overwrite
+      setState((prev) => ({ ...prev, ...patch }));
       audioEngine.playChime('reward');
       showToast(toastMsg);
     },
-    [refreshTransactions, showToast]
+    [showToast]
   );
 
   const handleTouchIncrement = useCallback(() => {
@@ -657,7 +711,17 @@ export default function App() {
         touches: prev.quests.touches + 1,
       },
     }));
-  }, []);
+
+    if (userRef.current) {
+      pendingTouchesRef.current += 1;
+      if (touchesFlushTimerRef.current !== null) {
+        window.clearTimeout(touchesFlushTimerRef.current);
+      }
+      touchesFlushTimerRef.current = window.setTimeout(() => {
+        void flushTouchesDelta();
+      }, 2500);
+    }
+  }, [flushTouchesDelta]);
 
   const handleCompleteSession = useCallback(
     (
@@ -666,105 +730,128 @@ export default function App() {
       spotsCleared: number,
       usedFavTool: boolean
     ): SessionReward => {
-      const char = CHARACTERS.find((c) => c.id === state.selectedChar) || CHARACTERS[0];
-      const costumeScoreMul = state.equipped.costume === 'cos_sakura' ? 1.1 : 1;
-      const costumeCoinMul = state.equipped.costume === 'cos_star' ? 1.15 : 1;
-      const boostedScore = Math.round(score * costumeScoreMul);
+      const char = CHARACTERS.find((c) => c.id === stateRef.current.selectedChar) || CHARACTERS[0];
+      const touchesDelta = pendingTouchesRef.current;
+      pendingTouchesRef.current = 0;
 
-      const starBonus = (spotsCleared >= 4 ? 1 : 0) + (usedFavTool ? 1 : 0);
-      const stars = Math.min(3, 1 + starBonus);
-      const rwCoins = Math.round(
-        (95 + state.level * 15 + spotsCleared * 12) * char.coinMul * costumeCoinMul
-      );
-      const rwExp = Math.round((65 + finalCombo * 5 + stars * 12) * char.expMul);
+      const preview = computeSoloCompleteMutation(stateRef.current, {
+        charName: char.name,
+        charCoinMul: char.coinMul,
+        charExpMul: char.expMul,
+        score,
+        finalCombo,
+        spotsCleared,
+        usedFavTool,
+        touchesDelta: 0,
+      });
 
-      let nextExp = state.exp + rwExp;
-      let nextLevel = state.level;
-      let leveledUp = false;
-      while (nextExp >= expNeededFor(nextLevel)) {
-        nextExp -= expNeededFor(nextLevel);
-        nextLevel += 1;
-        leveledUp = true;
+      const activeUser = userRef.current;
+      if (!activeUser) {
+        setState(preview.state);
+        if (preview.tx) {
+          recordLocalOnlyTx(
+            preview.tx.type,
+            preview.tx.amount,
+            preview.tx.balanceAfter,
+            preview.tx.reason
+          );
+        }
+      } else {
+        void runSaveMutation(activeUser.uid, stateRef.current, (server) =>
+          computeSoloCompleteMutation(server, {
+            charName: char.name,
+            charCoinMul: char.coinMul,
+            charExpMul: char.expMul,
+            score,
+            finalCombo,
+            spotsCleared,
+            usedFavTool,
+            touchesDelta,
+          })
+        )
+          .then(({ result }) => {
+            setState(result.state);
+            void syncLeaderboardEntry(
+              activeUser.uid,
+              result.state,
+              result.state.displayName || activeUser.displayName || 'Người chơi Spa',
+              activeUser.photoURL || ''
+            );
+          })
+          .catch(() => {
+            showToast('Chưa thể lưu thưởng màn Spa lên máy chủ. Vui lòng kiểm tra mạng.');
+          });
       }
 
-      const currentWeek = getCurrentWeekKey();
-      const nextCoins = state.coins + rwCoins;
-      const updatedState: GameState = {
-        ...state,
-        coins: nextCoins,
-        exp: nextExp,
-        level: nextLevel,
-        totalTingles: state.totalTingles + boostedScore,
-        weeklyScore: (state.weeklyKey === currentWeek ? state.weeklyScore : 0) + boostedScore,
-        weeklyKey: currentWeek,
-        sessionsCompleted: state.sessionsCompleted + 1,
-        bestStars: Math.max(state.bestStars, stars),
-        quests: {
-          ...state.quests,
-          sessions: state.quests.sessions + 1,
-        },
+      return {
+        coins: preview.meta?.coinsDelta ?? 0,
+        exp: preview.meta?.expDelta ?? 0,
+        tingles: preview.meta?.tinglesDelta ?? score,
+        stars: preview.meta?.stars ?? 1,
+        spotsCleared,
+        leveledUp: Boolean(preview.meta?.leveledUp),
       };
-      updatedState.achievements = evaluateAchievements(updatedState);
-
-      setState(updatedState);
-      logCoinTx('earn', rwCoins, nextCoins, `Hoàn thành màn Spa (${char.name}, ${stars}★)`);
-      if (userRef.current) {
-        void syncLeaderboardEntry(
-          userRef.current.uid,
-          updatedState,
-          updatedState.displayName || userRef.current.displayName || 'Người chơi Spa',
-          userRef.current.photoURL || ''
-        );
-      }
-
-      return { coins: rwCoins, exp: rwExp, tingles: boostedScore, stars, spotsCleared, leveledUp };
     },
-    [state, logCoinTx]
+    [recordLocalOnlyTx, showToast]
   );
 
   const handleFinishMultiplayer = useCallback(
-    (rank: number, score: number, challengeBonus: number) => {
+    async (matchId: string, rank: number, score: number, challengeBonus: number) => {
       const rw = MULTI_RANK_REWARDS[rank] || MULTI_RANK_REWARDS[4];
-      const totalCoins = rw.coins + challengeBonus;
-      const totalExp = rw.exp;
-      const cur = stateRef.current;
+      const activeUser = userRef.current;
 
-      let nextExp = cur.exp + totalExp;
-      let nextLevel = cur.level;
-      while (nextExp >= expNeededFor(nextLevel)) {
-        nextExp -= expNeededFor(nextLevel);
-        nextLevel += 1;
+      if (!activeUser) {
+        const m = computeMultiplayerRewardMutation(stateRef.current, {
+          rank,
+          score,
+          rankCoins: rw.coins,
+          challengeBonus,
+          expReward: rw.exp,
+        });
+        setState(m.state);
+        if (m.tx) recordLocalOnlyTx(m.tx.type, m.tx.amount, m.tx.balanceAfter, m.tx.reason);
+        audioEngine.playChime('reward');
+        showToast(`Hạng #${rank}! Nhận +${m.meta?.coinsDelta || 0} Coin & +${rw.exp} XP`);
+        return;
       }
 
-      const currentWeek = getCurrentWeekKey();
-      const nextCoins = cur.coins + totalCoins;
-      const updated: GameState = {
-        ...cur,
-        coins: nextCoins,
-        exp: nextExp,
-        level: nextLevel,
-        totalTingles: cur.totalTingles + score,
-        weeklyScore: (cur.weeklyKey === currentWeek ? cur.weeklyScore : 0) + score,
-        weeklyKey: currentWeek,
-        matchesPlayed: cur.matchesPlayed + 1,
-        wins: cur.wins + (rank === 1 ? 1 : 0),
-      };
-      updated.achievements = evaluateAchievements(updated);
-
-      setState(updated);
-      logCoinTx('multiplayer', totalCoins, nextCoins, `Đấu 4 người — Hạng #${rank}`);
-      audioEngine.playChime('reward');
-      showToast(`Hạng #${rank}! Nhận +${totalCoins} Coin & +${totalExp} XP`);
-      if (userRef.current) {
-        void syncLeaderboardEntry(
-          userRef.current.uid,
-          updated,
-          updated.displayName || userRef.current.displayName || 'Người chơi Spa',
-          userRef.current.photoURL || ''
+      // Server-side atomic transaction + deterministic txDocId for idempotency!
+      const idempotentTxId = `mp_${matchId}`;
+      try {
+        const { result, alreadyApplied } = await runSaveMutation(
+          activeUser.uid,
+          stateRef.current,
+          (server) =>
+            computeMultiplayerRewardMutation(server, {
+              rank,
+              score,
+              rankCoins: rw.coins,
+              challengeBonus,
+              expReward: rw.exp,
+            }),
+          idempotentTxId
         );
+        setState(result.state);
+        if (alreadyApplied) {
+          showToast('Thưởng trận này đã được cộng trước đó (chống nhân đôi).');
+          return;
+        }
+        const totalCoins = result.meta?.coinsDelta ?? rw.coins + challengeBonus;
+        audioEngine.playChime('reward');
+        showToast(
+          `Hạng #${rank}! Nhận +${totalCoins} Coin & +${rw.exp} XP (Số dư: ${result.state.coins.toLocaleString('vi-VN')})`
+        );
+        void syncLeaderboardEntry(
+          activeUser.uid,
+          result.state,
+          result.state.displayName || activeUser.displayName || 'Người chơi Spa',
+          activeUser.photoURL || ''
+        );
+      } catch {
+        showToast('Chưa thể cộng thưởng trận lên đám mây. Vui lòng kiểm tra kết nối.');
       }
     },
-    [logCoinTx, showToast]
+    [recordLocalOnlyTx, showToast]
   );
 
   const handleStartGame = useCallback(() => {

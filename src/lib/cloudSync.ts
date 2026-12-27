@@ -1,19 +1,26 @@
 import {
+  collection,
   doc,
   getDoc,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  runTransaction,
   serverTimestamp,
-  setDoc,
-  updateDoc,
   Timestamp,
+  updateDoc,
 } from 'firebase/firestore';
 import {
   CharacterStyle,
+  CoinTransaction,
   GameState,
   LightingPresetId,
   SkillCardId,
 } from '../types/game';
 import { DEFAULT_STATE, getCurrentWeekKey } from './storage';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import { MutationResult, clampInt, sanitizeTxDocId } from './saveMutations';
 
 const COLLECTION_NAME = 'playerSaves';
 
@@ -49,11 +56,6 @@ export interface PlayerSaveDoc {
   questClaimed: [boolean, boolean, boolean];
   createdAt?: Timestamp | ReturnType<typeof serverTimestamp>;
   updatedAt: Timestamp | ReturnType<typeof serverTimestamp>;
-}
-
-function clampInt(val: number, min: number, max: number): number {
-  if (!Number.isFinite(val)) return min;
-  return Math.max(min, Math.min(max, Math.round(val)));
 }
 
 function sanitizeStringList(list: string[], maxItems: number): string[] {
@@ -117,7 +119,7 @@ function stateToPayload(uid: string, state: GameState, includeCreatedAt: boolean
   return base;
 }
 
-function docToGameState(data: Record<string, unknown>): GameState {
+export function docToGameState(data: Record<string, unknown>): GameState {
   const claimedRaw = Array.isArray(data.questClaimed) ? data.questClaimed : [];
   const rawStyle = data.characterStyle;
   const currentWeek = getCurrentWeekKey();
@@ -135,20 +137,23 @@ function docToGameState(data: Record<string, unknown>): GameState {
       typeof data.displayName === 'string' && data.displayName.trim()
         ? data.displayName.trim().slice(0, 32)
         : 'Người chơi Spa',
-    coins: typeof data.coins === 'number' ? Math.max(0, data.coins) : DEFAULT_STATE.coins,
-    exp: typeof data.exp === 'number' ? Math.max(0, data.exp) : DEFAULT_STATE.exp,
-    level: typeof data.level === 'number' ? Math.max(1, data.level) : DEFAULT_STATE.level,
+    coins: typeof data.coins === 'number' ? Math.max(0, Math.round(data.coins)) : DEFAULT_STATE.coins,
+    exp: typeof data.exp === 'number' ? Math.max(0, Math.round(data.exp)) : DEFAULT_STATE.exp,
+    level: typeof data.level === 'number' ? Math.max(1, Math.round(data.level)) : DEFAULT_STATE.level,
     totalTingles:
-      typeof data.totalTingles === 'number' ? data.totalTingles : DEFAULT_STATE.totalTingles,
+      typeof data.totalTingles === 'number'
+        ? Math.max(0, Math.round(data.totalTingles))
+        : DEFAULT_STATE.totalTingles,
     sessionsCompleted:
       typeof data.sessionsCompleted === 'number'
-        ? data.sessionsCompleted
+        ? Math.max(0, Math.round(data.sessionsCompleted))
         : DEFAULT_STATE.sessionsCompleted,
-    wins: typeof data.wins === 'number' ? data.wins : 0,
-    matchesPlayed: typeof data.matchesPlayed === 'number' ? data.matchesPlayed : 0,
+    wins: typeof data.wins === 'number' ? Math.max(0, Math.round(data.wins)) : 0,
+    matchesPlayed:
+      typeof data.matchesPlayed === 'number' ? Math.max(0, Math.round(data.matchesPlayed)) : 0,
     weeklyScore:
       data.weeklyKey === currentWeek && typeof data.weeklyScore === 'number'
-        ? data.weeklyScore
+        ? Math.max(0, Math.round(data.weeklyScore))
         : 0,
     weeklyKey: currentWeek,
     unlockedChars: Array.isArray(data.unlockedChars)
@@ -205,6 +210,64 @@ function docToGameState(data: Record<string, unknown>): GameState {
   };
 }
 
+/**
+ * Real-time listener for the player's cloud save document.
+ * Keeps multiple tabs/devices immediately synchronized without stale overwrites.
+ */
+export function subscribeCloudSave(
+  uid: string,
+  onSave: (state: GameState | null) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  const ref = doc(db, COLLECTION_NAME, uid);
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onSave(null);
+        return;
+      }
+      onSave(docToGameState(snap.data() as Record<string, unknown>));
+    },
+    (error) => {
+      console.warn('Cloud save listener error:', error);
+      onError?.(error);
+    }
+  );
+}
+
+/**
+ * Real-time listener for the player's coin transaction ledger.
+ */
+export function subscribeCloudTransactions(
+  uid: string,
+  onList: (list: CoinTransaction[]) => void
+): () => void {
+  const q = query(
+    collection(db, COLLECTION_NAME, uid, 'transactions'),
+    orderBy('createdAtMs', 'desc'),
+    limit(30)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: CoinTransaction[] = snap.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          type: data.type || 'earn',
+          amount: typeof data.amount === 'number' ? data.amount : 0,
+          balanceAfter: typeof data.balanceAfter === 'number' ? data.balanceAfter : 0,
+          reason: typeof data.reason === 'string' ? data.reason : '',
+          createdAt: typeof data.createdAtMs === 'number' ? data.createdAtMs : Date.now(),
+        };
+      });
+      onList(list);
+    },
+    (err) => console.warn('Transaction listener error:', err)
+  );
+}
+
 export async function loadCloudSave(uid: string): Promise<GameState | null> {
   const path = `${COLLECTION_NAME}/${uid}`;
   try {
@@ -217,32 +280,168 @@ export async function loadCloudSave(uid: string): Promise<GameState | null> {
   }
 }
 
-export async function saveCloudProgress(
+/**
+ * Atomically ensures a player save document exists without overwriting an existing one.
+ */
+export async function ensureCloudSaveExists(
   uid: string,
-  state: GameState,
-  existsHint: boolean
-): Promise<boolean> {
+  seedState: GameState
+): Promise<GameState> {
   const path = `${COLLECTION_NAME}/${uid}`;
+  const ref = doc(db, COLLECTION_NAME, uid);
   try {
-    const ref = doc(db, COLLECTION_NAME, uid);
-    if (!existsHint) {
-      await setDoc(ref, stateToPayload(uid, state, true));
-      return true;
-    }
-
-    const { ownerId: _ownerId, ...updateFields } = stateToPayload(uid, state, false);
-    await updateDoc(ref, updateFields);
-    return true;
-  } catch (error) {
-    // Fallback to setDoc if remote doc was cleared
-    if (existsHint) {
-      try {
-        await setDoc(doc(db, COLLECTION_NAME, uid), stateToPayload(uid, state, true));
-        return true;
-      } catch (err2) {
-        handleFirestoreError(err2, OperationType.CREATE, path);
+    return await runTransaction(db, async (txn) => {
+      const snap = await txn.get(ref);
+      if (snap.exists()) {
+        return docToGameState(snap.data() as Record<string, unknown>);
       }
-    }
-    handleFirestoreError(error, OperationType.CREATE, path);
+      txn.set(ref, stateToPayload(uid, seedState, true));
+      return seedState;
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
+}
+
+/**
+ * Executes an atomic Firestore transaction against the latest server document.
+ * Prevents lost coins/items across concurrent tabs/devices and enforces optional idempotency via txDocId.
+ */
+export async function runSaveMutation(
+  uid: string,
+  fallbackState: GameState,
+  mutateFn: (serverState: GameState) => MutationResult,
+  txDocId?: string
+): Promise<{ result: MutationResult; alreadyApplied: boolean }> {
+  const path = `${COLLECTION_NAME}/${uid}`;
+  const saveRef = doc(db, COLLECTION_NAME, uid);
+  const txRef = txDocId
+    ? doc(db, COLLECTION_NAME, uid, 'transactions', sanitizeTxDocId(txDocId))
+    : doc(collection(db, COLLECTION_NAME, uid, 'transactions'));
+
+  try {
+    return await runTransaction(db, async (txn) => {
+      if (txDocId) {
+        const existingTx = await txn.get(txRef);
+        if (existingTx.exists()) {
+          const curSnap = await txn.get(saveRef);
+          const curState = curSnap.exists()
+            ? docToGameState(curSnap.data() as Record<string, unknown>)
+            : fallbackState;
+          return {
+            result: { state: curState, patch: {}, meta: { alreadyApplied: true } },
+            alreadyApplied: true,
+          };
+        }
+      }
+
+      const snap = await txn.get(saveRef);
+      const exists = snap.exists();
+      const serverState = exists
+        ? docToGameState(snap.data() as Record<string, unknown>)
+        : fallbackState;
+
+      const mutation = mutateFn(serverState);
+      if (mutation.meta?.alreadyApplied) {
+        return { result: mutation, alreadyApplied: true };
+      }
+
+      if (!exists) {
+        txn.set(saveRef, stateToPayload(uid, mutation.state, true));
+      } else if (Object.keys(mutation.patch).length > 0) {
+        txn.update(saveRef, {
+          ...mutation.patch,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      if (mutation.tx) {
+        txn.set(txRef, {
+          ownerId: uid,
+          type: mutation.tx.type,
+          amount: Math.round(mutation.tx.amount),
+          balanceAfter: Math.max(0, Math.round(mutation.tx.balanceAfter)),
+          reason: mutation.tx.reason.slice(0, 100),
+          createdAtMs: Date.now(),
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      return { result: mutation, alreadyApplied: false };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * Partial update strictly for non-economy UI preferences.
+ * NEVER writes coins, ownedItems, equipped*, unlockedChars, exp, level, or claim flags!
+ */
+export async function updateCloudPreferences(
+  uid: string,
+  prefs: {
+    displayName?: string;
+    selectedChar?: string;
+    characterStyle?: CharacterStyle;
+    lighting?: LightingPresetId;
+    achievements?: string[];
+  }
+): Promise<void> {
+  const path = `${COLLECTION_NAME}/${uid}`;
+  const patch: Record<string, unknown> = {
+    updatedAt: serverTimestamp(),
+  };
+  if (prefs.displayName !== undefined) {
+    patch.displayName = prefs.displayName.trim().slice(0, 32) || 'Người chơi Spa';
+  }
+  if (prefs.selectedChar !== undefined) {
+    patch.selectedChar = sanitizeId(prefs.selectedChar, 'mai');
+  }
+  if (prefs.characterStyle !== undefined) {
+    patch.characterStyle =
+      prefs.characterStyle === 'anime2d' || prefs.characterStyle === 'pixar3d'
+        ? prefs.characterStyle
+        : 'realistic';
+  }
+  if (prefs.lighting !== undefined) {
+    patch.lighting =
+      prefs.lighting === 'sunset' || prefs.lighting === 'lavender' ? prefs.lighting : 'dawn';
+  }
+  if (prefs.achievements !== undefined) {
+    patch.achievements = sanitizeStringList(prefs.achievements, 30);
+  }
+
+  try {
+    await updateDoc(doc(db, COLLECTION_NAME, uid), patch);
+  } catch (err) {
+    console.warn('Could not update preferences:', err);
+  }
+}
+
+/**
+ * Safely increments questTouches on the server without overwriting coins or inventory.
+ */
+export async function syncQuestTouchesDelta(
+  uid: string,
+  fallbackState: GameState,
+  deltaTouches: number
+): Promise<void> {
+  const cleanDelta = Math.max(0, Math.round(deltaTouches));
+  if (cleanDelta <= 0) return;
+  await runSaveMutation(uid, fallbackState, (server) => {
+    const nextTouches = clampInt(server.quests.touches + cleanDelta, 0, 10000000);
+    return {
+      state: {
+        ...server,
+        quests: {
+          ...server.quests,
+          touches: nextTouches,
+        },
+      },
+      patch: {
+        questTouches: nextTouches,
+      },
+    };
+  });
 }
