@@ -1,0 +1,6 @@
+{
+  "name": "ASMR: Thư Giãn • Spa",
+  "description": "Game chăm sóc Spa thư giãn với âm thanh Pink Noise êm ái, 10 nhân vật nữ đặc sắc, 7 biểu cảm sống động, nhiệm vụ hàng ngày và cửa hàng phụ kiện.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

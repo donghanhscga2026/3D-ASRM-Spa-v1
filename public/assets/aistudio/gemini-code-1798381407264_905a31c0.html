@@ -1,0 +1,1432 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ASMR: Thư Giãn • Spa — Nhiều Biểu Cảm & Nhân Vật Đặc Sắc</title>
+  <style>
+    /* =========================================================
+       1. BIẾN MÀU SẮC & CÀI ĐẶT CHUNG
+       ========================================================= */
+    :root {
+      --bg-dark: #1d1426;
+      --bg-mid: #322142;
+      --pink: #f472b6;
+      --pink-light: #fbcfe8;
+      --purple: #8b5cf6;
+      --purple-dark: #5b21b6;
+      --purple-soft: #ede9fe;
+      --blue: #38bdf8;
+      --gold: #f59e0b;
+      --gold-light: #fef08a;
+      --text: #3b2c45;
+      --text-muted: #6b7280;
+      --glass: rgba(255, 255, 255, 0.88);
+      --glass-strong: rgba(255, 255, 255, 0.96);
+      --shadow: 0 14px 40px rgba(76, 29, 149, 0.16);
+      --shadow-sm: 0 6px 18px rgba(76, 29, 149, 0.1);
+      --radius-lg: 28px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      user-select: none;
+    }
+
+    body {
+      min-height: 100vh;
+      background:
+        radial-gradient(circle at 15% 20%, rgba(244, 114, 182, 0.25), transparent 40%),
+        radial-gradient(circle at 85% 80%, rgba(139, 92, 246, 0.28), transparent 40%),
+        linear-gradient(135deg, var(--bg-dark), var(--bg-mid), #1e1933);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow: hidden;
+      color: var(--text);
+      padding: 12px;
+    }
+
+    .game-shell {
+      width: 100%;
+      max-width: 1180px;
+      height: 700px;
+      max-height: calc(100vh - 24px);
+      background: linear-gradient(135deg, #fdf2f8, #f5f3ff, #e0f2fe);
+      border-radius: var(--radius-lg);
+      border: 2.5px solid rgba(255, 255, 255, 0.88);
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .ambient-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 1; }
+
+    .ambient-orb {
+      position: absolute;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(255,255,255,0.85), rgba(255,255,255,0));
+      animation: driftOrb linear infinite;
+      opacity: 0.55;
+    }
+
+    @keyframes driftOrb {
+      0% { transform: translateY(20px) scale(0.8); opacity: 0; }
+      25% { opacity: 0.65; }
+      75% { opacity: 0.55; }
+      100% { transform: translateY(-140px) scale(1.15); opacity: 0; }
+    }
+
+    /* =========================================================
+       2. THANH TRẠNG THÁI (TOP BAR)
+       ========================================================= */
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 22px;
+      background: rgba(255, 255, 255, 0.84);
+      backdrop-filter: blur(14px);
+      border-bottom: 1.5px solid rgba(255, 255, 255, 0.95);
+      z-index: 30;
+      gap: 12px;
+    }
+
+    .brand { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+    .brand-icon {
+      width: 40px; height: 40px; border-radius: 14px;
+      background: linear-gradient(135deg, #f472b6, #8b5cf6);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 20px; color: #fff; box-shadow: 0 6px 14px rgba(139, 92, 246, 0.35);
+    }
+    .brand-text h1 { font-size: 16px; font-weight: 900; color: var(--purple-dark); line-height: 1.1; }
+    .brand-text span { font-size: 11px; color: var(--text-muted); font-weight: 600; }
+
+    .player-stats { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .stat-pill {
+      background: #fff; border: 1.5px solid #e9d5ff; border-radius: 99px;
+      padding: 6px 14px; display: flex; align-items: center; gap: 7px;
+      font-size: 13px; font-weight: 800; color: var(--purple-dark); box-shadow: var(--shadow-sm);
+    }
+    .stat-pill.coin { border-color: #fde68a; background: linear-gradient(180deg, #fffbeb, #fef3c7); color: #b45309; }
+    .stat-pill.gem { border-color: #fbcfe8; background: linear-gradient(180deg, #fdf2f8, #fce7f3); color: #be185d; }
+
+    .level-box {
+      display: flex; align-items: center; gap: 8px; background: #fff;
+      border: 1.5px solid #ddd6fe; border-radius: 99px; padding: 5px 14px 5px 6px; box-shadow: var(--shadow-sm);
+    }
+    .level-badge {
+      width: 28px; height: 28px; border-radius: 50%;
+      background: linear-gradient(135deg, #8b5cf6, #ec4899); color: #fff;
+      font-size: 12px; font-weight: 900; display: flex; align-items: center; justify-content: center;
+    }
+    .exp-wrap { display: flex; flex-direction: column; width: 96px; }
+    .exp-label { font-size: 10px; font-weight: 800; color: var(--purple-dark); display: flex; justify-content: space-between; }
+    .exp-track { height: 6px; background: #ede9fe; border-radius: 99px; overflow: hidden; margin-top: 2px; }
+    .exp-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #a78bfa, #f472b6); border-radius: 99px; transition: width 0.35s ease; }
+
+    .nav-actions { display: flex; align-items: center; gap: 8px; }
+
+    /* =========================================================
+       3. NÚT BẤM CHUNG
+       ========================================================= */
+    .btn {
+      border: none; border-radius: 99px; padding: 10px 22px; font-size: 13.5px; font-weight: 800;
+      cursor: pointer; transition: transform 0.16s, box-shadow 0.16s, opacity 0.16s;
+      background: linear-gradient(135deg, #f472b6, #8b5cf6); color: #fff;
+      box-shadow: 0 6px 18px rgba(139, 92, 246, 0.3);
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    }
+    .btn:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(139, 92, 246, 0.42); }
+    .btn:active:not(:disabled) { transform: translateY(0); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-gold { background: linear-gradient(135deg, #fbbf24, #f59e0b); color: #451a03; box-shadow: 0 6px 18px rgba(245, 158, 11, 0.35); }
+    .btn-ghost { background: #fff; color: var(--purple-dark); border: 1.5px solid #ddd6fe; box-shadow: var(--shadow-sm); }
+    .btn-sm { padding: 6px 14px; font-size: 12px; }
+    .btn-icon { width: 36px; height: 36px; padding: 0; border-radius: 50%; }
+
+    /* =========================================================
+       4. HỆ THỐNG MÀN HÌNH
+       ========================================================= */
+    .screen {
+      flex: 1; display: none; flex-direction: column; align-items: center;
+      justify-content: center; padding: 18px 24px; position: relative; z-index: 5; overflow-y: auto;
+    }
+    .screen.active { display: flex; animation: fadeScreen 0.28s ease; }
+
+    @keyframes fadeScreen {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* =========================================================
+       5. MÀN HÌNH CHÍNH (HOME)
+       ========================================================= */
+    #screen-home {
+      background:
+        radial-gradient(circle at 20% 25%, rgba(251, 207, 232, 0.65), transparent 45%),
+        radial-gradient(circle at 80% 75%, rgba(196, 181, 253, 0.65), transparent 45%);
+    }
+    .home-layout { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 28px; width: 100%; max-width: 980px; align-items: center; }
+    .home-hero { background: var(--glass); backdrop-filter: blur(16px); border: 2px solid #fff; border-radius: 30px; padding: 36px 40px; box-shadow: var(--shadow); }
+    .hero-tag { display: inline-flex; align-items: center; gap: 6px; background: #f3e8ff; color: var(--purple-dark); font-size: 12px; font-weight: 800; padding: 5px 14px; border-radius: 99px; margin-bottom: 12px; }
+    .hero-title { font-size: 64px; font-weight: 900; letter-spacing: 5px; background: linear-gradient(90deg, #ec4899, #8b5cf6, #0ea5e9); -webkit-background-clip: text; color: transparent; line-height: 1; margin-bottom: 8px; }
+    .hero-sub { font-size: 15px; color: var(--text-muted); line-height: 1.5; margin-bottom: 24px; }
+    .home-menu { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .home-menu .btn-play { grid-column: span 2; padding: 15px 28px; font-size: 17px; }
+
+    .home-side { display: flex; flex-direction: column; gap: 14px; }
+    .side-card { background: var(--glass); border: 2px solid #fff; border-radius: 24px; padding: 18px 20px; box-shadow: var(--shadow-sm); }
+    .side-card h3 { font-size: 14.5px; color: var(--purple-dark); margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between; }
+
+    .daily-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 12px; }
+    .daily-day { background: #faf5ff; border: 1.5px solid #e9d5ff; border-radius: 12px; padding: 8px 4px; text-align: center; font-size: 11px; font-weight: 700; color: var(--text-muted); }
+    .daily-day.claimed { background: #dcfce7; border-color: #86efac; color: #166534; }
+    .daily-day.today { background: linear-gradient(180deg, #fffbeb, #fef3c7); border-color: #f59e0b; color: #92400e; box-shadow: 0 4px 10px rgba(245, 158, 11, 0.25); }
+
+    .quest-item { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; background: #faf5ff; border-radius: 12px; margin-bottom: 8px; font-size: 12px; border: 1px solid #ede9fe; }
+    .quest-item:last-child { margin-bottom: 0; }
+    .quest-info strong { display: block; color: var(--text); }
+    .quest-info span { color: var(--text-muted); font-size: 11px; }
+
+    /* =========================================================
+       6. MÀN HÌNH LUẬT CHƠI (RULES)
+       ========================================================= */
+    .section-title { font-size: 26px; font-weight: 900; color: var(--purple-dark); text-align: center; margin-bottom: 4px; }
+    .section-sub { font-size: 13.5px; color: var(--text-muted); text-align: center; margin-bottom: 18px; }
+    .rules-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; width: 100%; max-width: 860px; margin-bottom: 22px; }
+    .rule-card { background: var(--glass); border: 2px solid #fff; border-radius: 22px; padding: 20px 22px; box-shadow: var(--shadow-sm); display: flex; gap: 14px; align-items: flex-start; }
+    .rule-num { width: 42px; height: 42px; border-radius: 14px; background: linear-gradient(135deg, #f9a8d4, #c4b5fd); color: #fff; font-size: 18px; font-weight: 900; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .rule-card h3 { font-size: 15.5px; color: var(--purple-dark); margin-bottom: 4px; }
+    .rule-card p { font-size: 13px; color: var(--text-muted); line-height: 1.5; }
+
+    /* =========================================================
+       7. MÀN HÌNH CHỌN & MỞ KHÓA NHÂN VẬT
+       ========================================================= */
+    .char-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; width: 100%; max-width: 980px; margin-bottom: 16px; }
+    .char-card {
+      background: var(--glass-strong); border-radius: 20px; padding: 12px 10px;
+      text-align: center; cursor: pointer; border: 3px solid transparent;
+      box-shadow: var(--shadow-sm); transition: transform 0.16s, border-color 0.16s, box-shadow 0.16s; position: relative;
+    }
+    .char-card:hover { transform: translateY(-4px); }
+    .char-card.selected { border-color: var(--pink); background: linear-gradient(180deg, #ffffff, #fff1f2); box-shadow: 0 10px 26px rgba(244, 114, 182, 0.3); }
+    .char-card.locked { background: rgba(241, 245, 249, 0.9); border-color: #cbd5e1; }
+    .char-card.locked .char-avatar { filter: grayscale(0.55) brightness(0.92); }
+
+    .char-badge { position: absolute; top: -9px; left: 50%; transform: translateX(-50%); padding: 2px 10px; border-radius: 99px; font-size: 10px; font-weight: 800; white-space: nowrap; box-shadow: 0 3px 8px rgba(0,0,0,0.12); }
+    .char-badge.sel { background: var(--pink); color: #fff; }
+    .char-badge.lock { background: #475569; color: #fff; }
+
+    .char-avatar { width: 84px; height: 84px; margin: 2px auto 8px; border-radius: 50%; overflow: hidden; border: 2.5px solid #fff; box-shadow: 0 4px 12px rgba(0,0,0,0.08); background: #fdf2f8; }
+    .char-name { font-weight: 900; font-size: 13.5px; color: var(--text); min-height: 18px; }
+    .char-pref { font-size: 11px; color: var(--purple-dark); margin: 2px 0 5px; min-height: 15px; }
+    .char-trait { font-size: 10px; color: #64748b; margin-bottom: 5px; }
+    .char-bonus { font-size: 10.5px; font-weight: 700; color: #059669; background: #d1fae5; display: inline-block; padding: 2px 8px; border-radius: 99px; }
+    .unlock-btn { margin-top: 6px; width: 100%; padding: 5px 8px; font-size: 11px; }
+
+    /* =========================================================
+       8. MÀN HÌNH CỬA HÀNG PHỤ KIỆN (SHOP)
+       ========================================================= */
+    .shop-tabs { display: flex; gap: 8px; margin-bottom: 16px; background: rgba(255,255,255,0.75); padding: 5px; border-radius: 99px; border: 1.5px solid #fff; }
+    .shop-tab { border: none; background: transparent; padding: 8px 18px; border-radius: 99px; font-size: 13px; font-weight: 800; color: var(--text-muted); cursor: pointer; transition: all 0.16s; }
+    .shop-tab.active { background: linear-gradient(135deg, #f472b6, #8b5cf6); color: #fff; box-shadow: 0 4px 12px rgba(139, 92, 246, 0.3); }
+
+    .shop-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; width: 100%; max-width: 960px; margin-bottom: 14px; }
+    .shop-item { background: var(--glass-strong); border: 2px solid #fff; border-radius: 20px; padding: 16px 14px; text-align: center; box-shadow: var(--shadow-sm); display: flex; flex-direction: column; justify-content: space-between; gap: 8px; }
+    .shop-item.equipped { border-color: #10b981; background: linear-gradient(180deg, #ffffff, #ecfdf5); }
+    .shop-icon { font-size: 38px; height: 52px; display: flex; align-items: center; justify-content: center; filter: drop-shadow(0 4px 8px rgba(0,0,0,0.08)); }
+    .shop-item h4 { font-size: 13.5px; color: var(--text); }
+    .shop-item p { font-size: 11px; color: var(--text-muted); line-height: 1.35; }
+    .shop-req { font-size: 10.5px; font-weight: 700; color: #7c3aed; }
+
+    /* =========================================================
+       9. MÀN HÌNH CHƠI GAME (SPA STAGE)
+       ========================================================= */
+    #screen-game {
+      padding: 0; justify-content: flex-start;
+      background: radial-gradient(circle at 50% 40%, #fff7ed 0%, #fde2e8 38%, #ddd6fe 78%, #c4b5fd 100%);
+      overflow: hidden; cursor: none;
+    }
+
+    .fairy-lights { position: absolute; top: 0; left: 0; right: 0; height: 50px; display: flex; justify-content: space-around; pointer-events: none; z-index: 4; opacity: 0; transition: opacity 0.4s; }
+    .fairy-lights.on { opacity: 1; }
+    .bulb { width: 12px; height: 12px; border-radius: 50%; background: #fef08a; margin-top: 12px; box-shadow: 0 0 14px 4px rgba(253, 224, 71, 0.85); animation: twinkle 1.8s ease-in-out infinite alternate; }
+    .bulb:nth-child(even) { animation-delay: 0.7s; background: #fbcfe8; box-shadow: 0 0 14px 4px rgba(244, 114, 182, 0.75); }
+    @keyframes twinkle { from { opacity: 0.55; transform: scale(0.9); } to { opacity: 1; transform: scale(1.15); } }
+
+    .decor-candle { position: absolute; bottom: 96px; left: 44px; font-size: 46px; z-index: 6; pointer-events: none; opacity: 0; filter: drop-shadow(0 0 16px rgba(251, 191, 36, 0.75)); transition: opacity 0.4s; }
+    .decor-candle.on { opacity: 1; }
+    .decor-plant { position: absolute; bottom: 94px; right: 46px; font-size: 48px; z-index: 6; pointer-events: none; opacity: 0; filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.12)); transition: opacity 0.4s; }
+    .decor-plant.on { opacity: 1; }
+
+    .game-hud { position: absolute; top: 14px; left: 18px; right: 18px; display: flex; justify-content: space-between; align-items: center; z-index: 25; pointer-events: none; }
+    .hud-pill {
+      pointer-events: auto; background: rgba(255,255,255,0.9); backdrop-filter: blur(10px);
+      border: 2px solid #fff; border-radius: 99px; padding: 7px 16px; font-size: 12.5px;
+      font-weight: 800; color: var(--purple-dark); box-shadow: var(--shadow-sm); display: flex; align-items: center; gap: 8px;
+    }
+
+    .meter-card { width: 390px; background: rgba(255,255,255,0.92); backdrop-filter: blur(12px); border: 2px solid #fff; border-radius: 20px; padding: 8px 16px; text-align: center; box-shadow: 0 8px 24px rgba(139, 92, 246, 0.22); }
+    .meter-title { font-size: 11px; font-weight: 900; letter-spacing: 0.7px; color: var(--purple-dark); margin-bottom: 4px; }
+    .meter-track { height: 16px; background: #f3e8ff; border-radius: 99px; overflow: hidden; border: 1.5px solid #fff; }
+    .meter-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #67e8f9, #f9a8d4, #fde047); border-radius: 99px; transition: width 0.18s ease-out; box-shadow: 0 0 12px rgba(249, 168, 182, 0.85); }
+    .meter-meta { margin-top: 3px; font-size: 11.5px; font-weight: 800; color: #be185d; display: flex; justify-content: space-between; }
+
+    .wave-bars { display: flex; align-items: center; gap: 3px; height: 16px; }
+    .wave-bar { width: 3px; height: 5px; border-radius: 99px; background: linear-gradient(180deg, #ec4899, #8b5cf6); transition: height 0.08s; }
+
+    /* Nhãn cảm xúc (Mood pill) */
+    .mood-pill {
+      position: absolute; top: 104px; left: 30px; background: rgba(255,255,255,0.94);
+      border: 2px solid #fbcfe8; border-radius: 99px; padding: 7px 18px;
+      font-size: 13px; font-weight: 800; color: var(--purple-dark);
+      box-shadow: var(--shadow-sm); z-index: 22; pointer-events: none; transition: all 0.25s ease;
+    }
+    .mood-pill.happy { background: #fdf2f8; border-color: #f472b6; color: #be185d; }
+    .mood-pill.love { background: #fff1f2; border-color: #fb7185; color: #e11d48; }
+    .mood-pill.sleepy { background: #f5f3ff; border-color: #c4b5fd; color: #5b21b6; }
+    .mood-pill.sad { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
+    .mood-pill.tickle { background: #fefce8; border-color: #fde047; color: #a16207; }
+    .mood-pill.surprised { background: #ecfeff; border-color: #67e8f9; color: #0e7490; }
+
+    /* Thanh thử nhanh 7 biểu cảm */
+    .expr-preview {
+      position: absolute; left: 26px; top: 158px; display: flex; flex-direction: column;
+      gap: 6px; z-index: 28; cursor: default;
+    }
+    .expr-btn {
+      background: rgba(255,255,255,0.88); border: 1.5px solid #e9d5ff; border-radius: 99px;
+      padding: 5px 11px; font-size: 11px; font-weight: 800; color: var(--purple-dark);
+      cursor: pointer; transition: all 0.15s; text-align: left; box-shadow: var(--shadow-sm);
+    }
+    .expr-btn:hover { background: #fdf2f8; border-color: var(--pink); transform: translateX(3px); }
+
+    /* Combo Tingle */
+    .combo-box { position: absolute; top: 108px; right: 44px; text-align: center; pointer-events: none; opacity: 0; transform: scale(0.8); transition: opacity 0.22s, transform 0.22s; z-index: 22; }
+    .combo-box.show { opacity: 1; transform: scale(1.1); }
+    .combo-title { font-size: 13px; font-weight: 900; color: #d97706; letter-spacing: 0.8px; text-shadow: 0 2px 10px rgba(255,255,255,0.9); }
+    .combo-num { font-size: 46px; font-weight: 900; color: #f59e0b; line-height: 1; text-shadow: 0 4px 16px rgba(245, 158, 11, 0.45); }
+
+    .stage-center { width: 100%; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; position: relative; z-index: 5; padding-top: 46px; padding-bottom: 66px; }
+    .character-stage { width: 390px; height: 420px; position: relative; filter: drop-shadow(0 18px 40px rgba(139, 92, 246, 0.24)); transition: filter 0.2s, transform 0.2s; }
+    .character-stage.active-touch { filter: drop-shadow(0 0 24px rgba(244, 114, 182, 0.72)); }
+    .character-stage.wiggle { animation: softWiggle 0.35s ease; }
+
+    @keyframes softWiggle {
+      0%, 100% { transform: translateX(0); }
+      25% { transform: translateX(-3px) rotate(-0.8deg); }
+      75% { transform: translateX(3px) rotate(0.8deg); }
+    }
+
+    .expr-group { transition: opacity 0.22s ease; }
+    .hit-zone { position: absolute; top: 78px; left: 72px; width: 246px; height: 235px; border-radius: 50%; z-index: 15; }
+    .stage-hint { margin-top: 4px; background: rgba(255,255,255,0.88); padding: 5px 18px; border-radius: 99px; font-size: 12.5px; font-weight: 700; color: var(--purple-dark); box-shadow: var(--shadow-sm); }
+
+    .toolbar {
+      position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
+      display: flex; gap: 8px; padding: 8px 12px; background: rgba(255,255,255,0.92);
+      backdrop-filter: blur(12px); border-radius: 22px; border: 2px solid #fff;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.16); z-index: 30; cursor: default;
+    }
+    .tool { padding: 7px 13px; border-radius: 14px; background: #faf5ff; border: 2px solid transparent; cursor: pointer; font-size: 12px; font-weight: 800; color: var(--purple-dark); display: flex; align-items: center; gap: 6px; transition: all 0.16s; }
+    .tool:hover { background: #f3e8ff; transform: translateY(-2px); }
+    .tool.active { background: linear-gradient(135deg, #fdf2f8, #fce7f3); border-color: var(--pink); box-shadow: 0 4px 12px rgba(244, 114, 182, 0.35); transform: translateY(-3px); }
+
+    #cursor { position: fixed; pointer-events: none; font-size: 36px; z-index: 9999; transform: translate(-50%, -50%); display: none; filter: drop-shadow(0 0 10px rgba(255,255,255,0.95)); }
+
+    .bubble { position: absolute; pointer-events: none; border-radius: 50%; background: radial-gradient(circle at 30% 30%, #fff, rgba(255,255,255,0.45)); border: 1px solid rgba(255,255,255,0.95); z-index: 16; animation: floatBubble 1.05s ease-out forwards; }
+    @keyframes floatBubble { 0% { transform: scale(0.35) translate(0, 0); opacity: 1; } 100% { transform: scale(1.35) translate(var(--dx), -68px); opacity: 0; } }
+
+    .sparkle { position: absolute; pointer-events: none; font-size: 18px; z-index: 17; animation: sparklePop 0.9s ease-out forwards; }
+    @keyframes sparklePop { 0% { transform: scale(0.3) rotate(0deg); opacity: 1; } 100% { transform: scale(1.45) translateY(-42px) rotate(45deg); opacity: 0; } }
+
+    .asmr-text { position: absolute; pointer-events: none; color: var(--purple-dark); font-size: 15px; font-weight: 800; font-style: italic; z-index: 18; text-shadow: 0 2px 8px rgba(255,255,255,0.95); animation: textFloat 1.15s ease-out forwards; }
+    @keyframes textFloat { 0% { opacity: 0; transform: translateY(8px) scale(0.9); } 20% { opacity: 1; } 100% { opacity: 0; transform: translateY(-46px) scale(1.08); } }
+
+    .ripple { position: absolute; pointer-events: none; width: 24px; height: 24px; border-radius: 50%; border: 2px solid rgba(244, 114, 182, 0.78); transform: translate(-50%, -50%) scale(0.5); z-index: 15; animation: rippleOut 0.8s ease-out forwards; }
+    @keyframes rippleOut { to { transform: translate(-50%, -50%) scale(3.8); opacity: 0; } }
+
+    .confetti { position: absolute; width: 9px; height: 9px; border-radius: 2px; pointer-events: none; z-index: 60; animation: confettiFall 1.8s ease-in forwards; }
+    @keyframes confettiFall { 0% { opacity: 1; transform: translate(0, 0) rotate(0deg); } 100% { opacity: 0; transform: translate(var(--dx), 260px) rotate(520deg); } }
+
+    .modal-overlay { position: absolute; inset: 0; background: rgba(35,25,45,0.52); backdrop-filter: blur(8px); display: none; align-items: center; justify-content: center; z-index: 50; cursor: default; }
+    .modal-overlay.active { display: flex; }
+    .modal-box { background: rgba(255,255,255,0.96); border-radius: 28px; padding: 32px 42px; text-align: center; border: 3px solid var(--pink-light); box-shadow: 0 24px 60px rgba(0,0,0,0.3); max-width: 440px; width: 92%; }
+    .reward-row { display: flex; justify-content: center; gap: 12px; margin: 16px 0 22px; }
+    .reward-chip { background: #faf5ff; border: 1.5px solid #e9d5ff; border-radius: 14px; padding: 10px 16px; font-size: 14px; font-weight: 900; color: var(--purple-dark); }
+
+    .toast { position: absolute; top: 76px; left: 50%; transform: translateX(-50%) translateY(-16px); background: #3b2c45; color: #fff; padding: 9px 20px; border-radius: 99px; font-size: 13px; font-weight: 700; z-index: 100; opacity: 0; pointer-events: none; transition: all 0.28s ease; box-shadow: 0 10px 26px rgba(0,0,0,0.25); }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  </style>
+</head>
+<body>
+
+<div id="cursor">🖌️</div>
+
+<div class="game-shell">
+  <div class="ambient-layer" id="ambientLayer"></div>
+  <div class="toast" id="toast"></div>
+
+  <!-- ===== THANH TRẠNG THÁI CHUNG ===== -->
+  <header class="topbar">
+    <div class="brand" onclick="goScreen('screen-home')">
+      <div class="brand-icon">🎧</div>
+      <div class="brand-text">
+        <h1>ASMR: THƯ GIÃN • SPA</h1>
+        <span>7 biểu cảm sống động • 10 nhân vật đặc sắc</span>
+      </div>
+    </div>
+
+    <div class="player-stats">
+      <div class="level-box">
+        <div class="level-badge" id="uiLevel">1</div>
+        <div class="exp-wrap">
+          <div class="exp-label"><span>CẤP</span><span id="uiExpText">0/100</span></div>
+          <div class="exp-track"><div class="exp-fill" id="uiExpFill"></div></div>
+        </div>
+      </div>
+
+      <div class="stat-pill coin">💰 <span id="uiCoins">250</span></div>
+      <div class="stat-pill gem">✨ <span id="uiTingles">0</span></div>
+    </div>
+
+    <div class="nav-actions">
+      <button class="btn btn-ghost btn-sm" onclick="goScreen('screen-chars')">Nhân vật</button>
+      <button class="btn btn-ghost btn-sm" onclick="goScreen('screen-shop')">Cửa hàng</button>
+      <button class="btn btn-ghost btn-icon" id="btnMute" title="Bật/tắt âm thanh" onclick="toggleMute()">🔊</button>
+    </div>
+  </header>
+
+  <!-- ===== 1. MÀN HÌNH CHÍNH (HOME) ===== -->
+  <section class="screen active" id="screen-home">
+    <div class="home-layout">
+      <div class="home-hero">
+        <div class="hero-tag">✨ Phiên bản nâng cấp • 7 biểu cảm gương mặt</div>
+        <div class="hero-title">ASMR</div>
+        <p class="hero-sub">
+          Chăm sóc <strong>10 nhân vật nữ đặc sắc</strong> bằng âm thanh <strong>Pink Noise êm ái</strong>, ngắm 7 biểu cảm <em>Vui, Yêu thích, Ngái ngủ, Nhột, Ngạc nhiên, Buồn</em> thay đổi ngay trên mặt!
+        </p>
+
+        <div class="home-menu">
+          <button class="btn btn-play" onclick="goScreen('screen-chars')">▶ BẮT ĐẦU CHƠI</button>
+          <button class="btn btn-ghost" onclick="goScreen('screen-shop')">🛍️ CỬA HÀNG PHỤ KIỆN</button>
+          <button class="btn btn-ghost" onclick="goScreen('screen-rules')">📖 LUẬT CHƠI</button>
+        </div>
+      </div>
+
+      <div class="home-side">
+        <div class="side-card">
+          <h3>
+            <span>🎁 Điểm danh nhận thưởng</span>
+            <button class="btn btn-gold btn-sm" id="btnDaily" onclick="claimDaily()">Nhận quà</button>
+          </h3>
+          <div class="daily-row" id="dailyRow"></div>
+        </div>
+
+        <div class="side-card">
+          <h3><span>🏆 Nhiệm vụ thư giãn</span><span style="font-size:11px; color:#6b7280;" id="questDoneCount">0/3</span></h3>
+          <div id="questList"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 2. MÀN HÌNH LUẬT CHƠI ===== -->
+  <section class="screen" id="screen-rules">
+    <h2 class="section-title">HƯỚNG DẪN • LUẬT CHƠI</h2>
+    <p class="section-sub">Chăm sóc đúng cách để nhân vật luôn vui vẻ và thư giãn tối đa</p>
+    <div class="rules-grid">
+      <div class="rule-card">
+        <div class="rule-num">1</div>
+        <div>
+          <h3>10 nhân vật với nét riêng</h3>
+          <p>Mỗi nhân vật có tông da, màu tóc, màu khăn spa, sở thích âm thanh và thưởng Xu/EXP khác nhau.</p>
+        </div>
+      </div>
+      <div class="rule-card">
+        <div class="rule-num">2</div>
+        <div>
+          <h3>7 biểu cảm sống động</h3>
+          <p>Dùng đúng dụng cụ sở thích → <strong>Yêu thích</strong>. Lăn đá → <strong>Ngái ngủ</strong>. Nhíp gắp → <strong>Nhột</strong>. Xịt khoáng → <strong>Ngạc nhiên</strong>. Bỏ dở → <strong>Buồn</strong>.</p>
+        </div>
+      </div>
+      <div class="rule-card">
+        <div class="rule-num">3</div>
+        <div>
+          <h3>Chỉ tăng % khi chạm đúng nhân vật</h3>
+          <p>Giữ chuột trái và vuốt trúng khuôn mặt hoặc tai nhân vật để tăng thanh thư giãn, nhận Xu thưởng và lên cấp.</p>
+        </div>
+      </div>
+      <div class="rule-card">
+        <div class="rule-num">4</div>
+        <div>
+          <h3>Mua Phụ kiện & Trang trí Spa</h3>
+          <p>Dùng Xu mua băng đô, kẹp hoa, tai nghe phát sáng, vương miện, đèn dây, nến thơm và hiệu ứng hạt đặc biệt.</p>
+        </div>
+      </div>
+    </div>
+    <div style="display:flex; gap:12px;">
+      <button class="btn btn-ghost" onclick="goScreen('screen-home')">Quay lại</button>
+      <button class="btn" onclick="goScreen('screen-chars')">CHỌN NHÂN VẬT ▶</button>
+    </div>
+  </section>
+
+  <!-- ===== 3. MÀN HÌNH CHỌN NHÂN VẬT ===== -->
+  <section class="screen" id="screen-chars">
+    <h2 class="section-title">CHỌN NHÂN VẬT</h2>
+    <p class="section-sub">10 nhân vật nữ đặc sắc • Dùng Xu hoặc lên Cấp để mở khóa nhân vật mới</p>
+    <div class="char-grid" id="charGrid"></div>
+    <div style="display:flex; gap:12px;">
+      <button class="btn btn-ghost" onclick="goScreen('screen-home')">Quay lại</button>
+      <button class="btn" onclick="startGame()">XÁC NHẬN CHỌN ▶</button>
+    </div>
+  </section>
+
+  <!-- ===== 4. MÀN HÌNH CỬA HÀNG PHỤ KIỆN ===== -->
+  <section class="screen" id="screen-shop">
+    <h2 class="section-title">CỬA HÀNG PHỤ KIỆN & SPA</h2>
+    <p class="section-sub">Trang bị phụ kiện sẽ hiển thị trực tiếp lên nhân vật và phòng Spa khi chơi!</p>
+    <div class="shop-tabs">
+      <button class="shop-tab active" data-cat="head" onclick="switchShopTab('head', this)">🎀 Phụ kiện tóc</button>
+      <button class="shop-tab" data-cat="decor" onclick="switchShopTab('decor', this)">🕯️ Trang trí Spa</button>
+      <button class="shop-tab" data-cat="skin" onclick="switchShopTab('skin', this)">✨ Hiệu ứng đặc biệt</button>
+    </div>
+    <div class="shop-grid" id="shopGrid"></div>
+    <div style="display:flex; gap:12px;">
+      <button class="btn btn-ghost" onclick="goScreen('screen-home')">Quay lại</button>
+      <button class="btn" onclick="goScreen('screen-chars')">Vào chơi ngay ▶</button>
+    </div>
+  </section>
+
+  <!-- ===== 5. MÀN HÌNH CHƠI GAME ===== -->
+  <section class="screen" id="screen-game">
+    <div class="fairy-lights" id="decorLights">
+      <div class="bulb"></div><div class="bulb"></div><div class="bulb"></div><div class="bulb"></div>
+      <div class="bulb"></div><div class="bulb"></div><div class="bulb"></div><div class="bulb"></div>
+      <div class="bulb"></div><div class="bulb"></div><div class="bulb"></div><div class="bulb"></div>
+    </div>
+    <div class="decor-candle" id="decorCandle">🕯️</div>
+    <div class="decor-plant" id="decorPlant">🪴</div>
+
+    <div class="game-hud">
+      <div class="hud-pill"><span>🎧</span><span id="hudSessionName">Màn 1 • Chăm sóc nhẹ</span></div>
+      <div class="meter-card">
+        <div class="meter-title">THANH THƯ GIÃN (CHẠM ĐÚNG NHÂN VẬT)</div>
+        <div class="meter-track"><div class="meter-fill" id="meterFill"></div></div>
+        <div class="meter-meta">
+          <span>Độ thư giãn: <strong id="relaxPct">0</strong>%</span>
+          <span>+<strong id="sessionScore">0</strong> Tingles</span>
+        </div>
+      </div>
+      <div class="hud-pill">
+        <div class="wave-bars" id="waveBars">
+          <div class="wave-bar"></div><div class="wave-bar"></div><div class="wave-bar"></div>
+          <div class="wave-bar"></div><div class="wave-bar"></div>
+        </div>
+        <button class="btn btn-ghost btn-sm" onclick="toggleRain()" id="btnRain">🌧️ Mưa</button>
+        <button class="btn btn-ghost btn-sm" onclick="goScreen('screen-chars')">Đổi NV</button>
+      </div>
+    </div>
+
+    <div class="mood-pill" id="moodPill">😌 Đang thư giãn...</div>
+
+    <!-- Thanh thử nhanh 7 biểu cảm -->
+    <div class="expr-preview">
+      <button class="expr-btn" onclick="previewMood('idle', '😌 Đang thư giãn...')">😌 Bình thường</button>
+      <button class="expr-btn" onclick="previewMood('happy', '😊 Dễ chịu quá đi~')">😊 Vui vẻ</button>
+      <button class="expr-btn" onclick="previewMood('love', '😍 Thích mê luôn!')">😍 Yêu thích</button>
+      <button class="expr-btn" onclick="previewMood('sleepy', '😴 Buon ngủ quá zzz...')">😴 Ngái ngủ</button>
+      <button class="expr-btn" onclick="previewMood('tickle', '😆 Hơi nhột nha~')">😆 Nhột</button>
+      <button class="expr-btn" onclick="previewMood('surprised', '😮 Ôi mát bất ngờ!')">😮 Ngạc nhiên</button>
+      <button class="expr-btn" onclick="previewMood('sad', '🥺 Sao bỏ mình rồi...')">🥺 Buồn</button>
+    </div>
+
+    <div class="combo-box" id="comboBox">
+      <div class="combo-title">✨ COMBO TINGLE</div>
+      <div class="combo-num" id="comboNum">x1</div>
+    </div>
+
+    <div class="stage-center">
+      <div class="character-stage" id="characterStage">
+        <div class="hit-zone" id="hitZone"></div>
+
+        <svg viewBox="0 0 390 420" width="100%" height="100%">
+          <defs>
+            <linearGradient id="pillowGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#ffffff"/>
+              <stop offset="100%" stop-color="#f0e6ff"/>
+            </linearGradient>
+            <radialGradient id="skinGrad" cx="45%" cy="35%" r="65%">
+              <stop id="skinStop0" offset="0%" stop-color="#fffaf6"/>
+              <stop id="skinStop1" offset="70%" stop-color="#ffe8d8"/>
+              <stop id="skinStop2" offset="100%" stop-color="#fbd5c2"/>
+            </radialGradient>
+            <linearGradient id="hairShine" x1="0" y1="0" x2="1" y2="0">
+              <stop offset="0%" stop-color="#ffffff" stop-opacity="0"/>
+              <stop offset="45%" stop-color="#ffffff" stop-opacity="0.32"/>
+              <stop offset="55%" stop-color="#ffffff" stop-opacity="0.06"/>
+              <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+            </linearGradient>
+            <linearGradient id="towelGrad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#ffffff"/>
+              <stop id="towelStop1" offset="100%" stop-color="#fce7f3"/>
+            </linearGradient>
+            <radialGradient id="blushGrad" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#fb7185" stop-opacity="0.6"/>
+              <stop offset="100%" stop-color="#fb7185" stop-opacity="0"/>
+            </radialGradient>
+          </defs>
+
+          <!-- Gối Spa -->
+          <ellipse cx="195" cy="145" rx="168" ry="102" fill="url(#pillowGrad)" stroke="#e9d5ff" stroke-width="2.5"/>
+          <ellipse cx="195" cy="128" rx="126" ry="62" fill="#ffffff" opacity="0.72"/>
+
+          <!-- Tai nghe phát sáng -->
+          <g id="accHeadphones" style="display:none;">
+            <path d="M 66,204 C 66,76 324,76 324,204" fill="none" stroke="#c084fc" stroke-width="11" stroke-linecap="round"/>
+            <rect x="46" y="182" width="28" height="66" rx="14" fill="#f472b6" stroke="#fff" stroke-width="2.5"/>
+            <rect x="316" y="182" width="28" height="66" rx="14" fill="#f472b6" stroke="#fff" stroke-width="2.5"/>
+          </g>
+
+          <!-- Tóc sau -->
+          <path id="gameHairBack" d="M 70,220 C 70,68 320,68 320,220 C 320,285 302,328 298,342 L 92,342 C 88,328 70,285 70,220 Z" fill="#3a281c"/>
+
+          <!-- Tai -->
+          <ellipse cx="82" cy="212" rx="17" ry="27" fill="#fbd8c5" stroke="#eabfa8" stroke-width="1.2" transform="rotate(-10, 82, 212)"/>
+          <ellipse cx="84" cy="212" rx="8" ry="14" fill="#f3c1ab" transform="rotate(-10, 84, 212)"/>
+          <ellipse cx="308" cy="212" rx="17" ry="27" fill="#fbd8c5" stroke="#eabfa8" stroke-width="1.2" transform="rotate(10, 308, 212)"/>
+          <ellipse cx="306" cy="212" rx="8" ry="14" fill="#f3c1ab" transform="rotate(10, 306, 212)"/>
+
+          <!-- Cổ & khuôn mặt -->
+          <path d="M 155,295 C 155,342 235,342 235,295 Z" fill="#f9d4be"/>
+          <path d="M 96,192 C 96,110 294,110 294,192 C 294,262 258,314 195,314 C 132,314 96,262 96,192 Z" fill="url(#skinGrad)"/>
+
+          <!-- Tóc mái -->
+          <path id="gameHairBang" d="M 92,164 C 92,102 298,102 298,164 C 298,164 274,174 246,154 C 224,176 166,176 144,154 C 116,174 92,164 92,164 Z" fill="#3a281c"/>
+          <path d="M 118,128 Q 195,108 272,128 Q 240,148 195,138 Q 150,148 118,128 Z" fill="url(#hairShine)"/>
+
+          <!-- Phụ kiện tóc -->
+          <g id="accBunny" style="display:none;">
+            <path d="M 110,128 Q 195,90 280,128" fill="none" stroke="#f9a8d4" stroke-width="16" stroke-linecap="round"/>
+            <ellipse cx="150" cy="82" rx="16" ry="36" fill="#fbcfe8" stroke="#f472b6" stroke-width="2" transform="rotate(-18, 150, 82)"/>
+            <ellipse cx="240" cy="82" rx="16" ry="36" fill="#fbcfe8" stroke="#f472b6" stroke-width="2" transform="rotate(18, 240, 82)"/>
+          </g>
+          <g id="accFlower" style="display:none;">
+            <circle cx="258" cy="142" r="10" fill="#f9a8d4"/><circle cx="274" cy="142" r="10" fill="#f9a8d4"/>
+            <circle cx="266" cy="129" r="10" fill="#f9a8d4"/><circle cx="261" cy="153" r="10" fill="#f9a8d4"/>
+            <circle cx="271" cy="153" r="10" fill="#f9a8d4"/><circle cx="266" cy="142" r="5.5" fill="#fde047"/>
+          </g>
+          <g id="accCrown" style="display:none;">
+            <polygon points="154,112 166,76 182,100 195,64 208,100 224,76 236,112" fill="#fbbf24" stroke="#f59e0b" stroke-width="2"/>
+            <circle cx="195" cy="76" r="4.5" fill="#f472b6"/>
+          </g>
+
+          <!-- Má hồng -->
+          <ellipse id="blushLeft" cx="132" cy="230" rx="28" ry="15" fill="url(#blushGrad)" opacity="0.6"/>
+          <ellipse id="blushRight" cx="258" cy="230" rx="28" ry="15" fill="url(#blushGrad)" opacity="0.6"/>
+          <path d="M 188,236 Q 195,244 202,236" fill="none" stroke="#dca086" stroke-width="2" stroke-linecap="round"/>
+
+          <!-- 1. BÌNH THƯỜNG (IDLE) -->
+          <g id="exprIdle" class="expr-group" opacity="1">
+            <path d="M 126,184 Q 146,174 166,182" fill="none" stroke="#4a3525" stroke-width="2.6" stroke-linecap="round"/>
+            <path d="M 224,182 Q 244,174 264,184" fill="none" stroke="#4a3525" stroke-width="2.6" stroke-linecap="round"/>
+            <path d="M 122,202 Q 146,218 170,202" fill="none" stroke="#2c1a0e" stroke-width="3.2" stroke-linecap="round"/>
+            <path d="M 126,208 L 120,213 M 136,212 L 132,218" stroke="#2c1a0e" stroke-width="1.8" stroke-linecap="round"/>
+            <path d="M 220,202 Q 244,218 268,202" fill="none" stroke="#2c1a0e" stroke-width="3.2" stroke-linecap="round"/>
+            <path d="M 254,212 L 258,218 M 264,208 L 270,213" stroke="#2c1a0e" stroke-width="1.8" stroke-linecap="round"/>
+            <path d="M 176,264 Q 195,278 214,264" fill="none" stroke="#e11d48" stroke-width="2.8" stroke-linecap="round"/>
+          </g>
+
+          <!-- 2. VUI VẺ (HAPPY) -->
+          <g id="exprHappy" class="expr-group" opacity="0">
+            <path d="M 124,178 Q 146,166 168,176" fill="none" stroke="#4a3525" stroke-width="2.6" stroke-linecap="round"/>
+            <path d="M 222,176 Q 244,166 266,178" fill="none" stroke="#4a3525" stroke-width="2.6" stroke-linecap="round"/>
+            <path d="M 122,210 Q 146,188 170,210" fill="none" stroke="#2c1a0e" stroke-width="3.5" stroke-linecap="round"/>
+            <path d="M 220,210 Q 244,188 268,210" fill="none" stroke="#2c1a0e" stroke-width="3.5" stroke-linecap="round"/>
+            <path d="M 172,258 Q 195,288 218,258 Q 195,264 172,258 Z" fill="#fda4af" stroke="#e11d48" stroke-width="2.4" stroke-linejoin="round"/>
+          </g>
+
+          <!-- 3. YÊU THÍCH (LOVE) -->
+          <g id="exprLove" class="expr-group" opacity="0">
+            <path d="M 124,176 Q 146,164 168,174" fill="none" stroke="#4a3525" stroke-width="2.6" stroke-linecap="round"/>
+            <path d="M 222,174 Q 244,164 266,176" fill="none" stroke="#4a3525" stroke-width="2.6" stroke-linecap="round"/>
+            <!-- Mắt trái tim trái -->
+            <path d="M 146,216 C 122,198 124,182 138,188 C 143,190 146,195 146,195 C 146,195 149,190 154,188 C 168,182 170,198 146,216 Z" fill="#fb7185"/>
+            <!-- Mắt trái tim phải -->
+            <path d="M 244,216 C 220,198 222,182 236,188 C 241,190 244,195 244,195 C 244,195 247,190 252,188 C 266,182 268,198 244,216 Z" fill="#fb7185"/>
+            <path d="M 174,258 Q 195,284 216,258" fill="none" stroke="#e11d48" stroke-width="3.2" stroke-linecap="round"/>
+          </g>
+
+          <!-- 4. NGÁI NGỦ (SLEEPY) -->
+          <g id="exprSleepy" class="expr-group" opacity="0">
+            <path d="M 126,186 Q 146,182 166,186" fill="none" stroke="#4a3525" stroke-width="2.4" stroke-linecap="round"/>
+            <path d="M 224,186 Q 244,182 264,186" fill="none" stroke="#4a3525" stroke-width="2.4" stroke-linecap="round"/>
+            <path d="M 126,208 L 166,208" stroke="#2c1a0e" stroke-width="3.2" stroke-linecap="round"/>
+            <path d="M 224,208 L 264,208" stroke="#2c1a0e" stroke-width="3.2" stroke-linecap="round"/>
+            <ellipse cx="195" cy="268" rx="6" ry="5" fill="#fda4af" stroke="#e11d48" stroke-width="2"/>
+            <text x="278" y="156" fill="#7c3aed" font-size="20" font-weight="900">Zzz</text>
+          </g>
+
+          <!-- 5. NHỘT (TICKLE) -->
+          <g id="exprTickle" class="expr-group" opacity="0">
+            <path d="M 126,176 Q 146,182 166,174" fill="none" stroke="#4a3525" stroke-width="2.6" stroke-linecap="round"/>
+            <path d="M 224,174 Q 244,182 264,176" fill="none" stroke="#4a3525" stroke-width="2.6" stroke-linecap="round"/>
+            <path d="M 124,196 L 154,205 L 124,214" fill="none" stroke="#2c1a0e" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M 266,196 L 236,205 L 266,214" fill="none" stroke="#2c1a0e" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <ellipse cx="195" cy="268" rx="9" ry="11" fill="#fda4af" stroke="#e11d48" stroke-width="2.4"/>
+          </g>
+
+          <!-- 6. NGẠC NHIÊN (SURPRISED) -->
+          <g id="exprSurprised" class="expr-group" opacity="0">
+            <path d="M 126,170 Q 146,158 166,168" fill="none" stroke="#4a3525" stroke-width="2.6" stroke-linecap="round"/>
+            <path d="M 224,168 Q 244,158 264,170" fill="none" stroke="#4a3525" stroke-width="2.6" stroke-linecap="round"/>
+            <ellipse cx="146" cy="204" rx="12" ry="13" fill="#2c1a0e"/>
+            <circle cx="142" cy="199" r="3.5" fill="#fff"/>
+            <ellipse cx="244" cy="204" rx="12" ry="13" fill="#2c1a0e"/>
+            <circle cx="240" cy="199" r="3.5" fill="#fff"/>
+            <ellipse cx="195" cy="268" rx="10" ry="12" fill="#fda4af" stroke="#e11d48" stroke-width="2.4"/>
+          </g>
+
+          <!-- 7. BUỒN (SAD) -->
+          <g id="exprSad" class="expr-group" opacity="0">
+            <path d="M 124,188 Q 146,178 168,172" fill="none" stroke="#4a3525" stroke-width="2.6" stroke-linecap="round"/>
+            <path d="M 222,172 Q 244,178 266,188" fill="none" stroke="#4a3525" stroke-width="2.6" stroke-linecap="round"/>
+            <path d="M 122,208 Q 146,200 170,210" fill="none" stroke="#2c1a0e" stroke-width="3" stroke-linecap="round"/>
+            <path d="M 220,210 Q 244,200 268,208" fill="none" stroke="#2c1a0e" stroke-width="3" stroke-linecap="round"/>
+            <path d="M 134,216 C 128,226 130,234 134,234 C 138,234 140,226 134,216 Z" fill="#7dd3fc" opacity="0.88"/>
+            <path d="M 176,274 Q 195,258 214,274" fill="none" stroke="#e11d48" stroke-width="2.8" stroke-linecap="round"/>
+          </g>
+
+          <!-- Khăn choàng Spa (đổi màu theo nhân vật) -->
+          <path id="gameTowel" d="M 48,370 C 48,325 342,325 342,370 L 342,420 L 48,420 Z" fill="url(#towelGrad)" stroke="#f472b6" stroke-width="2"/>
+          <path d="M 78,360 Q 195,382 312,360" fill="none" stroke="#ffffff" opacity="0.65" stroke-width="4" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <div class="stage-hint" id="stageHint">Hãy nhấn giữ chuột trái và vuốt đúng lên khuôn mặt nhân vật</div>
+    </div>
+
+    <div class="toolbar">
+      <div class="tool active" data-tool="brush">🖌️ Cọ mềm</div>
+      <div class="tool" data-tool="foam">🧴 Bọt xốp</div>
+      <div class="tool" data-tool="swab">🥢 Tăm bông</div>
+      <div class="tool" data-tool="roller">💎 Lăn đá</div>
+      <div class="tool" data-tool="mist">💧 Xịt khoáng</div>
+      <div class="tool" data-tool="tweezer">✂️ Nhíp gắp</div>
+    </div>
+  </section>
+
+  <!-- ===== MODAL HOÀN THÀNH MÀN ===== -->
+  <div class="modal-overlay" id="winModal">
+    <div class="modal-box">
+      <h2 style="font-size:28px; color:#6d28d9; margin-bottom:6px;">✨ 100% THƯ GIÃN! ✨</h2>
+      <p style="font-size:14px; color:#6b7280;">Buổi chăm sóc Spa đã hoàn tất êm dịu!</p>
+      <div class="reward-row">
+        <div class="reward-chip" style="background:#fef3c7; border-color:#fde68a; color:#b45309;">+<span id="rwCoins">0</span> Xu</div>
+        <div class="reward-chip" style="background:#ede9fe; border-color:#ddd6fe; color:#5b21b6;">+<span id="rwExp">0</span> EXP</div>
+        <div class="reward-chip" style="background:#fce7f3; border-color:#fbcfe8; color:#be185d;">+<span id="rwTingles">0</span> ✨</div>
+      </div>
+      <p id="levelUpText" style="font-size:13.5px; font-weight:800; color:#059669; margin-bottom:16px; display:none;">🎉 CHÚC MỪNG! BẠN ĐÃ LÊN CẤP MỚI!</p>
+      <div style="display:flex; gap:10px; justify-content:center;">
+        <button class="btn" onclick="replaySession()">Chơi tiếp</button>
+        <button class="btn btn-ghost" onclick="goScreen('screen-shop')">Vào cửa hàng</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  /* =========================================================
+     11. DỮ LIỆU 10 NHÂN VẬT CON NGƯỜI ĐẶC SẮC
+     ========================================================= */
+  const CHARACTERS = [
+    { id: "mai",     name: "MAI",      trait: "Dịu dàng • Học sinh",  pref: "Thích tiếng cọ mềm",     hair: "#3a281c", skin0: "#fffaf6", skin1: "#ffe8d8", skin2: "#fbd5c2", towel: "#fce7f3", favTool: "brush",   bonusText: "+10% Xu",     coinMul: 1.1,  expMul: 1.0,  reqLevel: 1, price: 0 },
+    { id: "minhanh", name: "MINH ANH", trait: "Năng động • Vui vẻ",   pref: "Thích tiếng bọt xốp",    hair: "#5c3d28", skin0: "#fff8f2", skin1: "#ffe5d2", skin2: "#f7cfb6", towel: "#dcfce7", favTool: "foam",    bonusText: "+10% EXP",    coinMul: 1.0,  expMul: 1.1,  reqLevel: 1, price: 0 },
+    { id: "linh",    name: "LINH",     trait: "Tỉ mỉ • Nghệ sĩ",      pref: "Thích tiếng nhíp gắp",   hair: "#241914", skin0: "#fffbf8", skin1: "#ffece0", skin2: "#fad8c5", towel: "#fef9c3", favTool: "tweezer", bonusText: "+15% Xu",     coinMul: 1.15, expMul: 1.0,  reqLevel: 1, price: 120 },
+    { id: "char4",   name: "",         trait: "Trầm tính • Đọc sách", pref: "Thích tiếng tăm bông",   hair: "#4a3320", skin0: "#fff9f4", skin1: "#ffe6d5", skin2: "#f6cdb4", towel: "#dbeafe", favTool: "swab",    bonusText: "+15% EXP",    coinMul: 1.0,  expMul: 1.15, reqLevel: 2, price: 150 },
+    { id: "vy",      name: "VY",       trait: "Ngọt ngào • Yêu hoa",  pref: "Thích massage nhẹ",      hair: "#2d1e16", skin0: "#fffaf6", skin1: "#ffe9da", skin2: "#fbd4bf", towel: "#f3e8ff", favTool: "roller",  bonusText: "+20% Xu",     coinMul: 1.2,  expMul: 1.0,  reqLevel: 2, price: 180 },
+    { id: "ngoc",    name: "NGỌC",     trait: "Thanh lịch • Nhạc sĩ", pref: "Thích âm thanh nước",    hair: "#6b4423", skin0: "#fffaf6", skin1: "#ffe7d6", skin2: "#f9d2ba", towel: "#cffafe", favTool: "mist",    bonusText: "+20% EXP",    coinMul: 1.0,  expMul: 1.2,  reqLevel: 3, price: 220 },
+    { id: "ha",      name: "HÀ",       trait: "Hoạt bát • Streamer",  pref: "Thích tiếng gõ nhẹ",     hair: "#1a1412", skin0: "#fff9f5", skin1: "#ffe8d8", skin2: "#f8d3be", towel: "#ffe4e6", favTool: "swab",    bonusText: "+25% Xu",     coinMul: 1.25, expMul: 1.05, reqLevel: 3, price: 260 },
+    { id: "phuong",  name: "PHƯƠNG",   trait: "Ấm áp • Đầu bếp",      pref: "Thích tiếng xào xạc",    hair: "#422719", skin0: "#fff7f0", skin1: "#ffe3cf", skin2: "#f5c8ae", towel: "#ffedd5", favTool: "brush",   bonusText: "+25% EXP",    coinMul: 1.05, expMul: 1.25, reqLevel: 4, price: 320 },
+    { id: "chi",     name: "CHI",      trait: "Sâu lắng • Thiết kế",  pref: "Thích mát-xa tai",       hair: "#523a28", skin0: "#fffaf6", skin1: "#ffe9db", skin2: "#fad4c0", towel: "#f1f5f9", favTool: "roller",  bonusText: "+30% Xu",     coinMul: 1.3,  expMul: 1.1,  reqLevel: 4, price: 380 },
+    { id: "an",      name: "AN",       trait: "Mơ mộng • Đặc biệt",   pref: "Thích tiếng giọt sương", hair: "#a78bfa", skin0: "#fffbff", skin1: "#ffecf5", skin2: "#fbd7e6", towel: "#ede9fe", favTool: "mist",    bonusText: "+40% Xu/EXP", coinMul: 1.4,  expMul: 1.4,  reqLevel: 5, price: 500 }
+  ];
+
+  const SHOP_ITEMS = [
+    { id: "acc_flower", cat: "head",  icon: "🌸", name: "Kẹp Hoa Đào", desc: "Kẹp hoa hồng pastel gắn gọn trên tóc mái.", price: 100, reqLevel: 1 },
+    { id: "acc_bunny",  cat: "head",  icon: "🐰", name: "Băng Đô Tai Thỏ", desc: "Băng đô spa mềm mại màu hồng phấn.", price: 180, reqLevel: 2 },
+    { id: "acc_phones", cat: "head",  icon: "🎧", name: "Tai Nghe 3D Phát Sáng", desc: "Tai nghe ASMR ánh tím hồng cực xinh.", price: 260, reqLevel: 3 },
+    { id: "acc_crown",  cat: "head",  icon: "👑", name: "Vương Miện Mini", desc: "Phụ kiện vàng lấp lánh cho cấp cao.", price: 420, reqLevel: 4 },
+
+    { id: "dec_lights", cat: "decor", icon: "💡", name: "Đèn Dây Lung Linh", desc: "Treo dải đèn vàng hồng ấm áp phía trên.", price: 140, reqLevel: 1 },
+    { id: "dec_candle", cat: "decor", icon: "🕯️", name: "Nến Thơm Lavender", desc: "Ánh nến dịu nhẹ bên cạnh giường spa.", price: 160, reqLevel: 2 },
+    { id: "dec_plant",  cat: "decor", icon: "🪴", name: "Cây Xanh Thư Giãn", desc: "Mang thiên nhiên tươi mát vào phòng spa.", price: 200, reqLevel: 2 },
+    { id: "dec_rain",   cat: "decor", icon: "🌧️", name: "Máy Âm Thanh Mưa", desc: "Mở sẵn nút tiếng mưa nền êm dịu.", price: 240, reqLevel: 3 },
+
+    { id: "fx_gold",    cat: "skin",  icon: "🌟", name: "Hạt Sao Vàng", desc: "Biến hiệu ứng lấp lánh thành sao vàng rực rỡ.", price: 220, reqLevel: 2 },
+    { id: "fx_heart",   cat: "skin",  icon: "💖", name: "Bong Bóng Tim", desc: "Thổi bay thêm nhiều trái tim hồng khi vuốt.", price: 280, reqLevel: 3 },
+    { id: "fx_rainbow", cat: "skin",  icon: "🌈", name: "Bọt Cầu Vồng", desc: "Bọt xốp ánh màu pastel lấp lánh đa sắc.", price: 360, reqLevel: 4 },
+    { id: "fx_boost",   cat: "skin",  icon: "⚡", name: "Cọ Thần Tốc", desc: "Tăng +25% tốc độ thư giãn & điểm Tingle.", price: 450, reqLevel: 5 }
+  ];
+
+  const TOOL_CONFIG = {
+    brush:   { icon: "🖌️", words: ["êm ái...", "vuốt nhẹ...", "mượt mà..."] },
+    foam:    { icon: "🫧", words: ["bọt xốp...", "mịn màng...", "lốp bốp..."] },
+    swab:    { icon: "🥢", words: ["chạm êm...", "dịu nhẹ...", "ngoáy nhẹ..."] },
+    roller:  { icon: "💎", words: ["lăn mát...", "thư giãn...", "ấm áp..."] },
+    mist:    { icon: "💧", words: ["xịt sương...", "tươi mát...", "shhhh..."] },
+    tweezer: { icon: "✂️", words: ["nhột quá...", "tách nhẹ...", "cẩn thận~"] }
+  };
+
+  /* =========================================================
+     12. TRẠNG THÁI & LƯU TRỮ AN TOÀN
+     ========================================================= */
+  const SAVE_KEY = "asmr_spa_save_v6";
+  const defaultState = {
+    coins: 250, exp: 0, level: 1, totalTingles: 0, sessionsCompleted: 0,
+    unlockedChars: ["mai", "minhanh"], selectedChar: "mai",
+    ownedItems: [], equipped: { head: null, decor: [], skin: null },
+    dailyDay: 1, dailyClaimed: false,
+    quests: { sessions: 0, touches: 0, claimed: [false, false, false] }
+  };
+
+  function cloneData(obj) { return JSON.parse(JSON.stringify(obj)); }
+
+  function loadState() {
+    const base = cloneData(defaultState);
+    try {
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return base;
+      const parsed = JSON.parse(raw);
+      return {
+        ...base, ...parsed,
+        unlockedChars: Array.isArray(parsed.unlockedChars) ? parsed.unlockedChars : base.unlockedChars,
+        ownedItems: Array.isArray(parsed.ownedItems) ? parsed.ownedItems : base.ownedItems,
+        equipped: { ...base.equipped, ...(parsed.equipped || {}) },
+        quests: {
+          ...base.quests, ...(parsed.quests || {}),
+          claimed: (parsed.quests && Array.isArray(parsed.quests.claimed)) ? parsed.quests.claimed : [false, false, false]
+        }
+      };
+    } catch (e) { return base; }
+  }
+
+  function saveState() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch (e) {} }
+  function expNeededFor(lv) { return 100 + (lv - 1) * 50; }
+
+  let state = loadState();
+  let currentShopTab = "head";
+  let activeTool = "brush";
+  let isDown = false;
+  let relax = 0;
+  let sessionScore = 0;
+  let combo = 1;
+  let comboTimer = null;
+  let idleMoodTimer = null;
+  let lastFx = 0;
+  let lastText = 0;
+  let audioCtx = null;
+  let pinkBuffer = null;
+  let isMuted = false;
+  let rainNode = null;
+  let isRainOn = false;
+
+  /* =========================================================
+     13. 7 BIỂU CẢM NHÂN VẬT
+     ========================================================= */
+  function setMood(mood, labelText) {
+    const groups = {
+      idle: document.getElementById("exprIdle"),
+      happy: document.getElementById("exprHappy"),
+      love: document.getElementById("exprLove"),
+      sleepy: document.getElementById("exprSleepy"),
+      tickle: document.getElementById("exprTickle"),
+      surprised: document.getElementById("exprSurprised"),
+      sad: document.getElementById("exprSad")
+    };
+    Object.keys(groups).forEach(k => {
+      if (groups[k]) groups[k].setAttribute("opacity", k === mood ? "1" : "0");
+    });
+
+    const blushOpacity = (mood === "love" || mood === "happy") ? "1" : mood === "tickle" ? "0.85" : mood === "sad" ? "0.2" : "0.6";
+    document.getElementById("blushLeft").setAttribute("opacity", blushOpacity);
+    document.getElementById("blushRight").setAttribute("opacity", blushOpacity);
+
+    const pill = document.getElementById("moodPill");
+    pill.className = "mood-pill " + mood;
+    pill.textContent = labelText;
+
+    if (mood === "tickle" || mood === "surprised") {
+      const st = document.getElementById("characterStage");
+      st.classList.remove("wiggle");
+      void st.offsetWidth;
+      st.classList.add("wiggle");
+    }
+  }
+
+  function previewMood(mood, text) {
+    clearTimeout(idleMoodTimer);
+    setMood(mood, text);
+    scheduleSadMood();
+  }
+
+  function scheduleSadMood() {
+    clearTimeout(idleMoodTimer);
+    idleMoodTimer = setTimeout(() => {
+      if (document.getElementById("screen-game").classList.contains("active") && relax < 100 && !isDown) {
+        setMood("sad", "🥺 Sao bỏ mình rồi...");
+      }
+    }, 4500);
+  }
+
+  /* =========================================================
+     14. GIAO DIỆN & TOAST
+     ========================================================= */
+  const toastEl = document.getElementById("toast");
+  let toastTimeout = null;
+
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add("show");
+    clearTimeout(toastTimeout);
+    toastTimeout = setTimeout(() => toastEl.classList.remove("show"), 2200);
+  }
+
+  function updateTopBar() {
+    const need = expNeededFor(state.level);
+    const pct = Math.min(100, Math.round((state.exp / need) * 100));
+    document.getElementById("uiLevel").textContent = state.level;
+    document.getElementById("uiExpText").textContent = `${state.exp}/${need}`;
+    document.getElementById("uiExpFill").style.width = pct + "%";
+    document.getElementById("uiCoins").textContent = state.coins.toLocaleString("vi-VN");
+    document.getElementById("uiTingles").textContent = state.totalTingles.toLocaleString("vi-VN");
+  }
+
+  function addExp(amount) {
+    state.exp += amount;
+    let leveledUp = false;
+    while (state.exp >= expNeededFor(state.level)) {
+      state.exp -= expNeededFor(state.level);
+      state.level += 1;
+      leveledUp = true;
+    }
+    updateTopBar(); saveState();
+    return leveledUp;
+  }
+
+  function goScreen(id) {
+    document.querySelectorAll(".screen").forEach(s => s.classList.remove("active"));
+    const target = document.getElementById(id);
+    if (target) target.classList.add("active");
+    document.getElementById("cursor").style.display = "none";
+    isDown = false; clearTimeout(idleMoodTimer);
+    if (id === "screen-chars") renderCharacters();
+    if (id === "screen-shop") renderShop();
+    if (id === "screen-home") { renderDaily(); renderQuests(); }
+  }
+
+  /* =========================================================
+     15. ĐIỂM DANH & NHIỆM VỤ
+     ========================================================= */
+  const DAILY_REWARDS = [60, 90, 120, 160, 220];
+
+  function renderDaily() {
+    const row = document.getElementById("dailyRow");
+    if (!row) return;
+    row.innerHTML = "";
+    for (let i = 1; i <= 5; i++) {
+      const div = document.createElement("div");
+      const isDone = i < state.dailyDay || (i === state.dailyDay && state.dailyClaimed);
+      const isToday = i === state.dailyDay && !state.dailyClaimed;
+      div.className = "daily-day" + (isDone ? " claimed" : "") + (isToday ? " today" : "");
+      div.innerHTML = `<div>Ngày ${i}</div><div style="margin-top:3px;">+${DAILY_REWARDS[i - 1]}🪙</div>`;
+      row.appendChild(div);
+    }
+    const btn = document.getElementById("btnDaily");
+    if (btn) { btn.disabled = state.dailyClaimed; btn.textContent = state.dailyClaimed ? "Đã nhận" : "Nhận quà"; }
+  }
+
+  function claimDaily() {
+    if (state.dailyClaimed) return;
+    const reward = DAILY_REWARDS[(state.dailyDay - 1) % DAILY_REWARDS.length];
+    state.coins += reward; state.dailyClaimed = true;
+    updateTopBar(); renderDaily(); saveState();
+    showToast(`🎁 Nhận thưởng điểm danh +${reward} Xu!`);
+  }
+
+  function renderQuests() {
+    const list = document.getElementById("questList");
+    if (!list) return;
+    const defs = [
+      { title: "Hoàn thành 1 màn Spa", prog: state.quests.sessions, target: 1, reward: 80 },
+      { title: "Chạm vuốt 20 lần", prog: state.quests.touches, target: 20, reward: 60 },
+      { title: "Sở hữu 1 phụ kiện", prog: state.ownedItems.length, target: 1, reward: 100 }
+    ];
+    list.innerHTML = "";
+    let done = 0;
+    defs.forEach((q, idx) => {
+      const claimed = !!state.quests.claimed[idx];
+      if (claimed) done++;
+      const ready = q.prog >= q.target && !claimed;
+      const item = document.createElement("div");
+      item.className = "quest-item";
+      item.innerHTML = `
+        <div class="quest-info"><strong>${q.title}</strong><span>Tiến độ: ${Math.min(q.prog, q.target)}/${q.target} • Thưởng +${q.reward} Xu</span></div>
+        <button class="btn btn-sm ${ready ? 'btn-gold' : 'btn-ghost'}" ${ready ? '' : 'disabled'} onclick="claimQuest(${idx}, ${q.reward})">${claimed ? 'Xong' : (ready ? 'Nhận' : 'Chưa')}</button>
+      `;
+      list.appendChild(item);
+    });
+    const counter = document.getElementById("questDoneCount");
+    if (counter) counter.textContent = `${done}/3`;
+  }
+
+  function claimQuest(idx, reward) {
+    if (state.quests.claimed[idx]) return;
+    state.quests.claimed[idx] = true; state.coins += reward;
+    updateTopBar(); renderQuests(); saveState();
+    showToast(`🏆 Hoàn thành nhiệm vụ! +${reward} Xu`);
+  }
+
+  /* =========================================================
+     16. NHÂN VẬT & MỞ KHÓA
+     ========================================================= */
+  function renderCharacters() {
+    const grid = document.getElementById("charGrid");
+    if (!grid) return;
+    grid.innerHTML = "";
+    CHARACTERS.forEach(c => {
+      const unlocked = state.unlockedChars.includes(c.id);
+      const selected = state.selectedChar === c.id;
+      const card = document.createElement("div");
+      card.className = "char-card" + (selected ? " selected" : "") + (!unlocked ? " locked" : "");
+      const badge = selected ? `<div class="char-badge sel">ĐÃ CHỌN</div>` : (!unlocked ? `<div class="char-badge lock">CẤP ${c.reqLevel}</div>` : "");
+      card.innerHTML = `
+        ${badge}
+        <div class="char-avatar">
+          <svg viewBox="0 0 100 100" width="100%" height="100%">
+            <circle cx="50" cy="50" r="46" fill="${c.towel}"/>
+            <path d="M 22,55 C 22,15 78,15 78,55 C 78,74 70,84 50,84 C 30,84 22,74 22,55 Z" fill="${c.hair}"/>
+            <path d="M 28,52 C 28,25 72,25 72,52 C 72,70 66,78 50,78 C 34,78 28,70 28,52 Z" fill="${c.skin1}"/>
+            <path d="M 28,42 C 28,28 72,28 72,42 C 72,42 66,46 50,40 C 34,46 28,42 28,42 Z" fill="${c.hair}"/>
+            <circle cx="42" cy="49" r="2.5" fill="#2c1a0e"/>
+            <circle cx="58" cy="49" r="2.5" fill="#2c1a0e"/>
+            <path d="M 45,59 Q 50,64 55,59" fill="none" stroke="#f43f5e" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div class="char-name">${c.name || "&nbsp;"}</div>
+        <div class="char-trait">${c.trait}</div>
+        <div class="char-pref">${c.pref}</div>
+        <div class="char-bonus">${c.bonusText}</div>
+        ${!unlocked ? `<button class="btn btn-gold unlock-btn" onclick="event.stopPropagation(); unlockChar('${c.id}')">Mở • ${c.price} 🪙</button>` : ""}
+      `;
+      card.onclick = () => {
+        if (!unlocked) { showToast(`Cần mở khóa ${c.name || "nhân vật này"} (${c.price} Xu)`); return; }
+        state.selectedChar = c.id; saveState(); renderCharacters();
+      };
+      grid.appendChild(card);
+    });
+  }
+
+  function unlockChar(id) {
+    const c = CHARACTERS.find(x => x.id === id);
+    if (!c) return;
+    if (state.coins < c.price) { showToast(`Chưa đủ Xu! Cần ${c.price} Xu.`); return; }
+    state.coins -= c.price; state.unlockedChars.push(c.id); state.selectedChar = c.id;
+    updateTopBar(); saveState(); renderCharacters();
+    showToast(`🎉 Đã mở khóa ${c.name || "nhân vật mới"}!`);
+  }
+
+  /* =========================================================
+     17. CỬA HÀNG PHỤ KIỆN
+     ========================================================= */
+  function switchShopTab(cat, btn) {
+    currentShopTab = cat;
+    document.querySelectorAll(".shop-tab").forEach(t => t.classList.remove("active"));
+    btn.classList.add("active");
+    renderShop();
+  }
+
+  function isEquipped(item) {
+    if (item.cat === "head") return state.equipped.head === item.id;
+    if (item.cat === "skin") return state.equipped.skin === item.id;
+    return state.equipped.decor.includes(item.id);
+  }
+
+  function renderShop() {
+    const grid = document.getElementById("shopGrid");
+    if (!grid) return;
+    grid.innerHTML = "";
+    SHOP_ITEMS.filter(i => i.cat === currentShopTab).forEach(item => {
+      const owned = state.ownedItems.includes(item.id);
+      const eq = isEquipped(item);
+      const card = document.createElement("div");
+      card.className = "shop-item" + (eq ? " equipped" : "");
+      let btnHtml = !owned
+        ? `<button class="btn btn-gold btn-sm" onclick="buyItem('${item.id}')">Mua • ${item.price} 🪙</button>`
+        : eq
+          ? `<button class="btn btn-ghost btn-sm" onclick="toggleEquip('${item.id}')">Đang dùng ✓</button>`
+          : `<button class="btn btn-sm" onclick="toggleEquip('${item.id}')">Trang bị</button>`;
+      card.innerHTML = `
+        <div class="shop-icon">${item.icon}</div>
+        <div><h4>${item.name}</h4><p>${item.desc}</p></div>
+        <div class="shop-req">${owned ? "Đã sở hữu" : `Gợi ý: Cấp ${item.reqLevel}`}</div>
+        ${btnHtml}
+      `;
+      grid.appendChild(card);
+    });
+  }
+
+  function buyItem(id) {
+    const item = SHOP_ITEMS.find(i => i.id === id);
+    if (!item || state.ownedItems.includes(id)) return;
+    if (state.coins < item.price) { showToast(`Chưa đủ Xu! Cần ${item.price} Xu.`); return; }
+    state.coins -= item.price; state.ownedItems.push(id);
+    if (item.cat === "head") state.equipped.head = id;
+    else if (item.cat === "skin") state.equipped.skin = id;
+    else if (!state.equipped.decor.includes(id)) state.equipped.decor.push(id);
+    updateTopBar(); saveState(); renderShop();
+    showToast(`🛍️ Đã mua & trang bị ${item.name}!`);
+  }
+
+  function toggleEquip(id) {
+    const item = SHOP_ITEMS.find(i => i.id === id);
+    if (!item) return;
+    if (item.cat === "head") state.equipped.head = (state.equipped.head === id) ? null : id;
+    else if (item.cat === "skin") state.equipped.skin = (state.equipped.skin === id) ? null : id;
+    else {
+      const idx = state.equipped.decor.indexOf(id);
+      if (idx >= 0) state.equipped.decor.splice(idx, 1);
+      else state.equipped.decor.push(id);
+    }
+    saveState(); renderShop();
+  }
+
+  function applyEquippedVisuals() {
+    document.getElementById("accBunny").style.display = state.equipped.head === "acc_bunny" ? "block" : "none";
+    document.getElementById("accFlower").style.display = state.equipped.head === "acc_flower" ? "block" : "none";
+    document.getElementById("accHeadphones").style.display = state.equipped.head === "acc_phones" ? "block" : "none";
+    document.getElementById("accCrown").style.display = state.equipped.head === "acc_crown" ? "block" : "none";
+    document.getElementById("decorLights").classList.toggle("on", state.equipped.decor.includes("dec_lights"));
+    document.getElementById("decorCandle").classList.toggle("on", state.equipped.decor.includes("dec_candle"));
+    document.getElementById("decorPlant").classList.toggle("on", state.equipped.decor.includes("dec_plant"));
+  }
+
+  /* =========================================================
+     18. VẬN HÀNH MÀN CHƠI
+     ========================================================= */
+  function startGame() {
+    const char = CHARACTERS.find(c => c.id === state.selectedChar) || CHARACTERS[0];
+    document.getElementById("gameHairBack").setAttribute("fill", char.hair);
+    document.getElementById("gameHairBang").setAttribute("fill", char.hair);
+    document.getElementById("skinStop0").setAttribute("stop-color", char.skin0);
+    document.getElementById("skinStop1").setAttribute("stop-color", char.skin1);
+    document.getElementById("skinStop2").setAttribute("stop-color", char.skin2);
+    document.getElementById("towelStop1").setAttribute("stop-color", char.towel);
+    document.getElementById("hudSessionName").textContent = `Màn ${state.sessionsCompleted + 1} • ${char.name || "Nhân vật"}`;
+    document.getElementById("stageHint").textContent = `Đang chăm sóc ${char.name || "nhân vật"} (${char.trait} • ${char.pref})`;
+    applyEquippedVisuals();
+    replaySession();
+    goScreen("screen-game");
+    scheduleSadMood();
+    try { initAudio(); } catch (e) {}
+  }
+
+  function replaySession() {
+    document.getElementById("winModal").classList.remove("active");
+    relax = 0; sessionScore = 0; combo = 1;
+    setMood("idle", "😌 Đang thư giãn...");
+    updateGameHUD();
+    scheduleSadMood();
+  }
+
+  function updateGameHUD() {
+    const pct = Math.min(100, Math.round(relax));
+    document.getElementById("meterFill").style.width = pct + "%";
+    document.getElementById("relaxPct").textContent = pct;
+    document.getElementById("sessionScore").textContent = sessionScore.toLocaleString("vi-VN");
+  }
+
+  function completeSession() {
+    clearTimeout(idleMoodTimer);
+    setMood("love", "😍 Tuyệt vời! Hạnh phúc quá!");
+    const char = CHARACTERS.find(c => c.id === state.selectedChar) || CHARACTERS[0];
+    const rwCoins = Math.round((90 + state.level * 15) * char.coinMul);
+    const rwExp = Math.round((60 + combo * 5) * char.expMul);
+    state.coins += rwCoins; state.totalTingles += sessionScore;
+    state.sessionsCompleted += 1; state.quests.sessions += 1;
+    const leveledUp = addExp(rwExp);
+    document.getElementById("rwCoins").textContent = rwCoins;
+    document.getElementById("rwExp").textContent = rwExp;
+    document.getElementById("rwTingles").textContent = sessionScore.toLocaleString("vi-VN");
+    document.getElementById("levelUpText").style.display = leveledUp ? "block" : "none";
+    document.getElementById("winModal").classList.add("active");
+    spawnConfetti(); saveState();
+  }
+
+  function spawnConfetti() {
+    const colors = ["#f472b6", "#a78bfa", "#38bdf8", "#fbbf24", "#34d399"];
+    const frame = document.querySelector(".game-shell");
+    for (let i = 0; i < 36; i++) {
+      const c = document.createElement("div");
+      c.className = "confetti";
+      c.style.left = (Math.random() * 100) + "%"; c.style.top = "-12px";
+      c.style.background = colors[i % colors.length];
+      c.style.setProperty("--dx", (Math.random() * 160 - 80) + "px");
+      frame.appendChild(c);
+      setTimeout(() => c.remove(), 1800);
+    }
+  }
+
+  /* =========================================================
+     19. ÂM THANH ASMR (PINK NOISE ÊM ÁI)
+     ========================================================= */
+  function initAudio() {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!audioCtx) {
+      audioCtx = new AudioCtx();
+      const len = audioCtx.sampleRate * 2;
+      pinkBuffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+      const out = pinkBuffer.getChannelData(0);
+      let b0=0, b1=0, b2=0, b3=0, b4=0, b5=0, b6=0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        b0 = 0.99886 * b0 + white * 0.0555179;
+        b1 = 0.99332 * b1 + white * 0.0750759;
+        b2 = 0.96900 * b2 + white * 0.1538520;
+        b3 = 0.86650 * b3 + white * 0.3104856;
+        b4 = 0.55000 * b4 + white * 0.5329522;
+        b5 = -0.7616 * b5 - white * 0.0168980;
+        out[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.08;
+        b6 = white * 0.115926;
+      }
+    }
+    if (audioCtx.state === "suspended") audioCtx.resume();
+  }
+
+  function toggleMute() {
+    isMuted = !isMuted;
+    document.getElementById("btnMute").textContent = isMuted ? "🔇" : "🔊";
+    if (isMuted && isRainOn) toggleRain();
+  }
+
+  function toggleRain() {
+    try {
+      initAudio();
+      if (!audioCtx || !pinkBuffer) return;
+      const btn = document.getElementById("btnRain");
+      if (isRainOn) {
+        if (rainNode) { rainNode.stop(); rainNode = null; }
+        isRainOn = false; btn.textContent = "🌧️ Mưa"; return;
+      }
+      const src = audioCtx.createBufferSource();
+      src.buffer = pinkBuffer; src.loop = true;
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = "lowpass"; filter.frequency.value = 520;
+      const gain = audioCtx.createGain(); gain.gain.value = 0.42;
+      src.connect(filter); filter.connect(gain); gain.connect(audioCtx.destination);
+      src.start();
+      rainNode = src; isRainOn = true; btn.textContent = "🌧️ Tắt";
+    } catch (e) {}
+  }
+
+  function playSoftPink(duration, freq, Q, volume, filterType = "lowpass") {
+    const src = audioCtx.createBufferSource();
+    src.buffer = pinkBuffer; src.loop = true;
+    const offset = Math.random() * 1.4;
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = filterType; filter.frequency.value = freq; filter.Q.value = Q;
+    const gain = audioCtx.createGain();
+    const t = audioCtx.currentTime;
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(volume, t + duration * 0.25);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + duration);
+    src.connect(filter); filter.connect(gain); gain.connect(audioCtx.destination);
+    src.start(t, offset, duration + 0.02);
+  }
+
+  function playSoftTone(freq, duration, volume, type = "sine") {
+    const osc = audioCtx.createOscillator();
+    osc.type = type;
+    const t = audioCtx.currentTime;
+    osc.frequency.setValueAtTime(freq, t);
+    osc.frequency.exponentialRampToValueAtTime(freq * 0.85, t + duration);
+    const gain = audioCtx.createGain();
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(volume, t + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + duration);
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    osc.start(t); osc.stop(t + duration);
+  }
+
+  function playASMR() {
+    if (isMuted || !audioCtx || !pinkBuffer) return;
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    try {
+      if (activeTool === "brush") playSoftPink(0.22, 680 + Math.random() * 140, 0.7, 0.85, "bandpass");
+      else if (activeTool === "foam") {
+        playSoftPink(0.16, 1200 + Math.random() * 250, 0.8, 0.65, "bandpass");
+        if (Math.random() > 0.55) playSoftTone(360 + Math.random() * 140, 0.08, 0.06, "sine");
+      } else if (activeTool === "swab") playSoftPink(0.12, 460 + Math.random() * 90, 0.9, 0.78, "lowpass");
+      else if (activeTool === "roller") playSoftPink(0.26, 280 + Math.random() * 60, 0.7, 0.95, "lowpass");
+      else if (activeTool === "mist") playSoftPink(0.32, 2100 + Math.random() * 300, 0.5, 0.55, "bandpass");
+      else if (activeTool === "tweezer") playSoftTone(880 + Math.random() * 120, 0.06, 0.09, "sine");
+    } catch (e) {}
+  }
+
+  /* =========================================================
+     20. TƯƠNG TÁC CHUỘT & PHẢN ỨNG 7 BIỂU CẢM
+     ========================================================= */
+  const screenGame = document.getElementById("screen-game");
+  const hitZone = document.getElementById("hitZone");
+  const charStage = document.getElementById("characterStage");
+  const cursor = document.getElementById("cursor");
+  const waveBars = document.querySelectorAll(".wave-bar");
+
+  document.querySelectorAll(".tool").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tool").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      activeTool = btn.dataset.tool;
+      cursor.textContent = TOOL_CONFIG[activeTool].icon;
+    });
+  });
+
+  function animateWaves(active) {
+    waveBars.forEach(b => { b.style.height = active ? (Math.floor(Math.random() * 13) + 4) + "px" : "5px"; });
+  }
+
+  function bumpCombo() {
+    if (Math.random() > 0.72) combo = Math.min(10, combo + 1);
+    document.getElementById("comboNum").textContent = "x" + combo;
+    document.getElementById("comboBox").classList.add("show");
+    clearTimeout(comboTimer);
+    comboTimer = setTimeout(() => { combo = 1; document.getElementById("comboBox").classList.remove("show"); }, 1500);
+  }
+
+  function spawnEffects(clientX, clientY) {
+    const rect = screenGame.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+
+    const b = document.createElement("div");
+    b.className = "bubble";
+    const s = Math.random() * 18 + 9;
+    b.style.width = s + "px"; b.style.height = s + "px";
+    b.style.left = (x - s / 2) + "px"; b.style.top = (y - s / 2) + "px";
+    b.style.setProperty("--dx", (Math.random() * 54 - 27) + "px");
+    if (state.equipped.skin === "fx_rainbow") {
+      const cols = ["rgba(249,168,212,0.8)", "rgba(196,181,253,0.8)", "rgba(125,211,252,0.8)", "rgba(253,224,71,0.8)"];
+      b.style.background = cols[Math.floor(Math.random() * cols.length)];
+    }
+    screenGame.appendChild(b);
+    setTimeout(() => b.remove(), 1050);
+
+    if (Math.random() > 0.3) {
+      const sp = document.createElement("div");
+      sp.className = "sparkle";
+      sp.textContent = state.equipped.skin === "fx_gold" ? "🌟"
+        : state.equipped.skin === "fx_heart" ? "💖"
+        : activeTool === "tweezer" ? "😆"
+        : activeTool === "mist" ? "😮"
+        : activeTool === "roller" ? "💤" : (Math.random() > 0.5 ? "✨" : "♪");
+      sp.style.left = (x + Math.random() * 30 - 15) + "px";
+      sp.style.top = (y + Math.random() * 20 - 10) + "px";
+      screenGame.appendChild(sp);
+      setTimeout(() => sp.remove(), 900);
+    }
+
+    const rp = document.createElement("div");
+    rp.className = "ripple";
+    rp.style.left = x + "px"; rp.style.top = y + "px";
+    screenGame.appendChild(rp);
+    setTimeout(() => rp.remove(), 800);
+
+    const now = Date.now();
+    if (now - lastText > 440) {
+      lastText = now;
+      const t = document.createElement("div");
+      t.className = "asmr-text";
+      const words = TOOL_CONFIG[activeTool].words;
+      t.textContent = words[Math.floor(Math.random() * words.length)];
+      t.style.left = (x + Math.random() * 36 - 18) + "px";
+      t.style.top = (y - 24) + "px";
+      screenGame.appendChild(t);
+      setTimeout(() => t.remove(), 1150);
+    }
+  }
+
+  function applyTouchReaction() {
+    const char = CHARACTERS.find(c => c.id === state.selectedChar) || CHARACTERS[0];
+    if (activeTool === "tweezer") setMood("tickle", "😆 Hơi nhột nha~");
+    else if (activeTool === "mist") setMood("surprised", "😮 Ôi mát bất ngờ!");
+    else if (activeTool === "roller") setMood("sleepy", "😴 Dễ chịu buồn ngủ quá~");
+    else if (activeTool === char.favTool && combo >= 2) setMood("love", "😍 Đúng sở thích, thích mê!");
+    else if (activeTool === char.favTool) setMood("happy", "🥰 Đúng sở thích rồi!");
+    else setMood("happy", "😊 Dễ chịu quá đi~");
+  }
+
+  screenGame.addEventListener("mouseenter", () => cursor.style.display = "block");
+  screenGame.addEventListener("mouseleave", () => { cursor.style.display = "none"; isDown = false; charStage.classList.remove("active-touch"); animateWaves(false); });
+  screenGame.addEventListener("mousemove", (e) => { cursor.style.left = e.clientX + "px"; cursor.style.top = e.clientY + "px"; });
+
+  hitZone.addEventListener("mousedown", (e) => {
+    try { initAudio(); } catch (err) {}
+    isDown = true; clearTimeout(idleMoodTimer);
+    charStage.classList.add("active-touch");
+    applyTouchReaction(); spawnEffects(e.clientX, e.clientY); playASMR();
+  });
+
+  hitZone.addEventListener("mousemove", (e) => {
+    if (!isDown || relax >= 100) return;
+    const now = Date.now();
+    if (now - lastFx > 75) {
+      lastFx = now; clearTimeout(idleMoodTimer);
+      const speedBonus = state.equipped.skin === "fx_boost" ? 1.25 : 1.0;
+      const char = CHARACTERS.find(c => c.id === state.selectedChar) || CHARACTERS[0];
+      const favBonus = activeTool === char.favTool ? 1.2 : 1.0;
+      relax += 0.72 * speedBonus * favBonus;
+      sessionScore += Math.round(10 * combo * speedBonus * favBonus);
+      state.quests.touches += 1;
+      applyTouchReaction(); bumpCombo(); updateGameHUD();
+      spawnEffects(e.clientX, e.clientY); playASMR(); animateWaves(true);
+      if (relax >= 100) { relax = 100; updateGameHUD(); completeSession(); }
+    }
+  });
+
+  hitZone.addEventListener("mouseleave", () => { charStage.classList.remove("active-touch"); animateWaves(false); if (relax < 100) scheduleSadMood(); });
+  window.addEventListener("mouseup", () => { isDown = false; charStage.classList.remove("active-touch"); animateWaves(false); if (relax < 100) scheduleSadMood(); });
+
+  function initAmbientOrbs() {
+    const layer = document.getElementById("ambientLayer");
+    if (!layer) return;
+    for (let i = 0; i < 16; i++) {
+      const orb = document.createElement("div");
+      orb.className = "ambient-orb";
+      const size = Math.random() * 48 + 18;
+      orb.style.width = size + "px"; orb.style.height = size + "px";
+      orb.style.left = (Math.random() * 100) + "%"; orb.style.top = (Math.random() * 100) + "%";
+      orb.style.animationDuration = (Math.random() * 8 + 7) + "s";
+      orb.style.animationDelay = (Math.random() * 5) + "s";
+      layer.appendChild(orb);
+    }
+  }
+
+  try {
+    initAmbientOrbs();
+    updateTopBar();
+    renderDaily();
+    renderQuests();
+    renderCharacters();
+    renderShop();
+  } catch (err) {
+    console.error("Lỗi khởi tạo:", err);
+  }
+</script>
+</body>
+</html>

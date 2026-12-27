@@ -1,0 +1,253 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Be Vietnam Pro", system-ui, -apple-system, sans-serif;
+  --font-display: "Playfair Display", Georgia, serif;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    font-family: var(--font-sans);
+    color: #362542;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    margin: 0;
+    background:
+      radial-gradient(circle at 12% 18%, rgba(244, 168, 206, 0.28), transparent 42%),
+      radial-gradient(circle at 88% 82%, rgba(167, 139, 250, 0.26), transparent 44%),
+      linear-gradient(135deg, #1f162a 0%, #2f2040 52%, #1d1a34 100%);
+    overflow-x: hidden;
+  }
+
+  button {
+    font-family: inherit;
+  }
+}
+
+/* Smooth screen reveal */
+@keyframes screenReveal {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-screen-reveal {
+  animation: screenReveal 0.26s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Ambient drifting light orbs */
+@keyframes driftOrb {
+  0% {
+    transform: translateY(20px) scale(0.8);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.65;
+  }
+  75% {
+    opacity: 0.5;
+  }
+  100% {
+    transform: translateY(-150px) scale(1.15);
+    opacity: 0;
+  }
+}
+
+.ambient-orb {
+  animation-name: driftOrb;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+/* Subtle breathing motion for the character stage */
+@keyframes gentleBreath {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-4px) scale(1.012);
+  }
+}
+
+.animate-breath {
+  animation: gentleBreath 4.2s ease-in-out infinite;
+}
+
+/* Gentle wiggle for tickle / surprised */
+@keyframes softWiggle {
+  0%,
+  100% {
+    transform: translateX(0) rotate(0deg);
+  }
+  25% {
+    transform: translateX(-4px) rotate(-1.2deg);
+  }
+  55% {
+    transform: translateX(4px) rotate(1.1deg);
+  }
+  80% {
+    transform: translateX(-2px) rotate(-0.5deg);
+  }
+}
+
+.animate-wiggle {
+  animation: softWiggle 0.36s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Fairy light bulbs */
+@keyframes bulbTwinkle {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+.animate-twinkle {
+  animation: bulbTwinkle 1.8s ease-in-out infinite alternate;
+}
+
+/* Subtle candle flame flicker */
+@keyframes flameFlicker {
+  0%,
+  100% {
+    transform: scale(1) translateY(0);
+    opacity: 0.92;
+  }
+  50% {
+    transform: scale(1.08) translateY(-1px);
+    opacity: 1;
+  }
+}
+
+.animate-flame {
+  animation: flameFlicker 1.4s ease-in-out infinite;
+}
+
+/* Falling rain streaks inside stage */
+@keyframes rainFall {
+  0% {
+    transform: translateY(-20px) translateX(0);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.45;
+  }
+  80% {
+    opacity: 0.35;
+  }
+  100% {
+    transform: translateY(520px) translateX(-26px);
+    opacity: 0;
+  }
+}
+
+.animate-rain {
+  animation-name: rainFall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+/* Floating particle effects */
+@keyframes floatBubble {
+  0% {
+    transform: translate(-50%, -50%) scale(0.35) translate(0, 0);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.35) translate(var(--dx, 0px), -74px);
+    opacity: 0;
+  }
+}
+
+.fx-bubble {
+  animation: floatBubble 1.05s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes sparklePop {
+  0% {
+    transform: translate(-50%, -50%) scale(0.35) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.4) translateY(-48px) rotate(36deg);
+    opacity: 0;
+  }
+}
+
+.fx-sparkle {
+  animation: sparklePop 0.92s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes textFloat {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.9);
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50px) scale(1.06);
+  }
+}
+
+.fx-text {
+  animation: textFloat 1.15s ease-out forwards;
+}
+
+@keyframes rippleOut {
+  0% {
+    transform: translate(-50%, -50%) scale(0.45);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(3.9);
+    opacity: 0;
+  }
+}
+
+.fx-ripple {
+  animation: rippleOut 0.8s ease-out forwards;
+}
+
+@keyframes confettiFall {
+  0% {
+    opacity: 1;
+    transform: translate(0, 0) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--dx, 0px), 340px) rotate(540deg);
+  }
+}
+
+.fx-confetti {
+  animation: confettiFall 1.9s ease-in forwards;
+}
+
+/* Reduced motion support */
+@media (prefers-reduced-motion: reduce) {
+  .ambient-orb,
+  .animate-breath,
+  .animate-twinkle,
+  .animate-flame,
+  .animate-rain {
+    animation: none !important;
+  }
+}

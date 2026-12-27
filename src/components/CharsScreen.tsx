@@ -1,0 +1,137 @@
+import React from 'react';
+import { ArrowLeft, Lock, Play, Check } from 'lucide-react';
+import { CHARACTERS } from '../data/gameData';
+import { GameState, ScreenId } from '../types/game';
+import { CharacterAvatar } from './CharacterAvatar';
+
+interface CharsScreenProps {
+  state: GameState;
+  onSelectChar: (id: string) => void;
+  onUnlockChar: (id: string) => void;
+  onStartGame: () => void;
+  onNavigate: (screen: ScreenId) => void;
+}
+
+export const CharsScreen: React.FC<CharsScreenProps> = ({
+  state,
+  onSelectChar,
+  onUnlockChar,
+  onStartGame,
+  onNavigate,
+}) => {
+  return (
+    <section className="animate-screen-reveal relative z-10 flex-1 overflow-y-auto px-4 py-6 md:px-8 flex flex-col items-center justify-center">
+      <div className="w-full max-w-[1040px]">
+        <div className="text-center mb-5">
+          <h2
+            className="text-3xl font-bold text-violet-950 mb-1"
+            style={{ fontFamily: 'var(--font-display)' }}
+          >
+            Chọn nhân vật
+          </h2>
+          <p className="text-sm text-slate-600">
+            10 nhân vật nữ đặc sắc · Dùng Xu để mở khóa thêm nhân vật mới
+          </p>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 mb-6">
+          {CHARACTERS.map((char) => {
+            const unlocked = state.unlockedChars.includes(char.id);
+            const selected = state.selectedChar === char.id;
+            return (
+              <div
+                key={char.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => onSelectChar(char.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelectChar(char.id);
+                  }
+                }}
+                className={`relative flex flex-col items-center rounded-2xl p-3 text-center transition-all duration-150 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-pink-400 ${
+                  selected
+                    ? 'bg-gradient-to-b from-white to-rose-50 border-2 border-pink-400 shadow-[0_10px_24px_rgba(244,114,182,0.26)] -translate-y-0.5'
+                    : unlocked
+                      ? 'bg-white/92 border-2 border-white shadow-[0_6px_16px_rgba(76,29,149,0.08)] hover:-translate-y-1'
+                      : 'bg-slate-100/90 border-2 border-slate-200/80 opacity-95 hover:-translate-y-0.5'
+                }`}
+              >
+                {/* Status line */}
+                <div className="h-4 mb-1 flex items-center justify-center text-[11px] font-bold">
+                  {selected ? (
+                    <span className="inline-flex items-center gap-0.5 text-pink-600">
+                      <Check className="h-3 w-3" /> Đang chọn
+                    </span>
+                  ) : !unlocked ? (
+                    <span className="inline-flex items-center gap-1 text-slate-500">
+                      <Lock className="h-3 w-3" /> Gợi ý cấp {char.reqLevel}
+                    </span>
+                  ) : (
+                    <span className="text-emerald-700">{char.bonusText}</span>
+                  )}
+                </div>
+
+                {/* Avatar */}
+                <div
+                  className={`h-[76px] w-[76px] rounded-full overflow-hidden border-2 border-white shadow-sm mb-2 ${
+                    !unlocked ? 'grayscale-[0.55] brightness-95' : ''
+                  }`}
+                >
+                  <CharacterAvatar character={char} />
+                </div>
+
+                <div className="text-[13px] font-extrabold text-violet-950 tracking-wide">
+                  {char.name}
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">{char.trait}</div>
+                <div className="text-[11px] font-medium text-violet-700 mt-1 leading-snug">
+                  {char.pref}
+                </div>
+
+                {(selected || !unlocked) && (
+                  <div className="mt-1.5 text-[11px] font-semibold text-emerald-700">
+                    {char.bonusText}
+                  </div>
+                )}
+
+                {!unlocked && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onUnlockChar(char.id);
+                    }}
+                    className="mt-2 w-full rounded-full bg-gradient-to-r from-amber-400 to-amber-500 py-1.5 text-[11px] font-bold text-amber-950 shadow-sm hover:brightness-105 transition-all cursor-pointer tabular-nums"
+                  >
+                    Mở · {char.price} Xu
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center justify-center gap-3">
+          <button
+            type="button"
+            onClick={() => onNavigate('home')}
+            className="inline-flex items-center gap-1.5 rounded-full border border-purple-200 bg-white px-5 py-2.5 text-sm font-semibold text-violet-900 shadow-sm hover:bg-purple-50 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Quay lại
+          </button>
+          <button
+            type="button"
+            onClick={onStartGame}
+            className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-pink-500 to-violet-500 px-7 py-2.5 text-sm font-bold text-white shadow-[0_8px_22px_rgba(139,92,246,0.32)] hover:-translate-y-0.5 transition-all cursor-pointer whitespace-nowrap"
+          >
+            <Play className="h-4 w-4 fill-current" />
+            Xác nhận chọn
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+};
