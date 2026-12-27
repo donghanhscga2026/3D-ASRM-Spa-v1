@@ -10,6 +10,7 @@ import {
   User,
 } from 'firebase/auth';
 import { CHARACTERS, DAILY_REWARDS, SHOP_ITEMS } from './data/gameData';
+import { canUnlockByPlaying, filterSafeDisplayName, getItemUnlockRequirement } from './data/education';
 import { audioEngine } from './lib/audioEngine';
 import {
   ensureCloudSaveExists,
@@ -22,13 +23,13 @@ import {
 } from './lib/cloudSync';
 import { auth, googleProvider } from './lib/firebase';
 import {
-  computeBuyShopItemMutation,
   computeDailyRewardMutation,
   computeMultiplayerRewardMutation,
   computeQuestClaimMutation,
   computeSoloCompleteMutation,
   computeToggleEquipMutation,
   computeUnlockCharMutation,
+  computeUnlockCollectionItemMutation,
   evaluateAchievements,
 } from './lib/saveMutations';
 import { fetchCloudTransactions, syncLeaderboardEntry } from './lib/socialService';
@@ -44,6 +45,7 @@ import {
   CoinTransaction,
   GameState,
   LightingPresetId,
+  MultiplayerRewardSummary,
   QuestDef,
   ScreenId,
   SessionReward,
@@ -57,7 +59,6 @@ import { ShopScreen } from './components/ShopScreen';
 import { GameStage } from './components/GameStage';
 import { AccountModal } from './components/AccountModal';
 import { LeaderboardScreen } from './components/LeaderboardScreen';
-import { MarketScreen } from './components/MarketScreen';
 import { MultiplayerScreen } from './components/MultiplayerScreen';
 
 function mapAuthErrorVi(err: unknown): string {
@@ -277,21 +278,21 @@ export default function App() {
     () => [
       {
         idx: 0,
-        title: 'Hoàn thành 1 màn Spa 3D',
+        title: 'Chăm sóc cẩn thận 1 buổi Spa',
         prog: state.quests.sessions,
         target: 1,
         reward: 80,
       },
       {
         idx: 1,
-        title: 'Chạm vuốt 20 lần',
+        title: 'Gửi 20 lượt chạm nhẹ nhàng',
         prog: state.quests.touches,
         target: 20,
         reward: 60,
       },
       {
         idx: 2,
-        title: 'Sở hữu 1 phụ kiện 3D',
+        title: 'Mở 1 món trong Tủ đồ sưu tập',
         prog: state.ownedItems.length,
         target: 1,
         reward: 100,
@@ -302,7 +303,7 @@ export default function App() {
 
   const handleNavigate = useCallback((next: ScreenId) => {
     audioEngine.playChime('click');
-    setScreen(next);
+    setScreen(next === 'market' ? 'shop' : next);
   }, []);
 
   const handleToggleMute = useCallback(() => {
@@ -406,7 +407,8 @@ export default function App() {
       setIsCloudBusy(true);
       try {
         const cred = await createUserWithEmailAndPassword(auth, email, password);
-        const cleanName = displayName.trim().slice(0, 32) || 'Người chơi Spa';
+        const filtered = filterSafeDisplayName(displayName, 'Bạn Nhỏ Spa');
+        const cleanName = filtered.name;
         await updateProfile(cred.user, { displayName: cleanName });
         const seedState = { ...stateRef.current, displayName: cleanName };
         const authoritative = await ensureCloudSaveExists(cred.user.uid, seedState);
@@ -424,9 +426,11 @@ export default function App() {
   );
 
   const ensureGuestSession = useCallback(async (requestedName: string) => {
-    const cleanName = (requestedName || stateRef.current.displayName || 'Khách Spa')
-      .trim()
-      .slice(0, 32) || 'Khách Spa';
+    const filtered = filterSafeDisplayName(
+      requestedName || stateRef.current.displayName || 'Bạn Nhỏ Spa',
+      'Bạn Nhỏ Spa'
+    );
+    const cleanName = filtered.name;
 
     // Persist chosen name locally BEFORE auth so migration seeds the exact chosen name
     if (cleanName !== stateRef.current.displayName) {
@@ -513,7 +517,7 @@ export default function App() {
           user.photoURL || ''
         );
       }
-      showToast('Đã đồng bộ bản mới nhất từ đám mây & cập nhật bảng đua top!');
+      showToast('Đã đồng bộ bản mới nhất từ đám mây & cập nhật Bảng vinh danh!');
     } catch {
       showToast('Chưa thể đồng bộ đám mây lúc này.');
     } finally {
@@ -523,8 +527,8 @@ export default function App() {
 
   const handleUpdateDisplayName = useCallback(
     (name: string) => {
-      const clean = name.trim().slice(0, 32);
-      if (!clean) return;
+      const filtered = filterSafeDisplayName(name, 'Bạn Nhỏ Spa');
+      const clean = filtered.name;
       setState((prev) => ({ ...prev, displayName: clean }));
       if (user) {
         void updateProfile(user, { displayName: clean }).catch(() => {});
@@ -536,7 +540,11 @@ export default function App() {
           user.photoURL || ''
         );
       }
-      showToast(`Đã đổi tên hiển thị thành "${clean}"`);
+      showToast(
+        filtered.wasFiltered
+          ? `Đã đổi sang tên thân thiện "${clean}" để an toàn cho mọi người!`
+          : `Đã đổi tên hiển thị thành "${clean}"`
+      );
     },
     [user, showToast]
   );
@@ -549,7 +557,7 @@ export default function App() {
       setState(m.state);
       if (m.tx) recordLocalOnlyTx(m.tx.type, m.tx.amount, m.tx.balanceAfter, m.tx.reason);
       audioEngine.playChime('reward');
-      showToast(`Nhận thưởng điểm danh +${m.meta?.coinsDelta || 0} Coin!`);
+      showToast(`Quà chào mỗi ngày +${m.meta?.coinsDelta || 0} Sao thưởng!`);
       return;
     }
 
@@ -561,13 +569,13 @@ export default function App() {
       );
       setState(result.state);
       if (alreadyApplied) {
-        showToast('Bạn đã nhận quà điểm danh hôm nay rồi!');
+        showToast('Bạn đã nhận quà chào hôm nay rồi!');
         return;
       }
       audioEngine.playChime('reward');
-      showToast(`Nhận thưởng điểm danh +${result.meta?.coinsDelta || 0} Coin!`);
+      showToast(`Quà chào mỗi ngày +${result.meta?.coinsDelta || 0} Sao thưởng!`);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Chưa thể nhận quà điểm danh.');
+      showToast(err instanceof Error ? err.message : 'Chưa thể nhận quà hôm nay.');
     }
   }, [recordLocalOnlyTx, showToast]);
 
@@ -590,7 +598,7 @@ export default function App() {
           setState(m.state);
           if (m.tx) recordLocalOnlyTx(m.tx.type, m.tx.amount, m.tx.balanceAfter, m.tx.reason);
           audioEngine.playChime('reward');
-          showToast(`Hoàn thành nhiệm vụ! +${reward} Coin`);
+          showToast(`Giỏi lắm! Hoàn thành nhiệm vụ +${reward} Sao thưởng`);
         } catch (err) {
           showToast(err instanceof Error ? err.message : 'Chưa hoàn thành nhiệm vụ.');
         }
@@ -614,13 +622,13 @@ export default function App() {
         );
         setState(result.state);
         if (alreadyApplied) {
-          showToast('Nhiệm vụ này đã được nhận thưởng trước đó!');
+          showToast('Nhiệm vụ này bạn đã nhận Sao thưởng rồi!');
           return;
         }
         audioEngine.playChime('reward');
-        showToast(`Hoàn thành nhiệm vụ! +${reward} Coin`);
+        showToast(`Giỏi lắm! Hoàn thành nhiệm vụ +${reward} Sao thưởng`);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Chưa thể nhận thưởng nhiệm vụ.');
+        showToast(err instanceof Error ? err.message : 'Chưa thể nhận Sao thưởng.');
       }
     },
     [quests, flushTouchesDelta, recordLocalOnlyTx, showToast]
@@ -631,7 +639,8 @@ export default function App() {
       const char = CHARACTERS.find((c) => c.id === id);
       if (!char) return;
       if (!stateRef.current.unlockedChars.includes(id)) {
-        showToast(`Cần mở khóa ${char.name} (${char.price} Coin)`);
+        const req = getItemUnlockRequirement(char.reqLevel);
+        showToast(`Chơi thêm để mở miễn phí ${char.name} (${req.label})`);
         return;
       }
       audioEngine.playChime('click');
@@ -648,23 +657,18 @@ export default function App() {
     async (id: string) => {
       const char = CHARACTERS.find((c) => c.id === id);
       if (!char) return;
+      if (!canUnlockByPlaying(char.reqLevel, stateRef.current.level, stateRef.current.sessionsCompleted)) {
+        const req = getItemUnlockRequirement(char.reqLevel);
+        showToast(`Chơi thêm chút nữa để mở miễn phí ${char.name} (${req.label}) nhé!`);
+        return;
+      }
       const activeUser = userRef.current;
 
       if (!activeUser) {
-        try {
-          const m = computeUnlockCharMutation(
-            stateRef.current,
-            id,
-            char.name,
-            char.price
-          );
-          setState(m.state);
-          if (m.tx) recordLocalOnlyTx(m.tx.type, m.tx.amount, m.tx.balanceAfter, m.tx.reason);
-          audioEngine.playChime('reward');
-          showToast(`Đã mở khóa ${char.name}!`);
-        } catch (err) {
-          showToast(err instanceof Error ? err.message : 'Chưa đủ Coin.');
-        }
+        const m = computeUnlockCharMutation(stateRef.current, id, char.name, 0);
+        setState(m.state);
+        audioEngine.playChime('reward');
+        showToast(`Tuyệt vời! Đã mở khóa miễn phí ${char.name}!`);
         return;
       }
 
@@ -672,39 +676,39 @@ export default function App() {
         const { result, alreadyApplied } = await runSaveMutation(
           activeUser.uid,
           stateRef.current,
-          (server) => computeUnlockCharMutation(server, id, char.name, char.price)
+          (server) => computeUnlockCharMutation(server, id, char.name, 0)
         );
         setState(result.state);
         audioEngine.playChime('reward');
         showToast(
           alreadyApplied
-            ? `${char.name} đã được mở khóa từ trước!`
-            : `Đã mở khóa ${char.name}!`
+            ? `${char.name} đã có trong danh sách của bạn rồi!`
+            : `Tuyệt vời! Đã mở khóa miễn phí ${char.name}!`
         );
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Chưa thể mở khóa nhân vật.');
       }
     },
-    [recordLocalOnlyTx, showToast]
+    [showToast]
   );
 
-  const handleBuyItem = useCallback(
+  const handleUnlockItem = useCallback(
     async (id: string) => {
       const item = SHOP_ITEMS.find((i) => i.id === id);
       if (!item) return;
+      if (!canUnlockByPlaying(item.reqLevel, stateRef.current.level, stateRef.current.sessionsCompleted)) {
+        const req = getItemUnlockRequirement(item.reqLevel);
+        showToast(`Chơi thêm để mở miễn phí ${item.name} (${req.label}) nhé!`);
+        return;
+      }
       const activeUser = userRef.current;
 
       if (!activeUser) {
-        try {
-          const m = computeBuyShopItemMutation(stateRef.current, item);
-          if (m.meta?.alreadyApplied) return;
-          setState(m.state);
-          if (m.tx) recordLocalOnlyTx(m.tx.type, m.tx.amount, m.tx.balanceAfter, m.tx.reason);
-          audioEngine.playChime('reward');
-          showToast(`Đã mua & trang bị ${item.name}!`);
-        } catch (err) {
-          showToast(err instanceof Error ? err.message : 'Chưa đủ Coin.');
-        }
+        const m = computeUnlockCollectionItemMutation(stateRef.current, item);
+        if (m.meta?.alreadyApplied) return;
+        setState(m.state);
+        audioEngine.playChime('reward');
+        showToast(`Đã thêm ${item.name} vào Tủ đồ sưu tập!`);
         return;
       }
 
@@ -712,20 +716,20 @@ export default function App() {
         const { result, alreadyApplied } = await runSaveMutation(
           activeUser.uid,
           stateRef.current,
-          (server) => computeBuyShopItemMutation(server, item)
+          (server) => computeUnlockCollectionItemMutation(server, item)
         );
         setState(result.state);
         if (alreadyApplied) {
-          showToast(`Bạn đã sở hữu ${item.name} rồi!`);
+          showToast(`Bạn đã có ${item.name} trong Tủ đồ sưu tập rồi!`);
           return;
         }
         audioEngine.playChime('reward');
-        showToast(`Đã mua & trang bị ${item.name}! (-${item.price} Coin)`);
+        showToast(`Đã mở miễn phí & mặc thử ${item.name}!`);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Chưa thể mua vật phẩm.');
+        showToast(err instanceof Error ? err.message : 'Chưa thể mở món đồ này.');
       }
     },
-    [recordLocalOnlyTx, showToast]
+    [showToast]
   );
 
   const handleToggleEquip = useCallback(
@@ -753,18 +757,8 @@ export default function App() {
         );
         setState(result.state);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Chưa thể cập nhật trang bị.');
+        showToast(err instanceof Error ? err.message : 'Chưa thể cập nhật Tủ đồ.');
       }
-    },
-    [showToast]
-  );
-
-  const handleSyncFromMarket = useCallback(
-    (patch: Partial<GameState>, toastMsg: string) => {
-      // Pure UI update with authoritative server transaction return values — NO cloud overwrite
-      setState((prev) => ({ ...prev, ...patch }));
-      audioEngine.playChime('reward');
-      showToast(toastMsg);
     },
     [showToast]
   );
@@ -862,7 +856,12 @@ export default function App() {
   );
 
   const handleFinishMultiplayer = useCallback(
-    async (matchId: string, rank: number, score: number, challengeBonus: number) => {
+    async (
+      matchId: string,
+      rank: number,
+      score: number,
+      challengeBonus: number
+    ): Promise<MultiplayerRewardSummary> => {
       const rw = MULTI_RANK_REWARDS[rank] || MULTI_RANK_REWARDS[4];
       const activeUser = userRef.current;
 
@@ -874,11 +873,23 @@ export default function App() {
           challengeBonus,
           expReward: rw.exp,
         });
+        stateRef.current = m.state;
         setState(m.state);
         if (m.tx) recordLocalOnlyTx(m.tx.type, m.tx.amount, m.tx.balanceAfter, m.tx.reason);
         audioEngine.playChime('reward');
-        showToast(`Hạng #${rank}! Nhận +${m.meta?.coinsDelta || 0} Coin & +${rw.exp} XP`);
-        return;
+        const totalCoins = m.meta?.coinsDelta ?? rw.coins + challengeBonus;
+        showToast(`Chơi thật vui! Nhận +${totalCoins} Sao thưởng & +${rw.exp} XP`);
+        return {
+          rank,
+          rankCoins: rw.coins,
+          challengeCoins: challengeBonus,
+          totalCoins,
+          expGained: rw.exp,
+          newCoins: m.state.coins,
+          newLevel: m.state.level,
+          newExp: m.state.exp,
+          alreadyApplied: false,
+        };
       }
 
       // Server-side atomic transaction + deterministic txDocId for idempotency!
@@ -897,15 +908,28 @@ export default function App() {
             }),
           idempotentTxId
         );
+        // Update both ref and React state immediately so TopBar reflects the new Coin/XP right away
+        stateRef.current = result.state;
         setState(result.state);
+
         if (alreadyApplied) {
           showToast('Thưởng trận này đã được cộng trước đó (chống nhân đôi).');
-          return;
+          return {
+            rank,
+            rankCoins: rw.coins,
+            challengeCoins: challengeBonus,
+            totalCoins: rw.coins + challengeBonus,
+            expGained: rw.exp,
+            newCoins: result.state.coins,
+            newLevel: result.state.level,
+            newExp: result.state.exp,
+            alreadyApplied: true,
+          };
         }
         const totalCoins = result.meta?.coinsDelta ?? rw.coins + challengeBonus;
         audioEngine.playChime('reward');
         showToast(
-          `Hạng #${rank}! Nhận +${totalCoins} Coin & +${rw.exp} XP (Số dư: ${result.state.coins.toLocaleString('vi-VN')})`
+          `Chơi thật vui! Nhận +${totalCoins} Sao thưởng & +${rw.exp} XP (Tổng: ${result.state.coins.toLocaleString('vi-VN')})`
         );
         void syncLeaderboardEntry(
           activeUser.uid,
@@ -913,8 +937,35 @@ export default function App() {
           result.state.displayName || activeUser.displayName || 'Người chơi Spa',
           activeUser.photoURL || ''
         );
-      } catch {
+        return {
+          rank,
+          rankCoins: rw.coins,
+          challengeCoins: challengeBonus,
+          totalCoins,
+          expGained: rw.exp,
+          newCoins: result.state.coins,
+          newLevel: result.state.level,
+          newExp: result.state.exp,
+          alreadyApplied: false,
+        };
+      } catch (err) {
+        const errText =
+          err instanceof Error
+            ? err.message
+            : 'Chưa thể cộng thưởng trận lên đám mây. Vui lòng kiểm tra kết nối.';
         showToast('Chưa thể cộng thưởng trận lên đám mây. Vui lòng kiểm tra kết nối.');
+        return {
+          rank,
+          rankCoins: rw.coins,
+          challengeCoins: challengeBonus,
+          totalCoins: rw.coins + challengeBonus,
+          expGained: rw.exp,
+          newCoins: stateRef.current.coins,
+          newLevel: stateRef.current.level,
+          newExp: stateRef.current.exp,
+          alreadyApplied: false,
+          error: errText,
+        };
       }
     },
     [recordLocalOnlyTx, showToast]
@@ -987,10 +1038,10 @@ export default function App() {
           />
         )}
 
-        {screen === 'shop' && (
+        {(screen === 'shop' || screen === 'market') && (
           <ShopScreen
             state={state}
-            onBuyItem={handleBuyItem}
+            onUnlockItem={handleUnlockItem}
             onToggleEquip={handleToggleEquip}
             onNavigate={handleNavigate}
           />
@@ -999,21 +1050,6 @@ export default function App() {
         {screen === 'leaderboard' && (
           <LeaderboardScreen
             currentUserId={user?.uid || null}
-            onNavigate={handleNavigate}
-          />
-        )}
-
-        {screen === 'market' && (
-          <MarketScreen
-            state={state}
-            userUid={user?.uid || null}
-            userDisplayName={displayNameForUI || state.displayName || 'Người chơi Spa'}
-            onSyncFromMarket={handleSyncFromMarket}
-            onToggleEquip={handleToggleEquip}
-            onRequestAuth={() => {
-              setAuthError(null);
-              setAccountOpen(true);
-            }}
             onNavigate={handleNavigate}
           />
         )}

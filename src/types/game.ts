@@ -252,6 +252,22 @@ export interface RoomMember {
   lastHeartbeatMs: number;
   finishedAtMs: number;
   rank: number;
+  rematchVote?: 'none' | 'yes' | 'no';
+  cheerText?: string;
+  cheerAtMs?: number;
+}
+
+export interface MultiplayerRewardSummary {
+  rank: number;
+  rankCoins: number;
+  challengeCoins: number;
+  totalCoins: number;
+  expGained: number;
+  newCoins: number;
+  newLevel: number;
+  newExp: number;
+  alreadyApplied: boolean;
+  error?: string;
 }
 
 export interface RoomEffect {

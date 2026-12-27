@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Trophy, RefreshCw, Sparkles, Crown, Flame } from 'lucide-react';
+import { ArrowLeft, Award, RefreshCw, Sparkles, Heart, Flame } from 'lucide-react';
 import { fetchLeaderboard, SAMPLE_LEADERBOARD } from '../lib/socialService';
 import { LeaderboardEntry, ScreenId } from '../types/game';
 
@@ -35,12 +35,14 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, sortBy]);
 
-  const displayRows = showSample ? [...rows, ...SAMPLE_LEADERBOARD].sort((a, b) => {
-    if (mode === 'weekly') return b.weeklyScore - a.weeklyScore;
-    if (sortBy === 'wins') return b.wins - a.wins;
-    if (sortBy === 'level') return b.level - a.level;
-    return b.totalTingles - a.totalTingles;
-  }) : rows;
+  const displayRows = showSample
+    ? [...rows, ...SAMPLE_LEADERBOARD].sort((a, b) => {
+        if (mode === 'weekly') return b.weeklyScore - a.weeklyScore;
+        if (sortBy === 'wins') return b.wins - a.wins;
+        if (sortBy === 'level') return b.level - a.level;
+        return b.totalTingles - a.totalTingles;
+      })
+    : rows;
 
   const myIndex = currentUserId
     ? displayRows.findIndex((r) => r.userId === currentUserId)
@@ -55,12 +57,11 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
               className="text-3xl font-bold text-violet-950 flex items-center gap-2"
               style={{ fontFamily: 'var(--font-display)' }}
             >
-              <Trophy className="h-7 w-7 text-amber-500" />
-              Bảng đua top
+              <Award className="h-7 w-7 text-amber-500" />
+              Bảng vinh danh tinh thần
             </h2>
             <p className="text-xs md:text-sm text-slate-600">
-              Dữ liệu thật từ hệ thống Firebase ·{' '}
-              {showSample ? 'Đang bật thêm dữ liệu (MẪU) để kiểm tra giao diện' : 'Chỉ hiển thị người chơi thật'}
+              Cùng tôn vinh sự chăm chỉ, kiên nhẫn và niềm vui chăm sóc bản thân mỗi ngày!
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -73,7 +74,7 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
                   : 'bg-white border-purple-200 text-slate-600 hover:bg-purple-50'
               }`}
             >
-              {showSample ? 'Ẩn dữ liệu mẫu' : 'Xem thử (MẪU)'}
+              {showSample ? 'Ẩn ví dụ' : 'Xem ví dụ'}
             </button>
             <button
               type="button"
@@ -98,7 +99,7 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
                   : 'text-slate-600'
               }`}
             >
-              Toàn cục
+              Hành trình dài
             </button>
             <button
               type="button"
@@ -109,17 +110,17 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
                   : 'text-slate-600'
               }`}
             >
-              Theo tuần
+              Tuần này
             </button>
           </div>
 
           {mode === 'global' && (
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
-                  { id: 'totalTingles', label: 'Điểm Tingle', icon: Sparkles },
-                  { id: 'wins', label: 'Trận thắng', icon: Crown },
-                  { id: 'level', label: 'Cấp độ', icon: Flame },
+                  { id: 'totalTingles', label: 'Điểm thư giãn', icon: Sparkles },
+                  { id: 'wins', label: 'Tinh thần tỏa sáng', icon: Heart },
+                  { id: 'level', label: 'Mức độ chăm chỉ', icon: Flame },
                 ] as const
               ).map((s) => {
                 const Icon = s.icon;
@@ -143,27 +144,27 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
           )}
         </div>
 
-        {/* Highlight Current Rank */}
+        {/* Highlight Current Progress */}
         {myIndex >= 0 && (
-          <div className="mb-3 rounded-2xl bg-gradient-to-r from-pink-500 to-violet-500 px-4 py-2.5 text-xs font-bold text-white shadow-sm flex items-center justify-between">
-            <span>Vị trí hiện tại của bạn: Hạng #{myIndex + 1}</span>
+          <div className="mb-3 rounded-2xl bg-gradient-to-r from-pink-500 to-violet-500 px-4 py-3 text-xs md:text-sm font-bold text-white shadow-sm flex flex-wrap items-center justify-between gap-2">
+            <span>Cảm ơn bạn đã chăm chỉ luyện tập! Tiến bộ của bạn rất đáng khen 🌟</span>
             <span className="tabular-nums">
               {mode === 'weekly'
                 ? `${displayRows[myIndex].weeklyScore.toLocaleString('vi-VN')} điểm tuần`
-                : `${displayRows[myIndex].totalTingles.toLocaleString('vi-VN')} Tingle · ${displayRows[myIndex].wins} Thắng`}
+                : `${displayRows[myIndex].totalTingles.toLocaleString('vi-VN')} điểm · Cấp ${displayRows[myIndex].level}`}
             </span>
           </div>
         )}
 
-        {/* Table */}
+        {/* Friendly Community Honor List */}
         <div className="overflow-hidden rounded-3xl bg-white/95 border border-white shadow-[0_12px_32px_rgba(76,29,149,0.1)] mb-6">
           {loading ? (
-            <div className="p-8 text-center text-sm text-slate-500">Đang tải bảng xếp hạng thật...</div>
+            <div className="p-8 text-center text-sm text-slate-500">Đang tải danh sách bạn nhỏ chăm chỉ...</div>
           ) : displayRows.length === 0 ? (
             <div className="p-8 text-center space-y-2">
-              <div className="text-sm font-bold text-violet-950">Chưa có người chơi trên bảng xếp hạng này</div>
-              <p className="text-xs text-slate-500">
-                Đăng nhập và hoàn thành 1 màn Spa hoặc 1 trận 4 người để ghi tên thật của bạn lên đầu bảng!
+              <div className="text-base font-bold text-violet-950">Chưa có bạn nào ghi danh ở đây</div>
+              <p className="text-xs md:text-sm text-slate-500">
+                Hoàn thành 1 buổi Spa thư giãn để lan tỏa niềm vui chăm sóc bản thân nhé!
               </p>
             </div>
           ) : (
@@ -173,33 +174,23 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
                 return (
                   <div
                     key={entry.userId}
-                    className={`flex items-center justify-between gap-3 px-4 py-3 ${
+                    className={`flex items-center justify-between gap-3 px-4 py-3.5 ${
                       isMe ? 'bg-pink-50/90' : idx % 2 === 0 ? 'bg-white' : 'bg-purple-50/30'
                     }`}
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <span
-                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-black tabular-nums ${
-                          idx === 0
-                            ? 'bg-amber-400 text-amber-950'
-                            : idx === 1
-                              ? 'bg-slate-300 text-slate-800'
-                              : idx === 2
-                                ? 'bg-orange-300 text-orange-950'
-                                : 'bg-purple-100 text-violet-900'
-                        }`}
-                      >
-                        {idx + 1}
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-amber-100 text-sm font-black text-amber-800">
+                        {idx === 0 ? '🌟' : idx === 1 ? '💖' : idx === 2 ? '🌸' : '✨'}
                       </span>
                       {entry.avatarUrl ? (
                         <img
                           src={entry.avatarUrl}
                           alt={entry.displayName}
                           referrerPolicy="no-referrer"
-                          className="h-9 w-9 rounded-full object-cover border border-white shadow-sm shrink-0"
+                          className="h-10 w-10 rounded-full object-cover border border-white shadow-sm shrink-0"
                         />
                       ) : (
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-pink-400 to-violet-500 text-xs font-black text-white">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-pink-400 to-violet-500 text-sm font-black text-white">
                           {entry.displayName.charAt(0).toUpperCase()}
                         </div>
                       )}
@@ -213,12 +204,12 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
                           )}
                           {entry.isSample && (
                             <span className="rounded-full bg-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-950">
-                              MẪU
+                              Ví dụ
                             </span>
                           )}
                         </div>
-                        <div className="text-[11px] text-slate-500 tabular-nums">
-                          Cấp {entry.level} · {entry.wins} Thắng / {entry.matchesPlayed} Trận
+                        <div className="text-xs text-slate-500 tabular-nums">
+                          Cấp {entry.level} · {entry.matchesPlayed} buổi chơi cùng bạn
                         </div>
                       </div>
                     </div>
@@ -228,16 +219,16 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
                         {mode === 'weekly'
                           ? entry.weeklyScore.toLocaleString('vi-VN')
                           : sortBy === 'wins'
-                            ? `${entry.wins} thắng`
+                            ? `${entry.wins} lần`
                             : sortBy === 'level'
                               ? `Cấp ${entry.level}`
                               : entry.totalTingles.toLocaleString('vi-VN')}
                       </div>
-                      <div className="text-[10px] font-semibold text-slate-400">
+                      <div className="text-[11px] font-semibold text-slate-400">
                         {mode === 'weekly'
                           ? 'điểm tuần'
                           : sortBy === 'totalTingles'
-                            ? 'Tingle'
+                            ? 'điểm thư giãn'
                             : ''}
                       </div>
                     </div>

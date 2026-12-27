@@ -86,6 +86,7 @@ export async function createRoom(
       lastHeartbeatMs: now,
       finishedAtMs: 0,
       rank: 0,
+      rematchVote: 'none',
     });
     return roomCode;
   } catch (error) {
@@ -142,6 +143,7 @@ export async function joinRoom(
     lastHeartbeatMs: now,
     finishedAtMs: 0,
     rank: 0,
+    rematchVote: 'none',
   });
 
   return room;
@@ -181,6 +183,51 @@ export async function updateMemberDisplayName(
     displayName: clean,
     lastHeartbeatMs: Date.now(),
   });
+}
+
+export async function sendMemberHeartbeat(roomCode: string, uid: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, ROOMS_COL, roomCode, 'members', uid), {
+      lastHeartbeatMs: Date.now(),
+    });
+  } catch {
+    // Ignore if room/member was removed
+  }
+}
+
+export async function setMemberRematchVote(
+  roomCode: string,
+  uid: string,
+  vote: 'none' | 'yes' | 'no'
+): Promise<void> {
+  await updateDoc(doc(db, ROOMS_COL, roomCode, 'members', uid), {
+    rematchVote: vote,
+    lastHeartbeatMs: Date.now(),
+  });
+}
+
+export async function sendMemberCheer(
+  roomCode: string,
+  uid: string,
+  cheerText: string
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, ROOMS_COL, roomCode, 'members', uid), {
+      cheerText: cheerText.slice(0, 48),
+      cheerAtMs: Date.now(),
+      lastHeartbeatMs: Date.now(),
+    });
+  } catch {
+    // Ignore soft errors
+  }
+}
+
+export async function deleteRoom(roomCode: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, ROOMS_COL, roomCode));
+  } catch {
+    // Ignore if already deleted or caller is not host
+  }
 }
 
 export async function fillRoomWithBots(
@@ -275,6 +322,7 @@ export async function resetOwnMemberForMatch(roomCode: string, uid: string): Pro
     slowedUntilMs: 0,
     finishedAtMs: 0,
     rank: 0,
+    rematchVote: 'none',
     lastHeartbeatMs: Date.now(),
   });
 }
@@ -368,6 +416,7 @@ export async function triggerRematch(
         finishedAtMs: 0,
         rank: 0,
         ready: true,
+        rematchVote: 'none',
         lastHeartbeatMs: now,
       });
     }
@@ -452,6 +501,12 @@ export function subscribeRoom(
             lastHeartbeatMs: typeof data.lastHeartbeatMs === 'number' ? data.lastHeartbeatMs : Date.now(),
             finishedAtMs: typeof data.finishedAtMs === 'number' ? data.finishedAtMs : 0,
             rank: typeof data.rank === 'number' ? data.rank : 0,
+            rematchVote:
+              data.rematchVote === 'yes' || data.rematchVote === 'no'
+                ? data.rematchVote
+                : 'none',
+            cheerText: typeof data.cheerText === 'string' ? data.cheerText : undefined,
+            cheerAtMs: typeof data.cheerAtMs === 'number' ? data.cheerAtMs : 0,
           };
         });
         callbacks.onMembers(list);

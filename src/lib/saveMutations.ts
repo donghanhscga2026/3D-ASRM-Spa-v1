@@ -101,7 +101,7 @@ export function computeDailyRewardMutation(
       type: 'earn',
       amount: reward,
       balanceAfter: nextCoins,
-      reason: `Điểm danh ngày ${day}`,
+      reason: `Điểm danh ngày ${day} (+Sao thưởng)`,
     },
     meta: { coinsDelta: reward },
   };
@@ -161,20 +161,21 @@ export function computeQuestClaimMutation(
       type: 'earn',
       amount: cleanReward,
       balanceAfter: nextCoins,
-      reason: `Hoàn thành nhiệm vụ #${idx + 1}`,
+      reason: `Hoàn thành nhiệm vụ học hỏi #${idx + 1}`,
     },
     meta: { coinsDelta: cleanReward },
   };
 }
 
 /**
- * Compute character unlock atomically against server state.
+ * Unlock a character freely by playing (no Sao thưởng deducted).
+ * Keeps old save data compatible.
  */
 export function computeUnlockCharMutation(
   server: GameState,
   charId: string,
   charName: string,
-  price: number
+  _price: number
 ): MutationResult {
   if (server.unlockedChars.includes(charId)) {
     return {
@@ -184,41 +185,29 @@ export function computeUnlockCharMutation(
     };
   }
 
-  const cleanPrice = Math.max(0, Math.round(price));
-  if (server.coins < cleanPrice) {
-    throw new Error(`Chưa đủ Coin! Cần ${cleanPrice} Coin (hiện có ${server.coins}).`);
-  }
-
-  const nextCoins = clampInt(server.coins - cleanPrice, 0, 10000000);
   const nextUnlocked = Array.from(new Set([...server.unlockedChars, charId])).slice(0, 30);
   const nextState: GameState = {
     ...server,
-    coins: nextCoins,
     unlockedChars: nextUnlocked,
     selectedChar: charId,
   };
+  nextState.achievements = evaluateAchievements(nextState);
 
   return {
     state: nextState,
     patch: {
-      coins: nextCoins,
       unlockedChars: nextUnlocked,
       selectedChar: charId,
+      achievements: nextState.achievements,
     },
-    tx: {
-      type: 'spend',
-      amount: -cleanPrice,
-      balanceAfter: nextCoins,
-      reason: `Mở khóa nhân vật ${charName}`,
-    },
-    meta: { coinsDelta: -cleanPrice },
+    meta: { coinsDelta: 0 },
   };
 }
 
 /**
- * Compute shop item purchase + auto-equip atomically against server state.
+ * Unlock a collection wardrobe item freely by playing / learning missions (no Sao thưởng deducted).
  */
-export function computeBuyShopItemMutation(
+export function computeUnlockCollectionItemMutation(
   server: GameState,
   item: ShopItem
 ): MutationResult {
@@ -230,12 +219,6 @@ export function computeBuyShopItemMutation(
     };
   }
 
-  const cleanPrice = Math.max(0, Math.round(item.price));
-  if (server.coins < cleanPrice) {
-    throw new Error(`Chưa đủ Coin! Cần ${cleanPrice} Coin (hiện có ${server.coins}).`);
-  }
-
-  const nextCoins = clampInt(server.coins - cleanPrice, 0, 10000000);
   const nextOwned = Array.from(new Set([...server.ownedItems, item.id])).slice(0, 40);
   const nextHead = item.cat === 'head' ? item.id : server.equipped.head;
   const nextSkin = item.cat === 'skin' ? item.id : server.equipped.skin;
@@ -249,7 +232,6 @@ export function computeBuyShopItemMutation(
 
   const nextState: GameState = {
     ...server,
-    coins: nextCoins,
     ownedItems: nextOwned,
     equipped: {
       head: nextHead,
@@ -264,7 +246,6 @@ export function computeBuyShopItemMutation(
   return {
     state: nextState,
     patch: {
-      coins: nextCoins,
       ownedItems: nextOwned,
       equippedHead: nextHead || '',
       equippedSkin: nextSkin || '',
@@ -273,14 +254,18 @@ export function computeBuyShopItemMutation(
       equippedDecor: nextDecor,
       achievements: nextState.achievements,
     },
-    tx: {
-      type: 'spend',
-      amount: -cleanPrice,
-      balanceAfter: nextCoins,
-      reason: `Mua ${item.name}`,
-    },
-    meta: { coinsDelta: -cleanPrice },
+    meta: { coinsDelta: 0 },
   };
+}
+
+/**
+ * Kept for compatibility with older callers; delegates to free collection unlock.
+ */
+export function computeBuyShopItemMutation(
+  server: GameState,
+  item: ShopItem
+): MutationResult {
+  return computeUnlockCollectionItemMutation(server, item);
 }
 
 /**
@@ -291,7 +276,7 @@ export function computeToggleEquipMutation(
   item: ShopItem
 ): MutationResult {
   if (!server.ownedItems.includes(item.id)) {
-    throw new Error('Vật phẩm không có trong kho đồ mới nhất trên máy chủ.');
+    throw new Error('Món đồ này chưa được mở khóa trong Tủ đồ sưu tập.');
   }
 
   let nextEquipped = { ...server.equipped };
@@ -415,7 +400,7 @@ export function computeSoloCompleteMutation(
       type: 'earn',
       amount: rwCoins,
       balanceAfter: nextCoins,
-      reason: `Hoàn thành màn Spa (${params.charName}, ${stars}★)`,
+      reason: `Hoàn thành buổi Spa (${params.charName}, ${stars}★)`,
     },
     meta: {
       coinsDelta: rwCoins,
@@ -478,9 +463,9 @@ export function computeMultiplayerRewardMutation(
   };
   nextState.achievements = evaluateAchievements(nextState);
 
-  const reasonParts = [`Đấu 4 người — Hạng #${params.rank}`];
+  const reasonParts = [`Chơi cùng bạn — Hạng #${params.rank}`];
   if (challengeBonus > 0) {
-    reasonParts.push(`(+${challengeBonus} thử thách)`);
+    reasonParts.push(`(+${challengeBonus} Sao thử thách)`);
   }
 
   return {

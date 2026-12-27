@@ -14,18 +14,33 @@ import {
   LogOut,
   Snowflake,
   Target,
+  AlertCircle,
+  Star,
+  Sparkles,
+  BookOpen,
 } from 'lucide-react';
 import { CHARACTERS, MOOD_PRESETS, SKILLS, TOOLS, TOOL_MAP } from '../data/gameData';
 import {
+  CHEER_PHRASES,
+  filterSafeDisplayName,
+  getPositiveRankPraise,
+  pickLesson,
+  SAFE_SUGGESTED_NAMES,
+} from '../data/education';
+import {
   createRoom,
+  deleteRoom,
   fillRoomWithBots,
   finishRoomMatch,
   joinRoom,
   leaveRoom,
   removeBotsFromRoom,
   resetOwnMemberForMatch,
+  sendMemberCheer,
+  sendMemberHeartbeat,
   sendSkillEffect,
   setMemberReady,
+  setMemberRematchVote,
   startMatch,
   subscribeRoom,
   syncMemberProgress,
@@ -37,6 +52,7 @@ import {
   CharacterStyle,
   GameState,
   MoodId,
+  MultiplayerRewardSummary,
   RoomDoc,
   RoomEffect,
   RoomMember,
@@ -64,7 +80,7 @@ interface MultiplayerScreenProps {
     rank: number,
     score: number,
     challengeBonus: number
-  ) => void;
+  ) => Promise<MultiplayerRewardSummary>;
   onNavigate: (screen: ScreenId) => void;
 }
 
@@ -83,6 +99,13 @@ const BLEMISH_POSITIONS: { x: number; y: number }[] = [
   { x: 36, y: 63 },
   { x: 64, y: 63 },
 ];
+
+const RANKING_RULE_TEXT =
+  'Xếp hạng theo Điểm — % hoàn thành chỉ dùng khi bằng điểm';
+const HEARTBEAT_INTERVAL_MS = 2500;
+const STALE_LOBBY_MS = 8500;
+const HOST_GONE_MS = 10500;
+const PROGRESS_SYNC_THROTTLE_MS = 350;
 
 export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   state,
@@ -104,11 +127,15 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   );
   const [roomCode, setRoomCode] = useState<string | null>(null);
   const [room, setRoom] = useState<RoomDoc | null>(null);
+  const [roomDeletedNotice, setRoomDeletedNotice] = useState<string | null>(null);
   const [members, setMembers] = useState<RoomMember[]>([]);
   const [effects, setEffects] = useState<RoomEffect[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [rematchNotice, setRematchNotice] = useState<string | null>(null);
+  const [rematchBusy, setRematchBusy] = useState(false);
 
   // Local gameplay state for own spa bed
   const [activeTool, setActiveTool] = useState<ToolId>('foam');
@@ -128,13 +155,38 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   });
   const [activeBuffs, setActiveBuffs] = useState<Record<string, number>>({});
   const [slowedUntilMs, setSlowedUntilMs] = useState(0);
-  const [rewardedMatchKey, setRewardedMatchKey] = useState<string | null>(null);
+  const [rewardSummary, setRewardSummary] = useState<MultiplayerRewardSummary | null>(null);
+  const [rewardLoading, setRewardLoading] = useState(false);
   const [effectToast, setEffectToast] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const strokingRef = useRef(false);
   const lastSyncRef = useRef(0);
+  const trailingSyncTimerRef = useRef<number | null>(null);
+  const rewardTimerRef = useRef<number | null>(null);
+  const rewardedMatchKeyRef = useRef<string | null>(null);
   const seenEffectsRef = useRef<Set<string>>(new Set());
+  const seenCheersRef = useRef<Map<string, number>>(new Map());
+  const seenRoomOnceRef = useRef(false);
+  const highWaterRef = useRef<Map<string, { score: number; progress: number }>>(new Map());
+  const prevMatchKeyRef = useRef<string | null>(null);
+  const prevPeerNamesRef = useRef<Map<string, string>>(new Map());
+  const rematchTriggeredKeyRef = useRef<string | null>(null);
+  const lastLivePayloadRef = useRef<{
+    progress: number;
+    score: number;
+    combo: number;
+    spotsCleared: number;
+    mood: MoodId;
+    activeTool: ToolId;
+  }>({
+    progress: 0,
+    score: 0,
+    combo: 1,
+    spotsCleared: 0,
+    mood: 'idle',
+    activeTool: 'foam',
+  });
 
   const myDisplayName = (
     state.displayName ||
@@ -147,6 +199,18 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     () => members.find((m) => m.memberId === userUid) || null,
     [members, userUid]
   );
+
+  // Keep local ref synced with latest own match stats for immediate/trailing flushes
+  useEffect(() => {
+    lastLivePayloadRef.current = {
+      progress: myProgress,
+      score: myScore,
+      combo: myCombo,
+      spotsCleared: clearedSpots.length,
+      mood: myMood,
+      activeTool,
+    };
+  }, [myProgress, myScore, myCombo, clearedSpots.length, myMood, activeTool]);
 
   // Keep local guest name input aligned when profile displayName changes elsewhere
   useEffect(() => {
@@ -163,18 +227,107 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     void updateMemberDisplayName(roomCode, userUid, clean).catch(() => {});
   }, [roomCode, userUid, myMember, myDisplayName]);
 
-  // Real-time Firestore subscription
+  // Real-time clock tick every 1s for accurate disconnect/staleness detection
   useEffect(() => {
     if (!roomCode) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [roomCode]);
+
+  // Real-time Firestore subscription (handles graceful host room close)
+  useEffect(() => {
+    if (!roomCode) return;
+    seenRoomOnceRef.current = false;
+    setRoomDeletedNotice(null);
     const unsub = subscribeRoom(roomCode, {
-      onRoom: setRoom,
+      onRoom: (nextRoom) => {
+        if (nextRoom) {
+          seenRoomOnceRef.current = true;
+          setRoom(nextRoom);
+        } else if (seenRoomOnceRef.current) {
+          setRoom(null);
+          setRoomDeletedNotice('Chủ phòng đã rời phòng — phòng đã đóng.');
+        }
+      },
       onMembers: setMembers,
       onEffects: setEffects,
     });
     return unsub;
   }, [roomCode]);
 
-  // Listen for incoming skill sabotage effects
+  // Heartbeat in lobby, playing, and finished so disconnect/closed tab is caught within seconds
+  useEffect(() => {
+    if (!roomCode || !userUid || !room) return;
+    void sendMemberHeartbeat(roomCode, userUid);
+    const hb = window.setInterval(() => {
+      void sendMemberHeartbeat(roomCode, userUid);
+    }, HEARTBEAT_INTERVAL_MS);
+    return () => window.clearInterval(hb);
+  }, [roomCode, userUid, room?.status]);
+
+  // Best-effort cleanup when user closes tab/window
+  useEffect(() => {
+    if (!roomCode || !userUid) return;
+    const handleUnload = () => {
+      if (isHost && room?.status === 'lobby') {
+        void deleteRoom(roomCode);
+      }
+      void leaveRoom(roomCode, userUid);
+    };
+    window.addEventListener('pagehide', handleUnload);
+    window.addEventListener('beforeunload', handleUnload);
+    return () => {
+      window.removeEventListener('pagehide', handleUnload);
+      window.removeEventListener('beforeunload', handleUnload);
+    };
+  }, [roomCode, userUid, isHost, room?.status]);
+
+  // Track peers leaving or declining rematch for clear Vietnamese notices
+  useEffect(() => {
+    if (!roomCode || !room) {
+      prevPeerNamesRef.current.clear();
+      return;
+    }
+    const nextMap = new Map<string, string>();
+    for (const m of members) {
+      if (m.memberId !== userUid) {
+        nextMap.set(m.memberId, m.displayName);
+      }
+    }
+    if (room.status === 'finished') {
+      const declined = members.find(
+        (m) => m.memberId !== userUid && !m.isBot && m.rematchVote === 'no'
+      );
+      if (declined) {
+        setRematchNotice(`${declined.displayName} đã từ chối đấu lại.`);
+      } else {
+        for (const [prevId, prevName] of prevPeerNamesRef.current.entries()) {
+          if (!nextMap.has(prevId)) {
+            setRematchNotice(`${prevName} đã rời phòng.`);
+            break;
+          }
+        }
+      }
+    }
+    prevPeerNamesRef.current = nextMap;
+  }, [roomCode, room, members, userUid]);
+
+  // Show gentle preset encouragement cheers from friends (no free-text chat!)
+  useEffect(() => {
+    if (!members.length) return;
+    for (const m of members) {
+      if (!m.cheerText || !m.cheerAtMs) continue;
+      const lastSeen = seenCheersRef.current.get(m.memberId) || 0;
+      if (m.cheerAtMs <= lastSeen) continue;
+      seenCheersRef.current.set(m.memberId, m.cheerAtMs);
+      if (m.memberId !== userUid && Date.now() - m.cheerAtMs < 10000) {
+        setEffectToast(`${m.displayName}: ${m.cheerText}`);
+        window.setTimeout(() => setEffectToast(null), 2600);
+      }
+    }
+  }, [members, userUid]);
+
+  // Listen for incoming skill effects
   useEffect(() => {
     if (!userUid || !effects.length) return;
     for (const fx of effects) {
@@ -182,15 +335,37 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       seenEffectsRef.current.add(fx.id);
       if (fx.targetId === userUid && fx.skillId === 'slow' && Date.now() - fx.createdAtMs < 8000) {
         setSlowedUntilMs(Date.now() + fx.durationMs);
-        setEffectToast(`❄️ Bị ${fx.fromName} làm chậm ${Math.round(fx.durationMs / 1000)}s!`);
+        setEffectToast(`❄️ ${fx.fromName} gửi làn gió dịu ${Math.round(fx.durationMs / 1000)}s!`);
         window.setTimeout(() => setEffectToast(null), 2600);
       }
     }
   }, [effects, userUid]);
 
-  // Reset own match state whenever a new match starts
+  // Reset own match state & monotonic high-water mark whenever a new match starts
   useEffect(() => {
-    if (room?.status === 'playing' && roomCode && userUid) {
+    if (!room) return;
+    const matchKey = `${room.roomCode}_${room.startedAtMs}`;
+    if (room.status === 'lobby') {
+      if (rewardTimerRef.current !== null) {
+        window.clearTimeout(rewardTimerRef.current);
+        rewardTimerRef.current = null;
+      }
+      rewardedMatchKeyRef.current = null;
+      setRewardSummary(null);
+      setRewardLoading(false);
+      setRematchNotice(null);
+      setRematchBusy(false);
+      rematchTriggeredKeyRef.current = null;
+      return;
+    }
+    if (room.status === 'playing' && roomCode && userUid && prevMatchKeyRef.current !== matchKey) {
+      if (rewardTimerRef.current !== null) {
+        window.clearTimeout(rewardTimerRef.current);
+        rewardTimerRef.current = null;
+      }
+      rewardedMatchKeyRef.current = null;
+      prevMatchKeyRef.current = matchKey;
+      highWaterRef.current.clear();
       setMyProgress(0);
       setMyScore(0);
       setMyCombo(1);
@@ -200,16 +375,28 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       setChallengeDone(false);
       setSlowedUntilMs(0);
       setActiveBuffs({});
+      setRewardSummary(null);
+      setRewardLoading(false);
+      setRematchNotice(null);
+      setRematchBusy(false);
       setSkillCooldowns({ speed: 0, precision: 0, combo: 0, slow: 0 });
+      lastLivePayloadRef.current = {
+        progress: 0,
+        score: 0,
+        combo: 1,
+        spotsCleared: 0,
+        mood: 'idle',
+        activeTool,
+      };
       const ctx = canvasRef.current?.getContext('2d');
       if (ctx && canvasRef.current) {
         ctx.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
       }
       void resetOwnMemberForMatch(roomCode, userUid);
     }
-  }, [room?.status, room?.startedAtMs, roomCode, userUid]);
+  }, [room?.status, room?.startedAtMs, room?.roomCode, roomCode, userUid, activeTool]);
 
-  // Countdown + Bot Simulation + Heartbeat
+  // Countdown + Bot Simulation
   useEffect(() => {
     if (!room || room.status !== 'playing' || !roomCode || !userUid) return;
     const timer = window.setInterval(() => {
@@ -217,7 +404,6 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       const rem = Math.max(0, Math.ceil((room.endsAtMs - now) / 1000));
       setTimeLeft(rem);
 
-      // Tick cooldowns visually
       setSkillCooldowns((prev) => ({
         speed: Math.max(0, prev.speed - 1),
         precision: Math.max(0, prev.precision - 1),
@@ -225,20 +411,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         slow: Math.max(0, prev.slow - 1),
       }));
 
-      // Heartbeat so peers see we are online
-      if (now - lastSyncRef.current > 4000) {
-        lastSyncRef.current = now;
-        void syncMemberProgress(roomCode, userUid, {
-          progress: myProgress,
-          score: myScore,
-          combo: myCombo,
-          spotsCleared: clearedSpots.length,
-          mood: myMood,
-          activeTool,
-        });
-      }
-
-      // Host smoothly advances BOT beds every ~2s
+      // Host smoothly advances explicitly-added BOT beds every ~2s
       if (isHost && now % 2000 < 1050) {
         members
           .filter((m) => m.isBot && m.progress < 100)
@@ -266,49 +439,169 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       }
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [
-    room,
-    roomCode,
-    userUid,
-    isHost,
-    members,
-    myProgress,
-    myScore,
-    myCombo,
-    clearedSpots.length,
-    myMood,
-    activeTool,
-  ]);
+  }, [room, roomCode, userUid, isHost, members]);
 
-  // Sorted Live Leaderboard
-  const rankedMembers = useMemo(() => {
-    return [...members].sort((a, b) => {
-      if (b.progress !== a.progress) return b.progress - a.progress;
-      return b.score - a.score;
+  // Helper: check whether a member is currently connected (bots always connected)
+  const isMemberConnected = useCallback(
+    (m: RoomMember): boolean => {
+      if (m.isBot) return true;
+      if (m.memberId === userUid) return true;
+      return nowMs - m.lastHeartbeatMs <= STALE_LOBBY_MS;
+    },
+    [nowMs, userUid]
+  );
+
+  // Single Source of Truth for bed panels, live leaderboard, final results & reward tier
+  // - Uses local live stats immediately for own row (zero lag!)
+  // - Enforces monotonic high-water mark per player within a match (never jumps backwards!)
+  const syncedMembers = useMemo(() => {
+    const hw = highWaterRef.current;
+    const matchKey = room ? `${room.roomCode}_${room.startedAtMs}` : null;
+    const useLocalLive =
+      room?.status === 'playing' ||
+      (room?.status === 'finished' && matchKey !== null && prevMatchKeyRef.current === matchKey);
+    return members.map((m) => {
+      const isMe = m.memberId === userUid && useLocalLive;
+      const rawScore = isMe ? Math.max(m.score, myScore) : m.score;
+      const rawProg = isMe ? Math.max(m.progress, myProgress) : m.progress;
+      const prev = hw.get(m.memberId);
+      const safeScore = prev ? Math.max(prev.score, rawScore) : rawScore;
+      const safeProg = prev ? Math.max(prev.progress, rawProg) : rawProg;
+      hw.set(m.memberId, { score: safeScore, progress: safeProg });
+      if (isMe) {
+        return {
+          ...m,
+          score: safeScore,
+          progress: safeProg,
+          combo: Math.max(m.combo, myCombo),
+          spotsCleared: Math.max(m.spotsCleared, clearedSpots.length),
+          mood: myMood,
+          activeTool,
+        };
+      }
+      return {
+        ...m,
+        score: safeScore,
+        progress: safeProg,
+      };
     });
-  }, [members]);
+  }, [members, userUid, room?.status, room?.roomCode, room?.startedAtMs, myScore, myProgress, myCombo, clearedSpots.length, myMood, activeTool]);
 
-  // Grant rewards once when match finishes (idempotent via matchId on server)
+  // RANKING RULE (Item a): Primarily by POINTS (score); completion % ONLY as tie-breaker!
+  const rankedMembers = useMemo(() => {
+    return [...syncedMembers].sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      if (b.progress !== a.progress) return b.progress - a.progress;
+      const finA = a.finishedAtMs || Number.MAX_SAFE_INTEGER;
+      const finB = b.finishedAtMs || Number.MAX_SAFE_INTEGER;
+      if (finA !== finB) return finA - finB;
+      return a.memberId.localeCompare(b.memberId);
+    });
+  }, [syncedMembers]);
+
+  // Keep latest rankedMembers ref for reward settlement
+  const rankedMembersRef = useRef(rankedMembers);
   useEffect(() => {
-    if (room?.status !== 'finished' || !userUid) return;
-    const matchKey = `${room.roomCode}_${room.startedAtMs}`;
-    if (rewardedMatchKey === matchKey) return;
-    setRewardedMatchKey(matchKey);
+    rankedMembersRef.current = rankedMembers;
+  }, [rankedMembers]);
 
-    const rankIdx = rankedMembers.findIndex((m) => m.memberId === userUid);
-    const rank = rankIdx >= 0 ? rankIdx + 1 : 4;
-    const chBonus = challengeDone ? room.challenge.bonusCoins : 0;
-    onFinishMultiplayer(matchKey, rank, myScore, chBonus);
-    audioEngine.playChime(rank === 1 ? 'levelup' : 'complete');
-  }, [room, userUid, rankedMembers, rewardedMatchKey, challengeDone, myScore, onFinishMultiplayer]);
+  // Apply end-of-match rewards cleanly & idempotently, displaying exact breakdown immediately
+  const applyMatchReward = useCallback(
+    async (matchKey: string, bonusCoins: number) => {
+      if (!userUid) return;
+      setRewardLoading(true);
+      const list = rankedMembersRef.current;
+      const rankIdx = list.findIndex((m) => m.memberId === userUid);
+      const rank = rankIdx >= 0 ? rankIdx + 1 : 4;
+      const selfEntry = list.find((m) => m.memberId === userUid);
+      const finalScore = Math.max(selfEntry?.score ?? 0, lastLivePayloadRef.current.score);
+      const summary = await onFinishMultiplayer(matchKey, rank, finalScore, bonusCoins);
+      setRewardSummary(summary);
+      setRewardLoading(false);
+      if (!summary.error) {
+        audioEngine.playChime(rank === 1 ? 'levelup' : 'complete');
+      }
+    },
+    [userUid, onFinishMultiplayer]
+  );
+
+  // Flush final score immediately when match finishes, then settle reward once snapshot settles
+  useEffect(() => {
+    if (room?.status !== 'finished' || !userUid || !roomCode) return;
+    const matchKey = `${room.roomCode}_${room.startedAtMs}`;
+    if (rewardedMatchKeyRef.current === matchKey) return;
+    rewardedMatchKeyRef.current = matchKey;
+
+    const payload = lastLivePayloadRef.current;
+    void syncMemberProgress(roomCode, userUid, {
+      progress: payload.progress,
+      score: payload.score,
+      combo: payload.combo,
+      spotsCleared: payload.spotsCleared,
+      mood: payload.mood,
+      activeTool: payload.activeTool,
+      finishedAtMs: payload.progress >= 100 ? Date.now() : undefined,
+    });
+
+    const bonusCoins = challengeDone ? room.challenge.bonusCoins : 0;
+    setRewardLoading(true);
+    if (rewardTimerRef.current !== null) {
+      window.clearTimeout(rewardTimerRef.current);
+    }
+    rewardTimerRef.current = window.setTimeout(() => {
+      rewardTimerRef.current = null;
+      void applyMatchReward(matchKey, bonusCoins);
+    }, 350);
+  }, [room, userUid, roomCode, challengeDone, applyMatchReward]);
+
+  // Automatic Rematch transition when ALL remaining connected human players vote 'yes'
+  const activeMembersForRematch = useMemo(
+    () => members.filter((m) => isMemberConnected(m)),
+    [members, isMemberConnected]
+  );
+  const connectedHumans = useMemo(
+    () => activeMembersForRematch.filter((m) => !m.isBot),
+    [activeMembersForRematch]
+  );
+
+  useEffect(() => {
+    if (!room || room.status !== 'finished' || !roomCode || !isHost) return;
+    const rematchKey = `${room.roomCode}_${room.startedAtMs}_${room.rematchCount}`;
+    if (rematchTriggeredKeyRef.current === rematchKey) return;
+    if (activeMembersForRematch.length < 2) return;
+    const allHumansAgreed =
+      connectedHumans.length > 0 && connectedHumans.every((m) => m.rematchVote === 'yes');
+    if (allHumansAgreed) {
+      rematchTriggeredKeyRef.current = rematchKey;
+      void triggerRematch(roomCode, room.rematchCount, members);
+    }
+  }, [room, roomCode, isHost, activeMembersForRematch, connectedHumans, members]);
+
+  // Detect host missing or disconnected in lobby/finished
+  const hostMember = useMemo(
+    () => (room ? members.find((m) => m.memberId === room.hostId) || null : null),
+    [room, members]
+  );
+  const hostDisconnected = Boolean(
+    room &&
+      !isHost &&
+      members.length > 0 &&
+      (!hostMember || nowMs - hostMember.lastHeartbeatMs > HOST_GONE_MS)
+  );
 
   const resolveActiveName = () => {
     const raw =
       guestNameInput.trim() ||
       (state.displayName && state.displayName !== 'Khách Spa' ? state.displayName.trim() : '') ||
       userDisplayName?.trim() ||
-      'Khách Spa';
-    return raw.slice(0, 28);
+      'Bạn Nhỏ Spa';
+    const filtered = filterSafeDisplayName(raw, 'Bạn Nhỏ Spa');
+    if (filtered.wasFiltered) {
+      setGuestNameInput(filtered.name);
+      setEffectToast(`Đã đổi sang tên thân thiện "${filtered.name}" nhé!`);
+      window.setTimeout(() => setEffectToast(null), 2600);
+    }
+    return filtered.name;
   };
 
   const formatRealError = (err: unknown, fallback: string): string => {
@@ -332,6 +625,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     }
     setBusy(true);
     setErrorMsg(null);
+    setRoomDeletedNotice(null);
     try {
       const session = await onEnsureGuestSession(cleanName);
       const code = await createRoom(
@@ -352,7 +646,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   const handleJoinRoom = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!joinCodeInput.trim()) {
-      setErrorMsg('Vui lòng nhập mã phòng.');
+      setErrorMsg('Vui lòng nhập mã phòng mời của bạn bè.');
       return;
     }
     const cleanName = resolveActiveName();
@@ -361,6 +655,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     }
     setBusy(true);
     setErrorMsg(null);
+    setRoomDeletedNotice(null);
     try {
       const session = await onEnsureGuestSession(cleanName);
       const joined = await joinRoom(
@@ -386,34 +681,121 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     window.setTimeout(() => setCopied(false), 1600);
   };
 
-  const handleLeave = async () => {
-    if (roomCode && userUid) {
-      await leaveRoom(roomCode, userUid);
+  const resetRoomLocal = () => {
+    if (trailingSyncTimerRef.current !== null) {
+      window.clearTimeout(trailingSyncTimerRef.current);
+      trailingSyncTimerRef.current = null;
     }
+    if (rewardTimerRef.current !== null) {
+      window.clearTimeout(rewardTimerRef.current);
+      rewardTimerRef.current = null;
+    }
+    rewardedMatchKeyRef.current = null;
     setRoomCode(null);
     setRoom(null);
     setMembers([]);
     setEffects([]);
+    setRewardSummary(null);
+    setRewardLoading(false);
+    setRematchNotice(null);
+    setRematchBusy(false);
+    highWaterRef.current.clear();
+    prevMatchKeyRef.current = null;
   };
 
+  const handleLeave = async (markDeclinedRematch = false) => {
+    const code = roomCode;
+    const uid = userUid;
+    const wasHost = isHost;
+    if (code && uid) {
+      if (markDeclinedRematch) {
+        try {
+          await setMemberRematchVote(code, uid, 'no');
+        } catch {
+          // ignore
+        }
+      }
+      await leaveRoom(code, uid);
+      if (wasHost) {
+        await deleteRoom(code);
+      }
+    }
+    resetRoomLocal();
+    setRoomDeletedNotice(null);
+  };
+
+  const handleVoteRematch = async () => {
+    if (!roomCode || !userUid || !room) return;
+    if (activeMembersForRematch.length < 2) {
+      setRematchNotice('Chỉ còn 1 người trong phòng — không thể đấu lại.');
+      return;
+    }
+    setRematchBusy(true);
+    try {
+      await setMemberRematchVote(roomCode, userUid, 'yes');
+    } catch {
+      setRematchNotice('Chưa gửi được yêu cầu đấu lại. Vui lòng thử lại.');
+    } finally {
+      setRematchBusy(false);
+    }
+  };
+
+  // Fast progress sync (~350ms) with trailing flush so score/% NEVER lags behind after stopping
   const pushProgressThrottled = useCallback(
     (nextProg: number, nextScore: number, nextCombo: number, spots: number, nextMood: MoodId) => {
       if (!roomCode || !userUid) return;
       const now = Date.now();
-      if (nextProg < 100 && now - lastSyncRef.current < 1200) return;
-      lastSyncRef.current = now;
-      void syncMemberProgress(roomCode, userUid, {
-        progress: nextProg,
-        score: nextScore,
-        combo: nextCombo,
-        spotsCleared: spots,
-        mood: nextMood,
-        activeTool,
-        ...(nextProg >= 100 ? { finishedAtMs: now } : {}),
-      });
+      const sendNow = () => {
+        lastSyncRef.current = Date.now();
+        const latest = lastLivePayloadRef.current;
+        void syncMemberProgress(roomCode, userUid, {
+          progress: latest.progress,
+          score: latest.score,
+          combo: latest.combo,
+          spotsCleared: latest.spotsCleared,
+          mood: latest.mood,
+          activeTool: latest.activeTool,
+          ...(latest.progress >= 100 ? { finishedAtMs: Date.now() } : {}),
+        });
+      };
+
+      if (nextProg >= 100 || now - lastSyncRef.current >= PROGRESS_SYNC_THROTTLE_MS) {
+        if (trailingSyncTimerRef.current !== null) {
+          window.clearTimeout(trailingSyncTimerRef.current);
+          trailingSyncTimerRef.current = null;
+        }
+        lastSyncRef.current = now;
+        void syncMemberProgress(roomCode, userUid, {
+          progress: nextProg,
+          score: nextScore,
+          combo: nextCombo,
+          spotsCleared: spots,
+          mood: nextMood,
+          activeTool,
+          ...(nextProg >= 100 ? { finishedAtMs: now } : {}),
+        });
+      } else if (trailingSyncTimerRef.current === null) {
+        const delay = Math.max(80, PROGRESS_SYNC_THROTTLE_MS - (now - lastSyncRef.current));
+        trailingSyncTimerRef.current = window.setTimeout(() => {
+          trailingSyncTimerRef.current = null;
+          sendNow();
+        }, delay);
+      }
     },
     [roomCode, userUid, activeTool]
   );
+
+  // Clean up trailing sync and reward timers
+  useEffect(() => {
+    return () => {
+      if (trailingSyncTimerRef.current !== null) {
+        window.clearTimeout(trailingSyncTimerRef.current);
+      }
+      if (rewardTimerRef.current !== null) {
+        window.clearTimeout(rewardTimerRef.current);
+      }
+    };
+  }, []);
 
   // Interactive stroke on own spa bed canvas
   const applyBedStroke = (clientX: number, clientY: number) => {
@@ -477,21 +859,28 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     setMyCombo(nextCombo);
     setMyScore(nextScore);
     setMyMood(nextMood);
+    lastLivePayloadRef.current = {
+      progress: nextProg,
+      score: nextScore,
+      combo: nextCombo,
+      spotsCleared: clearedSpots.length,
+      mood: nextMood,
+      activeTool,
+    };
 
-    // Check challenge progress
     if (!challengeDone && room.challenge.targetTool === activeTool) {
       const nc = challengeCount + 1;
       setChallengeCount(nc);
       if (nc >= room.challenge.targetCount) {
         setChallengeDone(true);
         audioEngine.playChime('step');
-        setEffectToast(`🎉 Hoàn thành thử thách! +${room.challenge.bonusCoins} Coin thưởng`);
+        setEffectToast(`🎉 Hoàn thành thử thách! +${room.challenge.bonusCoins} Sao thưởng`);
         window.setTimeout(() => setEffectToast(null), 2600);
       }
     } else if (!challengeDone && room.challenge.targetTool === 'combo' && nextCombo >= room.challenge.targetCount) {
       setChallengeDone(true);
       audioEngine.playChime('step');
-      setEffectToast(`🎉 Đạt chuỗi Combo! +${room.challenge.bonusCoins} Coin thưởng`);
+      setEffectToast(`🎉 Đạt chuỗi Combo! +${room.challenge.bonusCoins} Sao thưởng`);
       window.setTimeout(() => setEffectToast(null), 2600);
     }
 
@@ -517,12 +906,20 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     setMyProgress(nextProg);
     setMyScore(nextScore);
     setMyMood('tickle');
+    lastLivePayloadRef.current = {
+      progress: nextProg,
+      score: nextScore,
+      combo: myCombo,
+      spotsCleared: nextSpots.length,
+      mood: 'tickle',
+      activeTool,
+    };
     audioEngine.playPop();
 
     if (!challengeDone && room.challenge.targetTool === 'extract') {
       if (nextSpots.length >= room.challenge.targetCount) {
         setChallengeDone(true);
-        setEffectToast(`🎉 Hoàn thành thử thách gắp mụn! +${room.challenge.bonusCoins} Coin`);
+        setEffectToast(`🎉 Hoàn thành thử thách gắp mụn! +${room.challenge.bonusCoins} Sao thưởng`);
         window.setTimeout(() => setEffectToast(null), 2600);
       }
     }
@@ -552,7 +949,6 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       setEffectToast(`${def.icon} Kích hoạt ${def.name} (${def.durationSec}s)!`);
       window.setTimeout(() => setEffectToast(null), 2000);
     } else if (skillId === 'slow') {
-      // Target leading opponent
       const leader = rankedMembers.find((m) => m.memberId !== userUid);
       if (leader) {
         if (leader.isBot && isHost) {
@@ -581,7 +977,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     }
   };
 
-  // ================= VIEW 1: ROOM ENTRY =================
+  // ================= VIEW 1: ROOM ENTRY (or Room Closed Notice) =================
   if (!roomCode || !room) {
     return (
       <section className="animate-screen-reveal relative z-10 flex-1 overflow-y-auto px-4 py-6 md:px-10 flex flex-col items-center justify-center">
@@ -594,12 +990,29 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
               className="text-3xl font-bold text-violet-950 mb-1"
               style={{ fontFamily: 'var(--font-display)' }}
             >
-              Đấu Spa Online (4 người)
+              Chơi cùng bạn (Mã phòng riêng tư)
             </h2>
             <p className="text-sm text-slate-600">
-              Đồng bộ thời gian thực qua Firebase Firestore · 4 giường spa · Thử thách ngẫu nhiên & Kỹ năng đối kháng
+              Chỉ vào bằng mã mời riêng tư · Không ghép ngẫu nhiên với người lạ · {RANKING_RULE_TEXT}
             </p>
           </div>
+
+          {roomDeletedNotice && (
+            <div className="mb-4 flex items-center gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-950">
+              <AlertCircle className="h-4 w-4 text-amber-600 shrink-0" />
+              <span className="flex-1">{roomDeletedNotice}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  resetRoomLocal();
+                  setRoomDeletedNotice(null);
+                }}
+                className="rounded-full bg-amber-200 px-3 py-1 text-[11px] font-bold text-amber-950 cursor-pointer"
+              >
+                Đóng
+              </button>
+            </div>
+          )}
 
           <div className="mb-4 rounded-2xl border border-sky-200 bg-sky-50/90 p-3.5 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -607,7 +1020,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                 htmlFor="guest-mp-name"
                 className="text-xs font-extrabold text-sky-950"
               >
-                Tên hiển thị của bạn {(!userUid || isAnonymous) && '(Chơi khách Online ngay)'}
+                Tên dễ thương của bạn {(!userUid || isAnonymous) && '(Chơi khách ngay, không bắt buộc đăng nhập)'}
               </label>
               {(!userUid || isAnonymous) && (
                 <button
@@ -625,18 +1038,36 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
               value={guestNameInput}
               onChange={(e) => setGuestNameInput(e.target.value)}
               onBlur={() => {
-                const clean = guestNameInput.trim().slice(0, 28);
-                if (clean && clean !== state.displayName) {
-                  onUpdateDisplayName(clean);
+                const filtered = filterSafeDisplayName(guestNameInput, 'Bạn Nhỏ Spa');
+                if (guestNameInput.trim()) {
+                  setGuestNameInput(filtered.name);
+                  if (filtered.name !== state.displayName) {
+                    onUpdateDisplayName(filtered.name);
+                  }
                 }
               }}
               maxLength={28}
-              placeholder="Nhập tên của bạn (VD: Wi.Can)"
+              placeholder="Chọn tên gợi ý hoặc nhập tên thân thiện..."
               className="w-full rounded-xl border border-sky-200 bg-white px-3 py-2 text-sm font-bold text-violet-950 focus:outline-none focus:ring-2 focus:ring-pink-400"
             />
+            <div className="flex flex-wrap gap-1.5">
+              {SAFE_SUGGESTED_NAMES.slice(0, 8).map((sn) => (
+                <button
+                  key={sn}
+                  type="button"
+                  onClick={() => {
+                    setGuestNameInput(sn);
+                    onUpdateDisplayName(sn);
+                  }}
+                  className="rounded-full border border-sky-200 bg-white px-2.5 py-1 text-[11px] font-bold text-sky-900 hover:bg-sky-100 cursor-pointer"
+                >
+                  {sn}
+                </button>
+              ))}
+            </div>
             {(!userUid || isAnonymous) && (
               <p className="text-[11px] text-sky-800 leading-snug">
-                Không cần tài khoản — bấm <strong>Tạo phòng mới</strong> hoặc <strong>Vào phòng</strong> để chơi Online thật ngay bằng phiên khách Firebase ẩn danh.
+                An toàn cho bạn nhỏ: không chat tự do với người lạ, chỉ có nút gửi lời cổ vũ dễ thương có sẵn.
               </p>
             )}
           </div>
@@ -656,7 +1087,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
             >
               <Plus className="h-7 w-7" />
               <span className="text-base font-extrabold">Tạo phòng mới</span>
-              <span className="text-[11px] opacity-90">Tối đa 4 người · Có thể thêm BOT</span>
+              <span className="text-[11px] opacity-90">Tối đa 4 người · Tối thiểu 2 người bắt đầu</span>
             </button>
 
             <form
@@ -700,9 +1131,34 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     );
   }
 
+  // Host disconnected / left guard in lobby
+  if (hostDisconnected && room.status === 'lobby') {
+    return (
+      <section className="animate-screen-reveal relative z-10 flex-1 overflow-y-auto px-4 py-6 md:px-10 flex flex-col items-center justify-center">
+        <div className="w-full max-w-md rounded-3xl bg-white p-7 text-center shadow-2xl border border-rose-200 space-y-4">
+          <WifiOff className="h-10 w-10 text-rose-500 mx-auto" />
+          <h3 className="text-xl font-black text-violet-950">
+            Chủ phòng đã rời phòng hoặc mất kết nối
+          </h3>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Phòng <strong>{room.roomCode}</strong> đã đóng vì chủ phòng không còn trực tuyến. Bạn có thể quay lại để tạo hoặc vào phòng mới.
+          </p>
+          <button
+            type="button"
+            onClick={() => void handleLeave()}
+            className="rounded-full bg-gradient-to-r from-pink-500 to-violet-500 px-6 py-2.5 text-sm font-bold text-white shadow-md cursor-pointer"
+          >
+            Quay lại chọn phòng
+          </button>
+        </div>
+      </section>
+    );
+  }
+
   // ================= VIEW 2: LOBBY =================
   if (room.status === 'lobby') {
-    const canStart = isHost && members.length >= 2;
+    const connectedMembers = members.filter((m) => isMemberConnected(m));
+    const canStart = isHost && connectedMembers.length >= 2;
     const hasBots = members.some((m) => m.isBot);
 
     return (
@@ -710,7 +1166,9 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         <div className="w-full max-w-[920px] rounded-3xl bg-white/95 border border-white p-5 md:p-7 shadow-[0_14px_38px_rgba(76,29,149,0.12)]">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-5 pb-4 border-b border-purple-100">
             <div>
-              <div className="text-xs font-bold text-slate-500">Phòng chờ (Lobby)</div>
+              <div className="text-xs font-bold text-slate-500">
+                Phòng chờ (Lobby) · Trực tuyến {connectedMembers.length}/4
+              </div>
               <div className="flex items-center gap-2 mt-0.5">
                 <span className="text-2xl font-black tracking-widest text-violet-950">
                   {room.roomCode}
@@ -747,13 +1205,17 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
               )}
               <button
                 type="button"
-                onClick={handleLeave}
+                onClick={() => void handleLeave()}
                 className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
               >
                 <LogOut className="h-4 w-4" />
                 Rời phòng
               </button>
             </div>
+          </div>
+
+          <div className="mb-4 rounded-xl bg-purple-50/70 border border-purple-100 px-3.5 py-2 text-[11px] font-semibold text-violet-800 text-center">
+            {RANKING_RULE_TEXT}
           </div>
 
           {/* 4 Beds Slots */}
@@ -773,15 +1235,20 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                   </div>
                 );
               }
+              const online = isMemberConnected(m);
               const ch = CHARACTERS.find((c) => c.id === m.charId) || CHARACTERS[0];
               return (
                 <div
                   key={m.memberId}
-                  className={`flex flex-col items-center rounded-2xl border-2 p-4 text-center ${
-                    m.ready ? 'bg-emerald-50/70 border-emerald-300' : 'bg-white border-purple-100'
+                  className={`flex flex-col items-center rounded-2xl border-2 p-4 text-center transition-opacity ${
+                    !online
+                      ? 'bg-rose-50/60 border-rose-200 opacity-75'
+                      : m.ready
+                        ? 'bg-emerald-50/70 border-emerald-300'
+                        : 'bg-white border-purple-100'
                   }`}
                 >
-                  <div className="h-16 w-16 rounded-2xl overflow-hidden border-2 border-white shadow-sm mb-2">
+                  <div className={`h-16 w-16 rounded-2xl overflow-hidden border-2 border-white shadow-sm mb-2 ${!online ? 'grayscale' : ''}`}>
                     <CharacterAvatar character={ch} style={m.charStyle as CharacterStyle} />
                   </div>
                   <div className="text-xs font-extrabold text-violet-950 flex items-center gap-1">
@@ -796,13 +1263,20 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                         Chủ phòng
                       </span>
                     )}
-                    <span
-                      className={`rounded-full px-2 py-0.5 ${
-                        m.ready ? 'bg-emerald-200 text-emerald-900' : 'bg-slate-200 text-slate-600'
-                      }`}
-                    >
-                      {m.ready ? 'Sẵn sàng' : 'Chưa sẵn sàng'}
-                    </span>
+                    {!online ? (
+                      <span className="inline-flex items-center gap-0.5 rounded-full bg-rose-200 px-2 py-0.5 text-rose-900">
+                        <WifiOff className="h-2.5 w-2.5" />
+                        Mất kết nối / Đã rời
+                      </span>
+                    ) : (
+                      <span
+                        className={`rounded-full px-2 py-0.5 ${
+                          m.ready ? 'bg-emerald-200 text-emerald-900' : 'bg-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {m.ready ? 'Sẵn sàng' : 'Chưa sẵn sàng'}
+                      </span>
+                    )}
                   </div>
                 </div>
               );
@@ -828,15 +1302,15 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                 <button
                   type="button"
                   disabled={!canStart}
-                  onClick={() => startMatch(room.roomCode, members, 75)}
+                  onClick={() => startMatch(room.roomCode, connectedMembers, 75)}
                   className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-pink-500 to-violet-500 px-8 py-3 text-sm font-bold text-white shadow-lg hover:-translate-y-0.5 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0"
                 >
                   <Play className="h-4 w-4 fill-current" />
-                  Bắt đầu trận đấu ({members.length}/4)
+                  Bắt đầu trận đấu ({connectedMembers.length}/4)
                 </button>
-                {members.length < 2 && (
+                {connectedMembers.length < 2 && (
                   <span className="text-[11px] font-semibold text-amber-800">
-                    Cần tối thiểu 2 người để bắt đầu (giường thiếu để trống, không tự thêm BOT)
+                    Cần tối thiểu 2 người đang trực tuyến để bắt đầu (giường thiếu để trống, không tự thêm BOT)
                   </span>
                 )}
               </div>
@@ -850,6 +1324,11 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   // ================= VIEW 3: LIVE 4-BED ARENA =================
   const myChar = CHARACTERS.find((c) => c.id === state.selectedChar) || CHARACTERS[0];
   const isSlowed = slowedUntilMs > Date.now();
+  const myRematchVote = myMember?.rematchVote || 'none';
+  const canRematch = activeMembersForRematch.length >= 2 && !hostDisconnected;
+  const waitingForNames = connectedHumans
+    .filter((m) => m.rematchVote !== 'yes')
+    .map((m) => m.displayName);
 
   return (
     <section className="relative z-10 flex-1 overflow-y-auto px-3 py-3 md:px-6 flex flex-col gap-3">
@@ -877,7 +1356,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
           </span>
           <button
             type="button"
-            onClick={handleLeave}
+            onClick={() => void handleLeave()}
             className="rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 cursor-pointer"
           >
             Rời
@@ -891,7 +1370,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         <div className="rounded-3xl bg-white/95 border-2 border-pink-300 p-3 md:p-4 flex flex-col gap-2.5 shadow-sm">
           <div className="flex items-center justify-between text-xs font-bold">
             <span className="text-violet-950 flex items-center gap-1.5">
-              Giường của bạn · {myChar.name}
+              Giường của bạn · {myDisplayName} ({myChar.name})
               {isSlowed && (
                 <span className="inline-flex items-center gap-0.5 rounded-full bg-sky-200 px-2 py-0.5 text-[10px] text-sky-900">
                   <Snowflake className="h-3 w-3" /> Đang bị làm chậm
@@ -899,7 +1378,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
               )}
             </span>
             <span className="text-pink-700 tabular-nums">
-              {Math.round(myProgress)}% · {myScore.toLocaleString('vi-VN')} điểm (×{myCombo})
+              {myScore.toLocaleString('vi-VN')} điểm · {Math.round(myProgress)}% (×{myCombo})
             </span>
           </div>
 
@@ -932,7 +1411,6 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
               height={360}
               className="absolute inset-0 h-full w-full pointer-events-none"
             />
-            {/* Clickable blemishes */}
             {BLEMISH_POSITIONS.map((pt, idx) =>
               clearedSpots.includes(idx) ? null : (
                 <button
@@ -948,7 +1426,6 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                 />
               )
             )}
-            {/* Mood badge */}
             <div className="pointer-events-none absolute top-2 left-2 rounded-full bg-white/90 px-2.5 py-0.5 text-[11px] font-bold text-violet-950 shadow-sm">
               {MOOD_PRESETS.find((mp) => mp.id === myMood)?.emoji || '😌'}{' '}
               {MOOD_PRESETS.find((mp) => mp.id === myMood)?.shortLabel}
@@ -999,12 +1476,33 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
               );
             })}
           </div>
+                {/* Safe Preset Cheer Phrases (No free-text chat!) */}
+          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-purple-100">
+            <span className="text-[11px] font-bold text-violet-700 mr-1">Cổ vũ bạn:</span>
+            {CHEER_PHRASES.map((cp) => (
+              <button
+                key={cp.id}
+                type="button"
+                onClick={() => {
+                  if (!roomCode || !userUid) return;
+                  audioEngine.playChime('click');
+                  const text = `${cp.emoji} ${cp.label}`;
+                  void sendMemberCheer(roomCode, userUid, text);
+                  setEffectToast(`Bạn đã gửi: ${text}`);
+                  window.setTimeout(() => setEffectToast(null), 1800);
+                }}
+                className="rounded-full border border-pink-200 bg-pink-50 px-2.5 py-1 text-[11px] font-bold text-pink-800 hover:bg-pink-100 cursor-pointer whitespace-nowrap"
+              >
+                {cp.emoji} {cp.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* LIVE ALL 4 BEDS + RANKING */}
         <div className="flex flex-col gap-2.5">
           <div className="rounded-3xl bg-white/95 border border-purple-100 p-3.5 shadow-sm flex-1">
-            <div className="text-xs font-extrabold text-violet-950 mb-2.5 flex items-center justify-between gap-1.5">
+            <div className="text-xs font-extrabold text-violet-950 mb-1 flex items-center justify-between gap-1.5">
               <span className="flex items-center gap-1.5">
                 <Trophy className="h-4 w-4 text-amber-500" />
                 Cả 4 giường đấu trực tiếp
@@ -1013,6 +1511,9 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                 {members.length}/4 người
               </span>
             </div>
+            <p className="text-[10px] font-semibold text-violet-700 bg-purple-50/80 border border-purple-100 rounded-lg px-2 py-1 mb-2.5">
+              {RANKING_RULE_TEXT}
+            </p>
             <div className="space-y-2.5">
               {Array.from({ length: 4 }).map((_, slotIdx) => {
                 const m = rankedMembers[slotIdx];
@@ -1043,7 +1544,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
 
                 const ch = CHARACTERS.find((c) => c.id === m.charId) || CHARACTERS[0];
                 const isMe = m.memberId === userUid;
-                const stale = !m.isBot && Date.now() - m.lastHeartbeatMs > 12000;
+                const stale = !isMemberConnected(m);
                 const mpEmoji = MOOD_PRESETS.find((x) => x.id === m.mood)?.emoji || '😌';
                 return (
                   <div
@@ -1068,14 +1569,16 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                             </span>
                           )}
                           {stale && (
-                            <span className="inline-flex items-center text-rose-500" title="Mất kết nối">
+                            <span className="inline-flex items-center gap-0.5 text-[9px] text-rose-600" title="Mất kết nối">
                               <WifiOff className="h-3 w-3" />
                             </span>
                           )}
                         </div>
-                        <div className="text-[10px] text-slate-500 tabular-nums">
+                        <div className="text-[10px] text-slate-600 tabular-nums font-semibold">
                           {mpEmoji} · {TOOL_MAP[m.activeTool]?.icon || '🫧'} ·{' '}
-                          {m.score.toLocaleString('vi-VN')}đ
+                          <strong className="text-violet-900">
+                            {m.score.toLocaleString('vi-VN')}đ
+                          </strong>
                         </div>
                       </div>
                       <span className="text-xs font-black text-pink-700 tabular-nums">
@@ -1084,7 +1587,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                     </div>
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-white">
                       <div
-                        className="h-full rounded-full bg-gradient-to-r from-violet-400 to-pink-400 transition-[width] duration-200"
+                        className="h-full rounded-full bg-gradient-to-r from-violet-400 to-pink-400 transition-[width] duration-150"
                         style={{ width: `${Math.min(100, m.progress)}%` }}
                       />
                     </div>
@@ -1098,54 +1601,186 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
 
       {/* Match Results Modal */}
       {room.status === 'finished' && (
-        <div className="fixed inset-0 z-[95] flex items-center justify-center bg-violet-950/60 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl border border-purple-100 text-center">
+        <div className="fixed inset-0 z-[95] flex items-center justify-center bg-violet-950/60 backdrop-blur-sm p-3 sm:p-4">
+          <div className="w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-3xl bg-white p-5 sm:p-6 shadow-2xl border border-purple-100 text-center">
             <Trophy className="h-10 w-10 text-amber-500 mx-auto mb-2" />
-            <h3 className="text-2xl font-black text-violet-950 mb-1">Kết quả trận đấu!</h3>
-            <p className="text-xs text-slate-500 mb-4">
-              {challengeDone
-                ? `Bạn đã hoàn thành thử thách (+${room.challenge.bonusCoins} Coin thưởng thêm)`
-                : 'Thưởng Coin & XP đã được cộng theo thứ hạng.'}
+            <h3 className="text-2xl font-black text-violet-950 mb-1">Chúc mừng buổi chơi thật vui!</h3>
+            <p className="text-xs font-bold text-emerald-700 mb-2">
+              {getPositiveRankPraise(rewardSummary?.rank || 1)}
             </p>
-            <div className="space-y-2 mb-5 text-left">
+            <p className="text-[11px] font-semibold text-violet-700 bg-purple-50 border border-purple-100 rounded-xl px-3 py-1.5 mb-3">
+              {RANKING_RULE_TEXT}
+            </p>
+
+            {/* Reward Breakdown Card */}
+            <div className="mb-3 rounded-2xl border border-amber-200 bg-gradient-to-br from-amber-50 to-pink-50 p-3.5 text-left">
+              {rewardLoading ? (
+                <div className="text-xs font-bold text-amber-900 text-center py-2">
+                  Đang chốt điểm & gửi Sao thưởng vào hồ sơ...
+                </div>
+              ) : rewardSummary?.error ? (
+                <div className="text-center space-y-2">
+                  <div className="text-xs font-bold text-rose-700">
+                    Chưa cộng được Sao thưởng: {rewardSummary.error}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void applyMatchReward(
+                        `${room.roomCode}_${room.startedAtMs}`,
+                        challengeDone ? room.challenge.bonusCoins : 0
+                      )
+                    }
+                    className="rounded-full bg-rose-600 px-4 py-1.5 text-xs font-bold text-white cursor-pointer"
+                  >
+                    Thử lại nhé
+                  </button>
+                </div>
+              ) : rewardSummary ? (
+                <div className="space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between font-bold text-violet-950">
+                    <span className="inline-flex items-center gap-1">
+                      <Star className="h-3.5 w-3.5 text-amber-500 fill-amber-400" />
+                      Sao thưởng hạng #{rewardSummary.rank}
+                    </span>
+                    <span className="tabular-nums text-amber-800">
+                      +{rewardSummary.rankCoins} Sao thưởng
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between font-bold text-violet-950">
+                    <span className="inline-flex items-center gap-1">
+                      <Target className="h-3.5 w-3.5 text-pink-500" />
+                      Sao thử thách
+                    </span>
+                    <span className="tabular-nums text-pink-700">
+                      {rewardSummary.challengeCoins > 0
+                        ? `+${rewardSummary.challengeCoins} Sao thưởng`
+                        : 'Lần sau thử tiếp nhé!'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between font-bold text-violet-950">
+                    <span className="inline-flex items-center gap-1">
+                      <Sparkles className="h-3.5 w-3.5 text-violet-500" />
+                      XP nhận được
+                    </span>
+                    <span className="tabular-nums text-violet-700">
+                      +{rewardSummary.expGained} XP
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between pt-1.5 mt-1.5 border-t border-amber-200 font-black text-emerald-800">
+                    <span>Tổng Sao thưởng hiện có</span>
+                    <span className="tabular-nums text-sm">
+                      {rewardSummary.newCoins.toLocaleString('vi-VN')} Sao thưởng
+                    </span>
+                  </div>
+                  {rewardSummary.alreadyApplied && (
+                    <div className="text-[10px] font-semibold text-slate-600 pt-0.5">
+                      Sao thưởng buổi này đã được ghi nhận trước đó (chống nhân đôi).
+                    </div>
+                  )}
+                </div>
+              ) : null}
+            </div>
+
+            {/* Điều hay hôm nay card */}
+            {(() => {
+              const lesson = pickLesson(room.startedAtMs + (room.rematchCount || 0));
+              return (
+                <div className="mb-3 rounded-2xl border border-sky-200 bg-sky-50/90 p-3 text-left">
+                  <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-sky-900 mb-0.5">
+                    <BookOpen className="h-3.5 w-3.5 text-sky-600" />
+                    <span>Điều hay hôm nay · {lesson.category}</span>
+                  </div>
+                  <div className="text-xs font-bold text-violet-950">
+                    {lesson.icon} {lesson.title}
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-slate-700 mt-0.5">
+                    {lesson.content}
+                  </p>
+                </div>
+              );
+            })()}
+
+            {/* Ranked Players List */}
+            <div className="space-y-2 mb-4 text-left">
               {rankedMembers.map((m, idx) => {
                 const rw = RANK_REWARDS[idx + 1] || RANK_REWARDS[4];
+                const isMe = m.memberId === userUid;
+                const online = isMemberConnected(m);
+                const vote = m.isBot ? 'yes' : m.rematchVote || 'none';
                 return (
                   <div
                     key={m.memberId}
-                    className={`flex items-center justify-between rounded-xl px-3.5 py-2 text-xs font-bold ${
-                      m.memberId === userUid
+                    className={`rounded-xl px-3.5 py-2 text-xs font-bold ${
+                      isMe
                         ? 'bg-pink-50 border border-pink-300 text-violet-950'
                         : 'bg-purple-50/50 text-slate-700'
                     }`}
                   >
-                    <span>
-                      #{idx + 1} · {m.displayName} {m.isBot ? '(BOT)' : ''}
-                    </span>
-                    <span className="tabular-nums text-amber-700">
-                      {m.score.toLocaleString('vi-VN')}đ · +{rw.coins} Coin
-                    </span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate">
+                        #{idx + 1} · {m.displayName} {m.isBot ? '(BOT)' : ''}
+                      </span>
+                      <span className="tabular-nums text-amber-800 shrink-0">
+                        {m.score.toLocaleString('vi-VN')}đ · {Math.round(m.progress)}% · +{rw.coins} Sao
+                      </span>
+                    </div>
+                    {!m.isBot && (
+                      <div className="mt-0.5 text-[10px] font-semibold">
+                        {!online ? (
+                          <span className="text-rose-600">Đã rời / Mất kết nối</span>
+                        ) : vote === 'yes' ? (
+                          <span className="text-emerald-700">✓ Đã đồng ý chơi lại</span>
+                        ) : vote === 'no' ? (
+                          <span className="text-rose-600">✗ Đã rời / không chơi lại</span>
+                        ) : (
+                          <span className="text-slate-500">Đang chờ chọn đấu lại...</span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}
             </div>
-            <div className="flex items-center justify-center gap-2.5">
-              {isHost && (
-                <button
-                  type="button"
-                  onClick={() => triggerRematch(room.roomCode, room.rematchCount, members)}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-pink-500 to-violet-500 px-5 py-2.5 text-xs font-bold text-white cursor-pointer"
-                >
-                  <RotateCcw className="h-4 w-4" />
-                  Chơi lại (Rematch)
-                </button>
-              )}
+
+            {/* Rematch / Leave Notices */}
+            {hostDisconnected && (
+              <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-800">
+                Chủ phòng đã rời phòng hoặc mất kết nối — không thể đấu lại trong phòng này.
+              </div>
+            )}
+            {!hostDisconnected && !canRematch && (
+              <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900">
+                Chỉ còn 1 người trong phòng — không thể đấu lại. Hãy rời phòng hoặc tạo phòng mới.
+              </div>
+            )}
+            {rematchNotice && (
+              <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900">
+                {rematchNotice}
+              </div>
+            )}
+            {canRematch && myRematchVote === 'yes' && waitingForNames.length > 0 && (
+              <div className="mb-3 text-[11px] font-semibold text-violet-700">
+                Đã sẵn sàng đấu lại! Đang chờ: {waitingForNames.join(', ')}...
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
               <button
                 type="button"
-                onClick={handleLeave}
-                className="rounded-full border border-purple-200 bg-white px-5 py-2.5 text-xs font-bold text-violet-900 cursor-pointer"
+                disabled={!canRematch || rematchBusy || myRematchVote === 'yes'}
+                onClick={() => void handleVoteRematch()}
+                className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-pink-500 to-violet-500 px-5 py-2.5 text-xs font-bold text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                Rời phòng
+                <RotateCcw className="h-4 w-4" />
+                {myRematchVote === 'yes' ? 'Đã chọn Đấu lại' : 'Đấu lại'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleLeave(true)}
+                className="rounded-full border border-purple-200 bg-white px-5 py-2.5 text-xs font-bold text-violet-900 cursor-pointer hover:bg-purple-50"
+              >
+                {canRematch ? 'Từ chối / Rời phòng' : 'Rời phòng'}
               </button>
             </div>
           </div>

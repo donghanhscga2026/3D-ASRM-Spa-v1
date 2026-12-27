@@ -1,6 +1,7 @@
 import React from 'react';
 import { ArrowLeft, Lock, Play, Check } from 'lucide-react';
 import { CHARACTERS } from '../data/gameData';
+import { canUnlockByPlaying, getItemUnlockRequirement } from '../data/education';
 import { CharacterStyle, GameState, ScreenId } from '../types/game';
 import { CharacterAvatar } from './CharacterAvatar';
 
@@ -77,6 +78,12 @@ export const CharsScreen: React.FC<CharsScreenProps> = ({
           {CHARACTERS.map((char) => {
             const unlocked = state.unlockedChars.includes(char.id);
             const selected = state.selectedChar === char.id;
+            const req = getItemUnlockRequirement(char.reqLevel);
+            const readyToUnlock = canUnlockByPlaying(
+              char.reqLevel,
+              state.level,
+              state.sessionsCompleted
+            );
             return (
               <div
                 key={char.id}
@@ -105,7 +112,7 @@ export const CharsScreen: React.FC<CharsScreenProps> = ({
                     </span>
                   ) : !unlocked ? (
                     <span className="inline-flex items-center gap-1 text-slate-500">
-                      <Lock className="h-3 w-3" /> Gợi ý cấp {char.reqLevel}
+                      <Lock className="h-3 w-3" /> {readyToUnlock ? 'Sẵn sàng mở!' : `Cấp ${req.minLevel}`}
                     </span>
                   ) : (
                     <span className="text-emerald-700">{char.bonusText}</span>
@@ -135,20 +142,25 @@ export const CharsScreen: React.FC<CharsScreenProps> = ({
 
                 {(selected || !unlocked) && (
                   <div className="mt-1.5 text-[11px] font-semibold text-emerald-700">
-                    {char.bonusText}
+                    {unlocked ? char.bonusText : req.label}
                   </div>
                 )}
 
                 {!unlocked && (
                   <button
                     type="button"
+                    disabled={!readyToUnlock}
                     onClick={(e) => {
                       e.stopPropagation();
                       onUnlockChar(char.id);
                     }}
-                    className="mt-2 w-full rounded-full bg-gradient-to-r from-amber-400 to-amber-500 py-1.5 text-[11px] font-bold text-amber-950 shadow-sm hover:brightness-105 transition-all cursor-pointer tabular-nums"
+                    className={`mt-2 w-full rounded-full py-1.5 text-xs font-bold transition-all cursor-pointer ${
+                      readyToUnlock
+                        ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-sm hover:brightness-105'
+                        : 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                    }`}
                   >
-                    Mở · {char.price} Xu
+                    {readyToUnlock ? 'Mở miễn phí' : 'Chơi thêm nhé'}
                   </button>
                 )}
               </div>

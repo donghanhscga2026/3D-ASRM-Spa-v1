@@ -4,7 +4,7 @@ import {
   User as UserIcon,
   Save,
   LogOut,
-  Coins,
+  Star,
   Trophy,
   History,
   Award,
@@ -12,6 +12,7 @@ import {
   Check,
 } from 'lucide-react';
 import { ACHIEVEMENTS } from '../data/gameData';
+import { filterSafeDisplayName, SAFE_SUGGESTED_NAMES } from '../data/education';
 import { CoinTransaction, GameState } from '../types/game';
 import { expNeededFor } from '../lib/storage';
 
@@ -85,10 +86,17 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     }
   };
 
+  const [nameNote, setNameNote] = useState<string | null>(null);
+
   const handleSaveName = () => {
-    const clean = editName.trim().slice(0, 32);
-    if (!clean) return;
-    onUpdateDisplayName(clean);
+    const filtered = filterSafeDisplayName(editName, 'Bạn Nhỏ Spa');
+    setEditName(filtered.name);
+    onUpdateDisplayName(filtered.name);
+    if (filtered.wasFiltered) {
+      setNameNote('Đã đổi sang tên thân thiện hơn để giữ môi trường an toàn nhé!');
+    } else {
+      setNameNote(null);
+    }
     setSavedFlag(true);
     window.setTimeout(() => setSavedFlag(false), 1800);
   };
@@ -135,8 +143,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({
           {(
             [
               { id: 'profile', label: 'Hồ sơ', icon: UserIcon },
-              { id: 'history', label: 'Lịch sử Coin', icon: History },
-              { id: 'badges', label: 'Thành tích', icon: Award },
+              { id: 'history', label: 'Sao thưởng', icon: History },
+              { id: 'badges', label: 'Huy hiệu', icon: Award },
             ] as const
           ).map((t) => {
             const Icon = t.icon;
@@ -193,13 +201,13 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                     </div>
                     <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] font-bold">
                       <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-amber-900 tabular-nums">
-                        <Coins className="h-3 w-3" /> {state.coins.toLocaleString('vi-VN')} Coin
+                        <Star className="h-3 w-3 fill-amber-400 text-amber-500" /> {state.coins.toLocaleString('vi-VN')} Sao thưởng
                       </span>
                       <span className="inline-flex items-center gap-1 rounded-full bg-pink-100 px-2.5 py-0.5 text-pink-800 tabular-nums">
                         <Sparkles className="h-3 w-3" /> Cấp {state.level}
                       </span>
                       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-emerald-800 tabular-nums">
-                        <Trophy className="h-3 w-3" /> {state.wins} Thắng
+                        <Trophy className="h-3 w-3" /> {state.sessionsCompleted} Buổi Spa
                       </span>
                     </div>
                   </div>
@@ -225,8 +233,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                     type="text"
                     value={editName}
                     onChange={(e) => setEditName(e.target.value)}
-                    maxLength={32}
-                    placeholder="Tên hiển thị..."
+                    maxLength={28}
+                    placeholder="Tên dễ thương của bạn..."
                     className="flex-1 rounded-xl border border-purple-200 bg-white px-3 py-1.5 text-xs font-semibold text-violet-950 focus:outline-none focus:ring-2 focus:ring-pink-400"
                   />
                   <button
@@ -237,6 +245,21 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                     {savedFlag ? <Check className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />}
                     {savedFlag ? 'Đã đổi' : 'Đổi tên'}
                   </button>
+                </div>
+                {nameNote && (
+                  <p className="mt-1.5 text-[11px] font-semibold text-amber-800">{nameNote}</p>
+                )}
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {SAFE_SUGGESTED_NAMES.slice(0, 6).map((sn) => (
+                    <button
+                      key={sn}
+                      type="button"
+                      onClick={() => setEditName(sn)}
+                      className="rounded-full border border-purple-200 bg-white px-2.5 py-0.5 text-[10px] font-bold text-violet-800 hover:bg-purple-50 cursor-pointer"
+                    >
+                      {sn}
+                    </button>
+                  ))}
                 </div>
               </div>
 
@@ -366,11 +389,11 @@ export const AccountModal: React.FC<AccountModalProps> = ({
           {tab === 'history' && (
             <div className="space-y-2">
               <p className="text-xs text-slate-500 mb-2">
-                Hiển thị 30 giao dịch Coin gần nhất {userUid ? 'từ tài khoản đám mây' : '(chế độ khách trên thiết bị)'}.
+                Ghi nhận 30 lần nhận Sao thưởng gần nhất {userUid ? 'trên tài khoản đám mây' : '(chế độ khách trên thiết bị)'}. Sao thưởng dùng để khích lệ — không thể mua bán hay trao đổi.
               </p>
               {transactions.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-purple-200 p-6 text-center text-xs text-slate-500">
-                  Chưa có giao dịch Coin nào. Hãy hoàn thành 1 màn Spa hoặc mua sắm để xem lịch sử!
+                  Chưa có Sao thưởng nào. Hãy hoàn thành 1 buổi Spa để nhận ngôi sao đầu tiên nhé!
                 </div>
               ) : (
                 transactions.map((tx) => {
@@ -383,16 +406,16 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                       <div className="min-w-0">
                         <div className="text-xs font-bold text-violet-950 truncate">{tx.reason}</div>
                         <div className="text-[11px] text-slate-500 tabular-nums">
-                          {new Date(tx.createdAt).toLocaleString('vi-VN')} · Dư{' '}
-                          {tx.balanceAfter.toLocaleString('vi-VN')} Coin
+                          {new Date(tx.createdAt).toLocaleString('vi-VN')} · Tổng{' '}
+                          {tx.balanceAfter.toLocaleString('vi-VN')} Sao thưởng
                         </div>
                       </div>
                       <span
                         className={`text-xs font-extrabold tabular-nums shrink-0 ${
-                          pos ? 'text-emerald-700' : 'text-rose-600'
+                          pos ? 'text-emerald-700' : 'text-slate-500'
                         }`}
                       >
-                        {pos ? `+${tx.amount}` : tx.amount}
+                        {pos ? `+${tx.amount}★` : `${tx.amount}★`}
                       </span>
                     </div>
                   );

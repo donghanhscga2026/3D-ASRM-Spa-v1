@@ -16,10 +16,10 @@ export const RulesScreen: React.FC<RulesScreenProps> = ({ onNavigate }) => {
             className="text-3xl md:text-4xl font-bold text-violet-950 mb-2"
             style={{ fontFamily: 'var(--font-display)' }}
           >
-            Hướng dẫn & Luật chơi
+            Hướng dẫn vui chơi & An toàn
           </h2>
-          <p className="text-sm text-slate-600">
-            Chăm sóc đúng cách để nhân vật luôn vui vẻ và thư giãn tối đa
+          <p className="text-sm md:text-base text-slate-600">
+            Chăm sóc nhẹ nhàng, học điều hay mỗi ngày và vui chơi an toàn cùng bạn bè
           </p>
         </div>
 

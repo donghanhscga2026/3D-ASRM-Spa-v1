@@ -20,6 +20,7 @@ import {
   TOOL_MAP,
   TOOLS,
 } from '../data/gameData';
+import { STEP_TIPS } from '../data/education';
 import { audioEngine } from '../lib/audioEngine';
 import {
   CameraPresetId,
@@ -1282,12 +1283,22 @@ export const GameStage: React.FC<GameStageProps> = ({
                   })}
                 </div>
                 <p
-                  className={`mt-1.5 text-[11px] font-medium truncate ${
+                  className={`mt-1.5 text-xs font-medium leading-snug ${
                     isDarkTheme ? 'text-violet-200' : 'text-slate-600'
                   }`}
                 >
-                  Gợi ý bước {currentStepCfg.index}: {currentStepCfg.hint} · Kéo nền để xoay 3D
+                  Bước {currentStepCfg.index}: {currentStepCfg.hint} · Không sao nếu chạm nhầm, cứ thử lại nhé!
                 </p>
+                <div
+                  className={`mt-1.5 flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-xs font-semibold ${
+                    isDarkTheme
+                      ? 'bg-sky-900/50 text-sky-100'
+                      : 'bg-sky-50 text-sky-900 border border-sky-200/70'
+                  }`}
+                >
+                  <span className="text-sm shrink-0">{STEP_TIPS[activeStep].icon}</span>
+                  <span>{STEP_TIPS[activeStep].text}</span>
+                </div>
               </div>
             ) : (
               <div className="flex flex-wrap items-center justify-between gap-2">
