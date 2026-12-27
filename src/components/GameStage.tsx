@@ -1353,7 +1353,7 @@ export const GameStage: React.FC<GameStageProps> = ({
                 <div className="flex items-center gap-1 overflow-x-auto">
                   {(
                     [
-                      { id: 'realistic', label: 'Người thật' },
+                      { id: 'realistic', label: 'Minh họa' },
                       { id: 'anime2d', label: '2D Nhật' },
                       { id: 'pixar3d', label: '3D Pixar' },
                     ] as const

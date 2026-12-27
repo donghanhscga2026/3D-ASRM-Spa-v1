@@ -127,7 +127,7 @@ export const GlowUpModal: React.FC<GlowUpModalProps> = ({
             <div className="text-base font-extrabold text-amber-700 tabular-nums">
               +{reward.coins}
             </div>
-            <div className="text-[11px] font-semibold text-amber-800">Sao thưởng</div>
+            <div className="text-[11px] font-semibold text-amber-800">Coin</div>
           </div>
           <div className="rounded-2xl bg-violet-50 border border-violet-200 py-2.5 px-1.5">
             <div className="text-base font-extrabold text-violet-700 tabular-nums">
@@ -182,7 +182,7 @@ export const GlowUpModal: React.FC<GlowUpModalProps> = ({
             className="inline-flex items-center gap-1.5 rounded-full border border-purple-200 bg-white px-5 py-2.5 text-sm font-bold text-violet-900 hover:bg-purple-50 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Sparkles className="h-4 w-4 text-pink-500" />
-            Tủ đồ sưu tập
+            Cửa hàng
           </button>
         </div>
       </div>

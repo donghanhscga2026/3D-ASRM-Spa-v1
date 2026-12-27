@@ -1,6 +1,7 @@
 import {
   addDoc,
   collection,
+  deleteDoc,
   doc,
   getDocs,
   limit,
@@ -17,6 +18,12 @@ import {
   LeaderboardEntry,
   MarketListing,
 } from '../types/game';
+import { SHOP_ITEM_MAP } from '../data/gameData';
+import {
+  filterSafeDisplayName,
+  getMarketPriceBounds,
+  isTradableCosmeticItem,
+} from '../data/education';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { getCurrentWeekKey } from './storage';
 
@@ -114,26 +121,160 @@ export async function fetchCloudTransactions(uid: string): Promise<CoinTransacti
 }
 
 // ================= PUBLIC REAL LEADERBOARD =================
+export interface LeaderboardFetchMeta {
+  entries: LeaderboardEntry[];
+  excludedGuestCount: number;
+  mergedDuplicateCount: number;
+  legacyCount: number;
+}
+
+function normalizeNameKey(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ');
+}
+
+function isGenericGuestName(normName: string): boolean {
+  return (
+    !normName ||
+    normName === 'nguoi choi' ||
+    normName === 'khach' ||
+    normName === 'khach spa' ||
+    normName === 'ban nho spa' ||
+    normName.startsWith('khach ')
+  );
+}
+
+function isTestLikeName(rawName: string): boolean {
+  const upper = rawName.toUpperCase();
+  if (
+    upper.includes('(MẪU)') ||
+    upper.includes('(MAU)') ||
+    upper.includes('[TEST]') ||
+    upper.includes('(TEST)') ||
+    upper.includes('DEMO')
+  ) {
+    return true;
+  }
+  const norm = normalizeNameKey(rawName);
+  // Matches standalone "test", "test28", "WiCanTest28", "user_test", "fake", "sample", "temp"
+  if (/(^|[^a-z])(test|fake|sample|temp|bot)([^a-z]|$)/i.test(norm)) return true;
+  if (/[a-z0-9]test\d*$/i.test(norm.replace(/\s+/g, ''))) return true;
+  return false;
+}
+
+function isGuestOrTestRow(
+  docId: string,
+  data: Record<string, unknown>,
+  excludeAnonymousUid?: string | null
+): boolean {
+  if (excludeAnonymousUid && docId === excludeAnonymousUid) return true;
+  if (data.isAnonymous === true) return true;
+  if (data.accountType === 'guest') return true;
+  const lowId = docId.toLowerCase();
+  if (lowId.startsWith('guest_') || lowId.startsWith('anon_') || lowId.startsWith('sample_')) {
+    return true;
+  }
+  const rawName = typeof data.displayName === 'string' ? data.displayName : '';
+  if (isTestLikeName(rawName)) {
+    return true;
+  }
+  const normName = normalizeNameKey(rawName);
+  if (data.accountType !== 'official' && isGenericGuestName(normName)) {
+    return true;
+  }
+  // Hide abandoned zero-activity legacy rows (no official marker and 0 score/wins/matches)
+  if (data.accountType !== 'official') {
+    const t = typeof data.totalTingles === 'number' ? data.totalTingles : 0;
+    const w = typeof data.wins === 'number' ? data.wins : 0;
+    const mp = typeof data.matchesPlayed === 'number' ? data.matchesPlayed : 0;
+    const ws = typeof data.weeklyScore === 'number' ? data.weeklyScore : 0;
+    if (t <= 0 && w <= 0 && mp <= 0 && ws <= 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function pickPreferredEntry(a: LeaderboardEntry, b: LeaderboardEntry): LeaderboardEntry {
+  const rankType = (e: LeaderboardEntry) => (e.accountType === 'official' ? 2 : 1);
+  if (rankType(a) !== rankType(b)) return rankType(a) > rankType(b) ? a : b;
+  const aUpdated = a.updatedAtMs ?? 0;
+  const bUpdated = b.updatedAtMs ?? 0;
+  if (aUpdated !== bUpdated) return aUpdated > bUpdated ? a : b;
+  if (a.totalTingles !== b.totalTingles) return a.totalTingles > b.totalTingles ? a : b;
+  if (Boolean(a.avatarUrl) !== Boolean(b.avatarUrl)) return a.avatarUrl ? a : b;
+  if (a.wins !== b.wins) return a.wins > b.wins ? a : b;
+  if (a.level !== b.level) return a.level > b.level ? a : b;
+  return a;
+}
+
+function mergeTwoEntries(primary: LeaderboardEntry, secondary: LeaderboardEntry): LeaderboardEntry {
+  // When the winning row is an active official account with real score, keep its canonical stats
+  // so legacy/guest duplicates never inflate an official account's score or wins.
+  if (primary.accountType === 'official' && primary.totalTingles > 0) {
+    return {
+      ...primary,
+      avatarUrl: primary.avatarUrl || secondary.avatarUrl,
+      updatedAtMs: Math.max(primary.updatedAtMs ?? 0, secondary.updatedAtMs ?? 0),
+    };
+  }
+  return {
+    ...primary,
+    avatarUrl: primary.avatarUrl || secondary.avatarUrl,
+    level: Math.max(primary.level, secondary.level),
+    totalTingles: Math.max(primary.totalTingles, secondary.totalTingles),
+    wins: Math.max(primary.wins, secondary.wins),
+    matchesPlayed: Math.max(primary.matchesPlayed, secondary.matchesPlayed),
+    weeklyScore:
+      primary.weeklyKey === secondary.weeklyKey
+        ? Math.max(primary.weeklyScore, secondary.weeklyScore)
+        : primary.weeklyScore,
+    updatedAtMs: Math.max(primary.updatedAtMs ?? 0, secondary.updatedAtMs ?? 0),
+  };
+}
+
+export async function deleteGuestLeaderboardEntry(uid: string): Promise<void> {
+  if (!uid) return;
+  try {
+    await deleteDoc(doc(db, LEADERBOARD_COL, uid));
+  } catch {
+    // Best-effort cleanup; ignore if doc does not exist or permissions disallow
+  }
+}
+
 export async function syncLeaderboardEntry(
   uid: string,
   state: GameState,
   displayName: string,
   avatarUrl: string
 ): Promise<void> {
-  const path = `${LEADERBOARD_COL}/${uid}`;
+  const currentWeek = getCurrentWeekKey();
+  const safeName = filterSafeDisplayName(
+    displayName || state.displayName || 'Bạn Nhỏ Spa',
+    'Bạn Nhỏ Spa'
+  ).name;
+  const safeWeeklyScore =
+    state.weeklyKey === currentWeek ? Math.max(0, Math.round(state.weeklyScore)) : 0;
   try {
     await setDoc(
       doc(db, LEADERBOARD_COL, uid),
       {
         userId: uid,
-        displayName: (displayName || state.displayName || 'Người chơi Spa').trim().slice(0, 32),
+        displayName: safeName.trim().slice(0, 32),
         avatarUrl: (avatarUrl || '').slice(0, 260),
         level: Math.max(1, Math.min(999, Math.round(state.level))),
         totalTingles: Math.max(0, Math.round(state.totalTingles)),
         wins: Math.max(0, Math.round(state.wins)),
         matchesPlayed: Math.max(0, Math.round(state.matchesPlayed)),
-        weeklyScore: Math.max(0, Math.round(state.weeklyScore)),
-        weeklyKey: state.weeklyKey || getCurrentWeekKey(),
+        weeklyScore: safeWeeklyScore,
+        weeklyKey: currentWeek,
+        accountType: 'official',
+        isAnonymous: false,
+        updatedAtMs: Date.now(),
         updatedAt: serverTimestamp(),
       },
       { merge: true }
@@ -143,39 +284,128 @@ export async function syncLeaderboardEntry(
   }
 }
 
+export async function fetchLeaderboardWithMeta(
+  mode: 'global' | 'weekly',
+  sortField: 'totalTingles' | 'wins' | 'level',
+  options?: { excludeAnonymousUid?: string | null }
+): Promise<LeaderboardFetchMeta> {
+  const path = LEADERBOARD_COL;
+  try {
+    const field = mode === 'weekly' ? 'weeklyScore' : sortField;
+    const q = query(collection(db, LEADERBOARD_COL), orderBy(field, 'desc'), limit(150));
+    const snap = await getDocs(q);
+    const currentWeek = getCurrentWeekKey();
+
+    let excludedGuestCount = 0;
+    let mergedDuplicateCount = 0;
+
+    // 1. Filter out guest/anonymous/test/0-score legacy rows & deduplicate by unique userId
+    const byUid = new Map<string, LeaderboardEntry>();
+    for (const d of snap.docs) {
+      const data = d.data() as Record<string, unknown>;
+      if (isGuestOrTestRow(d.id, data, options?.excludeAnonymousUid)) {
+        excludedGuestCount += 1;
+        continue;
+      }
+      const accountType: LeaderboardEntry['accountType'] =
+        data.accountType === 'official' ? 'official' : 'legacy';
+      const entry: LeaderboardEntry = {
+        userId: d.id,
+        displayName: typeof data.displayName === 'string' ? data.displayName.trim() : 'Người chơi',
+        avatarUrl: typeof data.avatarUrl === 'string' ? data.avatarUrl : '',
+        level: typeof data.level === 'number' && Number.isFinite(data.level) ? Math.max(1, data.level) : 1,
+        totalTingles: typeof data.totalTingles === 'number' && Number.isFinite(data.totalTingles) ? Math.max(0, data.totalTingles) : 0,
+        wins: typeof data.wins === 'number' && Number.isFinite(data.wins) ? Math.max(0, data.wins) : 0,
+        matchesPlayed: typeof data.matchesPlayed === 'number' && Number.isFinite(data.matchesPlayed) ? Math.max(0, data.matchesPlayed) : 0,
+        weeklyScore:
+          data.weeklyKey === currentWeek && typeof data.weeklyScore === 'number' && Number.isFinite(data.weeklyScore)
+            ? Math.max(0, data.weeklyScore)
+            : 0,
+        weeklyKey: typeof data.weeklyKey === 'string' ? data.weeklyKey : currentWeek,
+        accountType,
+        isAnonymous: false,
+        updatedAtMs: typeof data.updatedAtMs === 'number' && Number.isFinite(data.updatedAtMs) ? data.updatedAtMs : 0,
+      };
+      const existing = byUid.get(entry.userId);
+      if (existing) {
+        mergedDuplicateCount += 1;
+        const winner = pickPreferredEntry(existing, entry);
+        const loser = winner === existing ? entry : existing;
+        byUid.set(entry.userId, mergeTwoEntries(winner, loser));
+      } else {
+        byUid.set(entry.userId, entry);
+      }
+    }
+
+    // 2. Merge duplicate rows sharing the exact same normalized non-generic displayName:
+    //    - Always merge if either row is legacy (official row takes canonical priority)
+    //    - Also merge two official rows if they share the same non-empty avatarUrl or one has 0 score
+    const finalRows: LeaderboardEntry[] = [];
+    const byNormName = new Map<string, number>();
+
+    for (const row of byUid.values()) {
+      const normName = normalizeNameKey(row.displayName);
+      if (isGenericGuestName(normName)) {
+        finalRows.push(row);
+        continue;
+      }
+      const existingIdx = byNormName.get(normName);
+      if (existingIdx !== undefined) {
+        const existing = finalRows[existingIdx];
+        const bothOfficialDifferentPeople =
+          existing.accountType === 'official' &&
+          row.accountType === 'official' &&
+          existing.totalTingles > 0 &&
+          row.totalTingles > 0 &&
+          Boolean(existing.avatarUrl) &&
+          Boolean(row.avatarUrl) &&
+          existing.avatarUrl !== row.avatarUrl;
+        if (bothOfficialDifferentPeople) {
+          finalRows.push(row);
+          continue;
+        }
+        mergedDuplicateCount += 1;
+        const winner = pickPreferredEntry(existing, row);
+        const loser = winner === existing ? row : existing;
+        finalRows[existingIdx] = mergeTwoEntries(winner, loser);
+      } else {
+        byNormName.set(normName, finalRows.length);
+        finalRows.push(row);
+      }
+    }
+
+    const filtered = finalRows
+      .filter((row) => (mode === 'weekly' ? row.weeklyScore > 0 : true))
+      .sort((a, b) => {
+        if (mode === 'weekly') {
+          if (b.weeklyScore !== a.weeklyScore) return b.weeklyScore - a.weeklyScore;
+          return b.totalTingles - a.totalTingles;
+        }
+        if (sortField === 'wins') {
+          if (b.wins !== a.wins) return b.wins - a.wins;
+          return b.totalTingles - a.totalTingles;
+        }
+        if (sortField === 'level') {
+          if (b.level !== a.level) return b.level - a.level;
+          return b.totalTingles - a.totalTingles;
+        }
+        if (b.totalTingles !== a.totalTingles) return b.totalTingles - a.totalTingles;
+        return b.wins - a.wins;
+      });
+
+    const legacyCount = filtered.filter((r) => r.accountType === 'legacy').length;
+    return { entries: filtered, excludedGuestCount, mergedDuplicateCount, legacyCount };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
 export async function fetchLeaderboard(
   mode: 'global' | 'weekly',
   sortField: 'totalTingles' | 'wins' | 'level'
 ): Promise<LeaderboardEntry[]> {
-  const path = LEADERBOARD_COL;
-  try {
-    const field = mode === 'weekly' ? 'weeklyScore' : sortField;
-    const q = query(collection(db, LEADERBOARD_COL), orderBy(field, 'desc'), limit(50));
-    const snap = await getDocs(q);
-    const currentWeek = getCurrentWeekKey();
-    const list: LeaderboardEntry[] = snap.docs
-      .map((d) => {
-        const data = d.data();
-        return {
-          userId: d.id,
-          displayName: typeof data.displayName === 'string' ? data.displayName : 'Người chơi',
-          avatarUrl: typeof data.avatarUrl === 'string' ? data.avatarUrl : '',
-          level: typeof data.level === 'number' ? data.level : 1,
-          totalTingles: typeof data.totalTingles === 'number' ? data.totalTingles : 0,
-          wins: typeof data.wins === 'number' ? data.wins : 0,
-          matchesPlayed: typeof data.matchesPlayed === 'number' ? data.matchesPlayed : 0,
-          weeklyScore:
-            data.weeklyKey === currentWeek && typeof data.weeklyScore === 'number'
-              ? data.weeklyScore
-              : 0,
-          weeklyKey: typeof data.weeklyKey === 'string' ? data.weeklyKey : currentWeek,
-        };
-      })
-      .filter((row) => (mode === 'weekly' ? row.weeklyScore > 0 : true));
-    return list;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
-  }
+  const res = await fetchLeaderboardWithMeta(mode, sortField);
+  return res.entries;
 }
 
 // ================= TRANSACTIONAL PLAYER MARKETPLACE =================
@@ -242,7 +472,20 @@ export async function createMarketListing(
   nextOwned: string[];
   nextEquipped: GameState['equipped'];
 }> {
-  const cleanPrice = Math.max(10, Math.min(50000, Math.round(price)));
+  const itemDef = SHOP_ITEM_MAP[itemId];
+  if (!itemDef) {
+    throw new Error('Vật phẩm không hợp lệ trên hệ thống.');
+  }
+  if (!isTradableCosmeticItem(itemDef)) {
+    throw new Error('Chợ chỉ trao đổi phụ kiện/trang trí thẩm mỹ — không trao đổi vật phẩm tăng sức mạnh online.');
+  }
+  const bounds = getMarketPriceBounds(itemDef.price);
+  const rawPrice = Math.round(Number(price));
+  if (!Number.isFinite(rawPrice) || rawPrice < bounds.min || rawPrice > bounds.max) {
+    throw new Error(`Giá đăng bán cần trong khoảng ${bounds.min} – ${bounds.max} Coin để tránh giá ảo nhé!`);
+  }
+  const safeSellerName = filterSafeDisplayName(sellerName, 'Bạn Nhỏ Spa').name;
+
   const saveRef = doc(db, SAVES_COL, uid);
   const listingRef = doc(collection(db, MARKET_COL));
 
@@ -278,9 +521,9 @@ export async function createMarketListing(
 
       txn.set(listingRef, {
         sellerId: uid,
-        sellerName: sellerName.slice(0, 32) || 'Người chơi',
+        sellerName: safeSellerName.slice(0, 28),
         itemId,
-        price: cleanPrice,
+        price: rawPrice,
         status: 'active',
         buyerId: '',
         sellerClaimed: false,
@@ -337,12 +580,23 @@ export async function buyMarketListing(
       if (listing.status !== 'active') throw new Error('Vật phẩm đã được mua hoặc hủy.');
       if (listing.sellerId === buyerUid) throw new Error('Không thể tự mua vật phẩm của mình.');
 
+      const itemDef = SHOP_ITEM_MAP[String(listing.itemId)];
+      if (!itemDef || !isTradableCosmeticItem(itemDef)) {
+        throw new Error('Tin rao này không thuộc nhóm phụ kiện thẩm mỹ hợp lệ.');
+      }
+      const bounds = getMarketPriceBounds(itemDef.price);
+
       const buyerSnap = await txn.get(buyerRef);
       if (!buyerSnap.exists()) throw new Error('Cần lưu tài khoản trước khi mua.');
       const buyer = buyerSnap.data();
       const price = Math.max(1, Math.round(Number(listing.price) || 0));
+      if (price < bounds.min || price > bounds.max) {
+        throw new Error('Giá tin rao vượt giới hạn an toàn nên giao dịch đã được chặn.');
+      }
       const curCoins = Math.max(0, Math.round(Number(buyer.coins) || 0));
-      if (curCoins < price) throw new Error(`Bạn chưa đủ Coin (cần ${price} Coin).`);
+      if (curCoins < price) {
+        throw new Error(`Bạn chưa đủ Coin (cần ${price} Coin, đang có ${curCoins} Coin).`);
+      }
 
       const curOwned: string[] = Array.isArray(buyer.ownedItems) ? buyer.ownedItems : [];
       if (curOwned.includes(String(listing.itemId))) {

@@ -51,6 +51,33 @@ export interface SpaStepConfig {
   targetColor: string;
 }
 
+export type CharacterAsmrProfile =
+  | 'brush'
+  | 'bubble'
+  | 'chime'
+  | 'whisper'
+  | 'wood'
+  | 'mist'
+  | 'rain'
+  | 'ceramic'
+  | 'ice'
+  | 'starlight';
+
+export type CharacterUnlockMetric =
+  | 'starter'
+  | 'sessions'
+  | 'level'
+  | 'questsClaimed'
+  | 'itemsOwned'
+  | 'matchesPlayed'
+  | 'achievements';
+
+export interface CharacterUnlockRule {
+  metric: CharacterUnlockMetric;
+  target: number;
+  label: string;
+}
+
 export interface CharacterData {
   id: string;
   name: string;
@@ -68,6 +95,7 @@ export interface CharacterData {
   towelBorder: string;
   favTool: ToolId;
   bonusText: string;
+  challengeDifficulty: 'Dễ' | 'Vừa' | 'Nâng cao';
   coinMul: number;
   expMul: number;
   reqLevel: number;
@@ -82,6 +110,26 @@ export interface CharacterData {
   animePortraitTint?: string;
   animePortraitCssFilter?: string;
   animeRoleLabel: string;
+  // Distinct identity, story, interests & healthy mission-based unlock metadata
+  faceFeatures: string;
+  hairDesc: string;
+  eyeDesc: string;
+  outfitDesc: string;
+  accessoriesDesc: string;
+  personality: string;
+  interests: string;
+  story: string;
+  expressionStyle: string;
+  supportSkillName: string;
+  supportSkillDesc: string;
+  challengeTitle: string;
+  challengeDesc: string;
+  collectibleItemId: string;
+  knowledgeCardTitle: string;
+  knowledgeCardBody: string;
+  asmrEffectName: string;
+  asmrProfile: CharacterAsmrProfile;
+  unlockRule: CharacterUnlockRule;
 }
 
 export interface ShopItem {
@@ -198,6 +246,9 @@ export interface LeaderboardEntry {
   matchesPlayed: number;
   weeklyScore: number;
   weeklyKey: string;
+  accountType?: 'official' | 'guest' | 'legacy';
+  isAnonymous?: boolean;
+  updatedAtMs?: number;
   isSample?: boolean;
 }
 

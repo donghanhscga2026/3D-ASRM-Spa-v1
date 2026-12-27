@@ -8,6 +8,25 @@ export interface DailyLesson {
   category: string;
 }
 
+export const COIN_DISCLAIMER =
+  'Coin chỉ là điểm trong trò chơi — không đổi ra tiền thật, không nạp tiền thật, không quảng cáo.';
+
+export const MARKET_ABS_MIN_PRICE = 10;
+export const MARKET_ABS_MAX_PRICE = 1000;
+
+export function getMarketPriceBounds(basePrice: number): { min: number; max: number; suggested: number } {
+  const safeBase = Math.max(20, Math.round(basePrice || 100));
+  const min = MARKET_ABS_MIN_PRICE;
+  const max = Math.min(MARKET_ABS_MAX_PRICE, Math.max(200, Math.round(safeBase * 2)));
+  const suggested = Math.max(min, Math.min(max, Math.round(safeBase * 0.85)));
+  return { min, max, suggested };
+}
+
+export function isTradableCosmeticItem(item: { cat: string; id: string }): boolean {
+  // No selling online-match power! Accessories, costumes, decor, and visual effects only.
+  return item.cat !== 'skill' && item.id !== 'fx_boost';
+}
+
 export const STEP_TIPS: Record<SpaStepId, { icon: string; text: string }> = {
   cleanse: {
     icon: '🫧',
@@ -92,6 +111,45 @@ export const DAILY_LESSONS: DailyLesson[] = [
     content:
       'Dùng khăn mặt sạch riêng của mình và phơi nơi thoáng gió sau mỗi lần rửa mặt giúp da luôn dễ chịu.',
   },
+  {
+    id: 'saving_goal',
+    icon: '🐷',
+    category: 'Học tiết kiệm Coin',
+    title: 'Đặt mục tiêu trước khi mua',
+    content:
+      'Nếu bạn thích một món phụ kiện đẹp, hãy ghi nhớ giá Coin của nó và tiết kiệm dần sau mỗi buổi chơi thay vì tiêu hết ngay nhé!',
+  },
+  {
+    id: 'compare_price',
+    icon: '🔍',
+    category: 'So sánh giá thông minh',
+    title: 'So sánh giá Cửa hàng & Chợ',
+    content:
+      'Trước khi mua trên Chợ trao đổi, hãy xem giá gốc ở Cửa hàng để biết mức giá nào hợp lý và tiết kiệm nhất!',
+  },
+  {
+    id: 'wait_patient',
+    icon: '⏳',
+    category: 'Kiên nhẫn chi tiêu',
+    title: 'Suy nghĩ trước khi bấm mua',
+    content:
+      'Khi thấy món đồ xinh xắn, hãy dừng lại 5 giây và tự hỏi: "Mình có thật sự thích và còn đủ Coin dự phòng không?" để tránh mua vội.',
+  },
+  {
+    id: 'share_kindness',
+    icon: '🎁',
+    category: 'Chia sẻ & trân trọng',
+    title: 'Bán giá hợp lý giúp bạn cùng vui',
+    content:
+      'Khi đăng bán món đồ không dùng nữa trên Chợ, đặt giá vừa phải giúp bạn bè dễ sưu tầm hơn và ai cũng vui vẻ.',
+  },
+];
+
+export const FINANCE_TIPS: string[] = [
+  'Tiết kiệm một chút mỗi ngày sẽ giúp bạn mua được món đồ yêu thích mà vẫn còn dư Coin!',
+  'Nhớ so sánh giá trên Chợ với giá gốc ở Cửa hàng trước khi quyết định mua nhé.',
+  'Coin chỉ là điểm trong trò chơi — không bao giờ cần nạp tiền thật hay vay mượn.',
+  'Dừng lại nghĩ vài giây trước khi mua giúp bạn tránh mua vội những món chưa thật cần.',
 ];
 
 export function pickLesson(seed: number): DailyLesson {

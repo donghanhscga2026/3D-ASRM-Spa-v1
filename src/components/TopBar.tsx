@@ -3,11 +3,12 @@ import {
   Volume2,
   VolumeX,
   Headphones,
-  Star,
+  Coins,
   Sparkles,
   User as UserIcon,
 } from 'lucide-react';
 import { GameState, ScreenId } from '../types/game';
+import { COIN_DISCLAIMER } from '../data/education';
 import { expNeededFor } from '../lib/storage';
 
 interface TopBarProps {
@@ -40,8 +41,9 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   const navItems: { id: ScreenId; label: string }[] = [
     { id: 'chars', label: 'Nhân vật' },
-    { id: 'shop', label: 'Tủ đồ sưu tập' },
+    { id: 'shop', label: 'Cửa hàng' },
     { id: 'multiplayer', label: 'Chơi cùng bạn' },
+    { id: 'market', label: 'Chợ' },
     { id: 'leaderboard', label: 'Bảng vinh danh' },
     { id: 'rules', label: 'Hướng dẫn' },
   ];
@@ -114,15 +116,15 @@ export const TopBar: React.FC<TopBarProps> = ({
             </div>
           </div>
 
-          {/* Sao thưởng & Điểm thư giãn */}
+          {/* Coin & Điểm thư giãn */}
           <div className="flex items-center gap-2.5 text-xs md:text-sm font-bold tabular-nums">
             <span
               className="flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-amber-800"
-              title="Sao thưởng khích lệ (không thể mua bán hay trao đổi)"
+              title={COIN_DISCLAIMER}
             >
-              <Star className="h-4 w-4 text-amber-500 fill-amber-400 shrink-0" />
+              <Coins className="h-4 w-4 text-amber-500 shrink-0" />
               <span>{state.coins.toLocaleString('vi-VN')}</span>
-              <span className="hidden md:inline text-[11px] font-semibold">Sao</span>
+              <span className="hidden md:inline text-[11px] font-semibold">Coin</span>
             </span>
             <span className="hidden sm:flex items-center gap-1 text-pink-700" title="Điểm thư giãn">
               <Sparkles className="h-4 w-4 text-pink-500 shrink-0" />
@@ -133,7 +135,6 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={onOpenAccount}
-            disabled={isCloudBusy}
             title={
               userDisplayName
                 ? isAnonymous

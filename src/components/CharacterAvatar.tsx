@@ -28,17 +28,17 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
 
   const imgClass =
     style === 'anime2d'
-      ? 'h-full w-full object-cover object-[50%_42%] scale-[1.24]'
+      ? 'h-full w-full object-cover object-[50%_40%] scale-[1.12]'
       : style === 'pixar3d'
-        ? 'h-full w-full object-cover object-[50%_40%] scale-[1.35]'
-        : 'h-full w-full object-cover object-[50%_42%] scale-[1.48]';
+        ? 'h-full w-full object-cover object-[50%_40%] scale-[1.12]'
+        : 'h-full w-full object-cover object-center scale-[1.06]';
 
   const altText =
     style === 'anime2d'
       ? `${character.animeRoleLabel} ${character.name}`
       : style === 'pixar3d'
         ? `Hoạt hình 3D Pixar ${character.name}`
-        : `Chân dung ${character.name}`;
+        : `Minh họa truyện tranh ${character.name}`;
 
   if (failedUrl === targetUrl) {
     return (

@@ -298,6 +298,57 @@ class AsmrAudioEngine {
       // Ignore
     }
   }
+
+  public playCharacterAsmr(
+    profile:
+      | 'brush'
+      | 'bubble'
+      | 'chime'
+      | 'whisper'
+      | 'wood'
+      | 'mist'
+      | 'rain'
+      | 'ceramic'
+      | 'ice'
+      | 'starlight'
+  ): void {
+    if (this.isMuted) return;
+    try {
+      this.init();
+      if (!this.ctx || !this.pinkBuffer) return;
+      if (profile === 'brush') {
+        this.playSoftPink(0.28, 720, 0.8, 0.72, 'bandpass');
+      } else if (profile === 'bubble') {
+        this.playSoftTone(380, 0.09, 0.06, 'sine', 0);
+        this.playSoftTone(520, 0.09, 0.055, 'sine', 0.06);
+        this.playSoftTone(680, 0.1, 0.05, 'sine', 0.12);
+      } else if (profile === 'chime') {
+        this.playSoftTone(659.25, 0.45, 0.05, 'sine', 0);
+        this.playSoftTone(987.77, 0.52, 0.04, 'sine', 0.08);
+      } else if (profile === 'whisper') {
+        this.playSoftPink(0.36, 1150, 0.65, 0.55, 'bandpass');
+      } else if (profile === 'wood') {
+        this.playSoftTone(293.66, 0.14, 0.06, 'triangle', 0);
+        this.playSoftTone(440, 0.18, 0.045, 'triangle', 0.12);
+      } else if (profile === 'mist') {
+        this.playSoftPink(0.38, 2400, 0.45, 0.48, 'bandpass');
+      } else if (profile === 'rain') {
+        this.playSoftPink(0.42, 620, 0.55, 0.62, 'lowpass');
+      } else if (profile === 'ceramic') {
+        this.playSoftTone(740, 0.18, 0.048, 'sine', 0);
+        this.playSoftTone(880, 0.24, 0.04, 'sine', 0.1);
+      } else if (profile === 'ice') {
+        this.playSoftTone(1174.66, 0.34, 0.036, 'sine', 0);
+        this.playSoftTone(1567.98, 0.4, 0.028, 'sine', 0.09);
+      } else if (profile === 'starlight') {
+        this.playSoftTone(523.25, 0.32, 0.042, 'sine', 0);
+        this.playSoftTone(783.99, 0.38, 0.036, 'sine', 0.07);
+        this.playSoftTone(1046.5, 0.48, 0.03, 'sine', 0.14);
+      }
+    } catch {
+      // Ignore
+    }
+  }
 }
 
 export const audioEngine = new AsmrAudioEngine();

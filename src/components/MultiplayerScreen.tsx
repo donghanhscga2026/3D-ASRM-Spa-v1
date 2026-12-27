@@ -15,7 +15,7 @@ import {
   Snowflake,
   Target,
   AlertCircle,
-  Star,
+  Coins,
   Sparkles,
   BookOpen,
 } from 'lucide-react';
@@ -61,6 +61,7 @@ import {
   ToolId,
 } from '../types/game';
 import { CharacterAvatar } from './CharacterAvatar';
+import { SignInInviteCard } from './SignInInviteCard';
 
 interface MultiplayerScreenProps {
   state: GameState;
@@ -68,6 +69,10 @@ interface MultiplayerScreenProps {
   userDisplayName: string | null;
   userPhotoUrl: string | null;
   isAnonymous?: boolean;
+  showSignInInvite?: boolean;
+  isCloudBusy?: boolean;
+  onGoogleSignIn?: () => void;
+  onDismissSignInInvite?: () => void;
   onEnsureGuestSession: (displayName: string) => Promise<{
     uid: string;
     displayName: string;
@@ -113,6 +118,10 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   userDisplayName,
   userPhotoUrl,
   isAnonymous = false,
+  showSignInInvite = false,
+  isCloudBusy = false,
+  onGoogleSignIn,
+  onDismissSignInInvite,
   onEnsureGuestSession,
   onUpdateDisplayName,
   onRequestAuth,
@@ -172,6 +181,9 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   const prevMatchKeyRef = useRef<string | null>(null);
   const prevPeerNamesRef = useRef<Map<string, string>>(new Map());
   const rematchTriggeredKeyRef = useRef<string | null>(null);
+  const lastBotTickRef = useRef(0);
+  const challengeCountRef = useRef(0);
+  const challengeDoneRef = useRef(false);
   const lastLivePayloadRef = useRef<{
     progress: number;
     score: number;
@@ -373,6 +385,9 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       setClearedSpots([]);
       setChallengeCount(0);
       setChallengeDone(false);
+      challengeCountRef.current = 0;
+      challengeDoneRef.current = false;
+      lastBotTickRef.current = 0;
       setSlowedUntilMs(0);
       setActiveBuffs({});
       setRewardSummary(null);
@@ -411,8 +426,9 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         slow: Math.max(0, prev.slow - 1),
       }));
 
-      // Host smoothly advances explicitly-added BOT beds every ~2s
-      if (isHost && now % 2000 < 1050) {
+      // Host smoothly advances explicitly-added BOT beds every ~1.9s
+      if (isHost && now - lastBotTickRef.current >= 1900) {
+        lastBotTickRef.current = now;
         members
           .filter((m) => m.isBot && m.progress < 100)
           .forEach((bot) => {
@@ -543,7 +559,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       finishedAtMs: payload.progress >= 100 ? Date.now() : undefined,
     });
 
-    const bonusCoins = challengeDone ? room.challenge.bonusCoins : 0;
+    const bonusCoins = challengeDoneRef.current ? room.challenge.bonusCoins : 0;
     setRewardLoading(true);
     if (rewardTimerRef.current !== null) {
       window.clearTimeout(rewardTimerRef.current);
@@ -868,19 +884,26 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       activeTool,
     };
 
-    if (!challengeDone && room.challenge.targetTool === activeTool) {
-      const nc = challengeCount + 1;
+    if (!challengeDoneRef.current && room.challenge.targetTool === activeTool) {
+      const nc = challengeCountRef.current + 1;
+      challengeCountRef.current = nc;
       setChallengeCount(nc);
       if (nc >= room.challenge.targetCount) {
+        challengeDoneRef.current = true;
         setChallengeDone(true);
         audioEngine.playChime('step');
-        setEffectToast(`🎉 Hoàn thành thử thách! +${room.challenge.bonusCoins} Sao thưởng`);
+        setEffectToast(`🎉 Hoàn thành thử thách! +${room.challenge.bonusCoins} Coin`);
         window.setTimeout(() => setEffectToast(null), 2600);
       }
-    } else if (!challengeDone && room.challenge.targetTool === 'combo' && nextCombo >= room.challenge.targetCount) {
+    } else if (
+      !challengeDoneRef.current &&
+      room.challenge.targetTool === 'combo' &&
+      nextCombo >= room.challenge.targetCount
+    ) {
+      challengeDoneRef.current = true;
       setChallengeDone(true);
       audioEngine.playChime('step');
-      setEffectToast(`🎉 Đạt chuỗi Combo! +${room.challenge.bonusCoins} Sao thưởng`);
+      setEffectToast(`🎉 Đạt chuỗi Combo! +${room.challenge.bonusCoins} Coin`);
       window.setTimeout(() => setEffectToast(null), 2600);
     }
 
@@ -888,7 +911,8 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     pushProgressThrottled(nextProg, nextScore, nextCombo, clearedSpots.length, nextMood);
 
     if (nextProg >= 100 && roomCode && isHost) {
-      const allDone = members.every((m) =>
+      const activeParticipants = members.filter((m) => m.memberId === userUid || isMemberConnected(m));
+      const allDone = activeParticipants.every((m) =>
         m.memberId === userUid ? true : m.progress >= 100
       );
       if (allDone) void finishRoomMatch(roomCode);
@@ -916,10 +940,11 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     };
     audioEngine.playPop();
 
-    if (!challengeDone && room.challenge.targetTool === 'extract') {
+    if (!challengeDoneRef.current && room.challenge.targetTool === 'extract') {
       if (nextSpots.length >= room.challenge.targetCount) {
+        challengeDoneRef.current = true;
         setChallengeDone(true);
-        setEffectToast(`🎉 Hoàn thành thử thách gắp mụn! +${room.challenge.bonusCoins} Sao thưởng`);
+        setEffectToast(`🎉 Hoàn thành thử thách gắp mụn! +${room.challenge.bonusCoins} Coin`);
         window.setTimeout(() => setEffectToast(null), 2600);
       }
     }
@@ -931,10 +956,8 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     if (!room || room.status !== 'playing' || !roomCode || !userUid) return;
     if (skillCooldowns[skillId] > 0) return;
     const def = SKILLS.find((s) => s.id === skillId)!;
-    const hasSkillCard = state.ownedItems.some(
-      (id) => (skillId === 'speed' && id === 'sk_speed') || (skillId === 'combo' && id === 'sk_combo')
-    );
-    const actualCd = hasSkillCard ? Math.max(8, def.cooldownSec - 4) : def.cooldownSec;
+    // Online matches are 100% fair: bought/traded items never grant cooldown or power advantage.
+    const actualCd = def.cooldownSec;
 
     setSkillCooldowns((prev) => ({ ...prev, [skillId]: actualCd }));
     const now = Date.now();
@@ -971,7 +994,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
             def.durationSec * 1000
           );
         }
-        setEffectToast(`❄️ Đã làm chậm ${leader.displayName} ${def.durationSec}s!`);
+        setEffectToast(`❄️ Đã gửi làn gió mát cho ${leader.displayName} (${def.durationSec}s)!`);
         window.setTimeout(() => setEffectToast(null), 2200);
       }
     }
@@ -1032,6 +1055,11 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                 </button>
               )}
             </div>
+            {(!userUid || isAnonymous) && (
+              <p className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-1.5 text-[11px] font-semibold text-amber-900">
+                Lưu ý: Chơi khách chỉ để thử vui — kết quả KHÔNG lưu lên Bảng vinh danh chính thức. Hãy đăng nhập Google hoặc Email để ghi danh nhé!
+              </p>
+            )}
             <input
               id="guest-mp-name"
               type="text"
@@ -1218,6 +1246,12 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
             {RANKING_RULE_TEXT}
           </div>
 
+          {(!userUid || isAnonymous) && (
+            <div className="mb-4 rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2 text-[11px] font-semibold text-amber-900 text-center">
+              Chơi khách chỉ để thử vui — kết quả trận này sẽ KHÔNG ghi lên Bảng vinh danh chính thức.
+            </div>
+          )}
+
           {/* 4 Beds Slots */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
             {Array.from({ length: 4 }).map((_, idx) => {
@@ -1345,9 +1379,19 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
           <span className="rounded-full bg-pink-100 px-2.5 py-0.5 text-pink-800">
             Phòng {room.roomCode}
           </span>
-          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-amber-900">
+          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-amber-900 tabular-nums">
             <Target className="h-3.5 w-3.5" />
-            {room.challenge.title} {challengeDone ? '✓ Xong' : ''}
+            {room.challenge.title}{' '}
+            {challengeDone
+              ? '✓ Xong'
+              : `(${Math.min(
+                  room.challenge.targetTool === 'extract'
+                    ? clearedSpots.length
+                    : room.challenge.targetTool === 'combo'
+                      ? myCombo
+                      : challengeCount,
+                  room.challenge.targetCount
+                )}/${room.challenge.targetCount})`}
           </span>
         </div>
         <div className="flex items-center gap-3 text-xs font-black tabular-nums">
@@ -1373,7 +1417,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
               Giường của bạn · {myDisplayName} ({myChar.name})
               {isSlowed && (
                 <span className="inline-flex items-center gap-0.5 rounded-full bg-sky-200 px-2 py-0.5 text-[10px] text-sky-900">
-                  <Snowflake className="h-3 w-3" /> Đang bị làm chậm
+                  <Snowflake className="h-3 w-3" /> Làn gió mát
                 </span>
               )}
             </span>
@@ -1403,6 +1447,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
             }}
             onPointerUp={() => (strokingRef.current = false)}
             onPointerLeave={() => (strokingRef.current = false)}
+            onPointerCancel={() => (strokingRef.current = false)}
           >
             <CharacterAvatar character={myChar} style={state.characterStyle} />
             <canvas
@@ -1508,7 +1553,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                 Cả 4 giường đấu trực tiếp
               </span>
               <span className="text-[10px] font-bold text-slate-500 tabular-nums">
-                {members.length}/4 người
+                {members.filter((m) => isMemberConnected(m)).length}/4 trực tuyến
               </span>
             </div>
             <p className="text-[10px] font-semibold text-violet-700 bg-purple-50/80 border border-purple-100 rounded-lg px-2 py-1 mb-2.5">
@@ -1616,12 +1661,12 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
             <div className="mb-3 rounded-2xl border border-amber-200 bg-gradient-to-br from-amber-50 to-pink-50 p-3.5 text-left">
               {rewardLoading ? (
                 <div className="text-xs font-bold text-amber-900 text-center py-2">
-                  Đang chốt điểm & gửi Sao thưởng vào hồ sơ...
+                  Đang chốt điểm & gửi Coin vào Sổ tiết kiệm...
                 </div>
               ) : rewardSummary?.error ? (
                 <div className="text-center space-y-2">
                   <div className="text-xs font-bold text-rose-700">
-                    Chưa cộng được Sao thưởng: {rewardSummary.error}
+                    Chưa cộng được Coin: {rewardSummary.error}
                   </div>
                   <button
                     type="button"
@@ -1640,21 +1685,21 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                 <div className="space-y-1.5 text-xs">
                   <div className="flex items-center justify-between font-bold text-violet-950">
                     <span className="inline-flex items-center gap-1">
-                      <Star className="h-3.5 w-3.5 text-amber-500 fill-amber-400" />
-                      Sao thưởng hạng #{rewardSummary.rank}
+                      <Coins className="h-3.5 w-3.5 text-amber-500" />
+                      Coin thưởng hạng #{rewardSummary.rank}
                     </span>
                     <span className="tabular-nums text-amber-800">
-                      +{rewardSummary.rankCoins} Sao thưởng
+                      +{rewardSummary.rankCoins} Coin
                     </span>
                   </div>
                   <div className="flex items-center justify-between font-bold text-violet-950">
                     <span className="inline-flex items-center gap-1">
                       <Target className="h-3.5 w-3.5 text-pink-500" />
-                      Sao thử thách
+                      Coin thử thách
                     </span>
                     <span className="tabular-nums text-pink-700">
                       {rewardSummary.challengeCoins > 0
-                        ? `+${rewardSummary.challengeCoins} Sao thưởng`
+                        ? `+${rewardSummary.challengeCoins} Coin`
                         : 'Lần sau thử tiếp nhé!'}
                     </span>
                   </div>
@@ -1668,19 +1713,34 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                     </span>
                   </div>
                   <div className="flex items-center justify-between pt-1.5 mt-1.5 border-t border-amber-200 font-black text-emerald-800">
-                    <span>Tổng Sao thưởng hiện có</span>
+                    <span>Số dư Coin hiện có</span>
                     <span className="tabular-nums text-sm">
-                      {rewardSummary.newCoins.toLocaleString('vi-VN')} Sao thưởng
+                      {rewardSummary.newCoins.toLocaleString('vi-VN')} Coin
                     </span>
                   </div>
                   {rewardSummary.alreadyApplied && (
                     <div className="text-[10px] font-semibold text-slate-600 pt-0.5">
-                      Sao thưởng buổi này đã được ghi nhận trước đó (chống nhân đôi).
+                      Coin buổi này đã được ghi nhận trước đó (chống nhân đôi).
                     </div>
                   )}
                 </div>
               ) : null}
             </div>
+
+            {/* Dismissible Sign-in Invite on Results Modal for Guests */}
+            {(!userUid || isAnonymous) && showSignInInvite && onGoogleSignIn && onDismissSignInInvite && (
+              <div className="mb-3">
+                <SignInInviteCard
+                  compact
+                  title="Chơi khách không lưu lên Bảng vinh danh"
+                  description="Kết quả chơi khách chỉ để thử vui — không lưu lên Bảng vinh danh chính thức. Đăng nhập Google hoặc Email để lưu Coin, kho đồ và ghi danh trận thắng nhé!"
+                  isBusy={isCloudBusy}
+                  onGoogleSignIn={onGoogleSignIn}
+                  onOpenEmailAuth={onRequestAuth}
+                  onDismiss={onDismissSignInInvite}
+                />
+              </div>
+            )}
 
             {/* Điều hay hôm nay card */}
             {(() => {
@@ -1722,7 +1782,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                         #{idx + 1} · {m.displayName} {m.isBot ? '(BOT)' : ''}
                       </span>
                       <span className="tabular-nums text-amber-800 shrink-0">
-                        {m.score.toLocaleString('vi-VN')}đ · {Math.round(m.progress)}% · +{rw.coins} Sao
+                        {m.score.toLocaleString('vi-VN')}đ · {Math.round(m.progress)}% · +{rw.coins} Coin
                       </span>
                     </div>
                     {!m.isBot && (

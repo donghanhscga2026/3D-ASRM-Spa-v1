@@ -1,17 +1,31 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
+  EmailAuthProvider,
+  GoogleAuthProvider,
+  linkWithCredential,
+  linkWithPopup,
   onAuthStateChanged,
+  reauthenticateWithCredential,
+  sendEmailVerification,
+  sendPasswordResetEmail,
   signInAnonymously,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updatePassword,
   updateProfile,
   User,
 } from 'firebase/auth';
 import { CHARACTERS, DAILY_REWARDS, SHOP_ITEMS } from './data/gameData';
-import { canUnlockByPlaying, filterSafeDisplayName, getItemUnlockRequirement } from './data/education';
+import {
+  findNewlyEarnedCharacters,
+  getCharacterUnlockProgress,
+} from './data/characterUnlock';
+import { filterSafeDisplayName } from './data/education';
 import { audioEngine } from './lib/audioEngine';
+import { mapAuthErrorVi, MappedAuthError, UpgradeConflictNotice } from './lib/authHelpers';
 import {
   ensureCloudSaveExists,
   loadCloudSave,
@@ -23,18 +37,23 @@ import {
 } from './lib/cloudSync';
 import { auth, googleProvider } from './lib/firebase';
 import {
+  computeBuyShopItemMutation,
   computeDailyRewardMutation,
   computeMultiplayerRewardMutation,
   computeQuestClaimMutation,
   computeSoloCompleteMutation,
   computeToggleEquipMutation,
   computeUnlockCharMutation,
-  computeUnlockCollectionItemMutation,
   evaluateAchievements,
 } from './lib/saveMutations';
-import { fetchCloudTransactions, syncLeaderboardEntry } from './lib/socialService';
+import {
+  deleteGuestLeaderboardEntry,
+  fetchCloudTransactions,
+  syncLeaderboardEntry,
+} from './lib/socialService';
 import {
   appendLocalTransaction,
+  DEFAULT_STATE,
   getTodayKey,
   loadLocalTransactions,
   loadState,
@@ -58,31 +77,24 @@ import { CharsScreen } from './components/CharsScreen';
 import { ShopScreen } from './components/ShopScreen';
 import { GameStage } from './components/GameStage';
 import { AccountModal } from './components/AccountModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { LeaderboardScreen } from './components/LeaderboardScreen';
 import { MultiplayerScreen } from './components/MultiplayerScreen';
+import { MarketScreen } from './components/MarketScreen';
 
-function mapAuthErrorVi(err: unknown): string {
-  const code = (err as { code?: string })?.code || '';
-  if (code === 'auth/operation-not-allowed') {
-    return 'Đăng nhập Email/Mật khẩu chưa được bật trong Firebase Console (Authentication → Sign-in method → Email/Password). Bạn vẫn có thể đăng nhập bằng Google hoặc chơi Khách ngay lúc này.';
-  }
-  if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
-    return 'Email hoặc mật khẩu chưa chính xác.';
-  }
-  if (code === 'auth/email-already-in-use') {
-    return 'Email này đã được đăng ký. Hãy chuyển sang tab Đăng nhập.';
-  }
-  if (code === 'auth/weak-password') {
-    return 'Mật khẩu quá yếu (cần ít nhất 6 ký tự).';
-  }
-  if (code === 'auth/invalid-email') {
-    return 'Định dạng email chưa hợp lệ.';
-  }
-  if (code === 'auth/popup-closed-by-user') {
-    return 'Bạn đã đóng cửa sổ đăng nhập Google.';
-  }
-  return 'Chưa thể hoàn tất đăng nhập. Vui lòng thử lại.';
+function hasMeaningfulGuestProgress(s: GameState): boolean {
+  return (
+    s.sessionsCompleted > 0 ||
+    s.matchesPlayed > 0 ||
+    s.ownedItems.length > 0 ||
+    s.coins !== DEFAULT_STATE.coins ||
+    s.unlockedChars.length > DEFAULT_STATE.unlockedChars.length ||
+    s.exp > 0 ||
+    s.level > 1
+  );
 }
+
+const INVITE_DISMISSED_KEY = 'asmr_spa_signin_invite_dismissed';
 
 const MULTI_RANK_REWARDS: Record<number, { coins: number; exp: number }> = {
   1: { coins: 180, exp: 110 },
@@ -101,7 +113,18 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
 
   const [accountOpen, setAccountOpen] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [initialAuthMode, setInitialAuthMode] = useState<'login' | 'register' | 'reset'>('login');
+  const [authError, setAuthError] = useState<MappedAuthError | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [conflictNotice, setConflictNotice] = useState<UpgradeConflictNotice | null>(null);
+  const [emailVerifiedFlag, setEmailVerifiedFlag] = useState(false);
+  const [inviteDismissed, setInviteDismissed] = useState<boolean>(() => {
+    try {
+      return window.sessionStorage.getItem(INVITE_DISMISSED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
   const [transactions, setTransactions] = useState<CoinTransaction[]>(() =>
     loadLocalTransactions()
   );
@@ -111,6 +134,7 @@ export default function App() {
   const stateRef = useRef(state);
   const userRef = useRef<User | null>(null);
   const anonSignInPromiseRef = useRef<Promise<User> | null>(null);
+  const isUpgradingRef = useRef(false);
   const pendingTouchesRef = useRef(0);
   const touchesFlushTimerRef = useRef<number | null>(null);
   const saveUnsubRef = useRef<(() => void) | null>(null);
@@ -140,11 +164,16 @@ export default function App() {
   }, []);
 
   const refreshTransactions = useCallback(async (uid?: string | null) => {
-    const targetUid = uid === undefined ? userRef.current?.uid : uid;
-    if (targetUid) {
-      const list = await fetchCloudTransactions(targetUid);
-      setTransactions(list);
-    } else {
+    try {
+      const targetUid = uid === undefined ? userRef.current?.uid : uid;
+      if (targetUid) {
+        const list = await fetchCloudTransactions(targetUid);
+        setTransactions(list);
+      } else {
+        setTransactions(loadLocalTransactions());
+      }
+    } catch (err) {
+      console.warn('Could not refresh transactions:', err);
       setTransactions(loadLocalTransactions());
     }
   }, []);
@@ -184,6 +213,7 @@ export default function App() {
       detachListeners();
       setUser(nextUser);
       userRef.current = nextUser;
+      setEmailVerifiedFlag(Boolean(nextUser?.emailVerified));
       pendingTouchesRef.current = 0;
 
       if (!nextUser) {
@@ -193,21 +223,52 @@ export default function App() {
 
       setIsCloudBusy(true);
       try {
-        // Preserve chosen guest name or existing server name cleanly
+        // When an explicit sign-in/upgrade flow is running, let it inspect/resolve guest conflicts first
+        // before seeding a brand-new save document, then attach real-time listeners cleanly.
+        const shouldSkipSeed = isUpgradingRef.current;
+
         const localPreferredName =
           stateRef.current.displayName && stateRef.current.displayName !== 'Khách Spa'
             ? stateRef.current.displayName.trim().slice(0, 32)
             : '';
-        const seedName =
-          localPreferredName || nextUser.displayName || 'Khách Spa';
-        const seedState: GameState = { ...stateRef.current, displayName: seedName };
-        const authoritative = await ensureCloudSaveExists(nextUser.uid, seedState);
-        setState(authoritative);
-        seenRemoteSaveRef.current = true;
+        const seedName = localPreferredName || nextUser.displayName || 'Bạn Nhỏ Spa';
+
+        if (!shouldSkipSeed) {
+          const seedState: GameState = { ...stateRef.current, displayName: seedName };
+          const authoritative = await ensureCloudSaveExists(nextUser.uid, seedState);
+          stateRef.current = authoritative;
+          setState(authoritative);
+          seenRemoteSaveRef.current = true;
+
+          const authName = authoritative.displayName?.trim() || '';
+          const isDefaultAuthName =
+            !authName || authName === 'Khách Spa' || authName === 'Người chơi Spa';
+          const betterName =
+            (nextUser.isAnonymous ? localPreferredName : '') ||
+            nextUser.displayName ||
+            localPreferredName;
+          if (isDefaultAuthName && betterName) {
+            void updateCloudPreferences(nextUser.uid, { displayName: betterName });
+          }
+
+          // Only signed-in (non-anonymous) accounts publish to the public honor board.
+          // If an anonymous guest session previously leaked a row, self-delete it automatically.
+          if (nextUser.isAnonymous) {
+            void deleteGuestLeaderboardEntry(nextUser.uid);
+          } else {
+            void syncLeaderboardEntry(
+              nextUser.uid,
+              authoritative,
+              (!isDefaultAuthName ? authName : betterName) || 'Bạn Nhỏ Spa',
+              nextUser.photoURL || ''
+            );
+          }
+        }
 
         // Attach real-time listeners so multiple tabs/devices stay immediately synchronized
         saveUnsubRef.current = subscribeCloudSave(nextUser.uid, (remote) => {
           if (!remote) return;
+          stateRef.current = remote;
           setState(remote);
           seenRemoteSaveRef.current = true;
         });
@@ -215,25 +276,6 @@ export default function App() {
         txUnsubRef.current = subscribeCloudTransactions(nextUser.uid, (list) => {
           setTransactions(list);
         });
-
-        // Update displayName only if missing/default on server and we have a better name
-        const authName = authoritative.displayName?.trim() || '';
-        const isDefaultAuthName =
-          !authName || authName === 'Khách Spa' || authName === 'Người chơi Spa';
-        const betterName =
-          (nextUser.isAnonymous ? localPreferredName : '') ||
-          nextUser.displayName ||
-          localPreferredName;
-        if (isDefaultAuthName && betterName) {
-          void updateCloudPreferences(nextUser.uid, { displayName: betterName });
-        }
-
-        void syncLeaderboardEntry(
-          nextUser.uid,
-          authoritative,
-          (!isDefaultAuthName ? authName : betterName) || 'Khách Spa',
-          nextUser.photoURL || ''
-        );
       } catch {
         // Error logged by handleFirestoreError; local cache remains readable
       } finally {
@@ -292,7 +334,7 @@ export default function App() {
       },
       {
         idx: 2,
-        title: 'Mở 1 món trong Tủ đồ sưu tập',
+        title: 'Tiết kiệm & sở hữu 1 phụ kiện',
         prog: state.ownedItems.length,
         target: 1,
         reward: 100,
@@ -303,7 +345,7 @@ export default function App() {
 
   const handleNavigate = useCallback((next: ScreenId) => {
     audioEngine.playChime('click');
-    setScreen(next === 'market' ? 'shop' : next);
+    setScreen(next);
   }, []);
 
   const handleToggleMute = useCallback(() => {
@@ -359,7 +401,7 @@ export default function App() {
         });
       }
       const labels: Record<CharacterStyle, string> = {
-        realistic: 'Đã chuyển sang Chân dung người thật!',
+        realistic: 'Đã chuyển sang Minh họa truyện tranh!',
         anime2d: 'Đã chuyển sang Công chúa Anime 2D Nhật Bản!',
         pixar3d: 'Đã chuyển sang Hoạt hình 3D Pixar!',
       };
@@ -368,56 +410,323 @@ export default function App() {
     [showToast]
   );
 
+  const syncSignedInLeaderboard = useCallback(
+    async (targetUser: User | null, save: GameState, nameOverride?: string) => {
+      if (!targetUser || targetUser.isAnonymous) return;
+      await syncLeaderboardEntry(
+        targetUser.uid,
+        save,
+        nameOverride || save.displayName || targetUser.displayName || 'Bạn Nhỏ Spa',
+        targetUser.photoURL || ''
+      );
+    },
+    []
+  );
+
+  const finalizeTargetAccountSave = useCallback(
+    async (
+      targetUser: User,
+      guestSnapshot: GameState,
+      providerLabel: string,
+      preferredName?: string
+    ) => {
+      const existing = await loadCloudSave(targetUser.uid);
+      if (existing) {
+        stateRef.current = existing;
+        setState(existing);
+        void syncSignedInLeaderboard(targetUser, existing);
+        if (hasMeaningfulGuestProgress(guestSnapshot)) {
+          setConflictNotice({
+            providerLabel,
+            keptCoins: existing.coins,
+            keptLevel: existing.level,
+            keptItemsCount: existing.ownedItems.length,
+            guestCoins: guestSnapshot.coins,
+            guestLevel: guestSnapshot.level,
+            guestItemsCount: guestSnapshot.ownedItems.length,
+          });
+          setAccountOpen(true);
+          showToast(`Đã đăng nhập ${providerLabel} — giữ nguyên hồ sơ có sẵn của tài khoản.`);
+          return true;
+        }
+        return false;
+      }
+
+      const safeName = filterSafeDisplayName(
+        preferredName || targetUser.displayName || guestSnapshot.displayName || 'Bạn Nhỏ Spa',
+        'Bạn Nhỏ Spa'
+      ).name;
+      const seeded = await ensureCloudSaveExists(targetUser.uid, {
+        ...guestSnapshot,
+        displayName: safeName,
+      });
+      stateRef.current = seeded;
+      setState(seeded);
+      void syncSignedInLeaderboard(targetUser, seeded, safeName);
+      return false;
+    },
+    [showToast, syncSignedInLeaderboard]
+  );
+
+  const handleDismissSignInInvite = useCallback(() => {
+    setInviteDismissed(true);
+    try {
+      window.sessionStorage.setItem(INVITE_DISMISSED_KEY, '1');
+    } catch {
+      // ignore storage failure
+    }
+  }, []);
+
+  const handleOpenEmailAuth = useCallback((mode: 'login' | 'register' = 'login') => {
+    setAuthError(null);
+    setAuthNotice(null);
+    setInitialAuthMode(mode);
+    setAccountOpen(true);
+  }, []);
+
   const handleGoogleSignIn = useCallback(async () => {
     setAuthError(null);
+    setAuthNotice(null);
+    setConflictNotice(null);
     setIsCloudBusy(true);
+    isUpgradingRef.current = true;
+    const guestSnapshot: GameState = { ...stateRef.current };
+    const prevUser = auth.currentUser || userRef.current;
+
     try {
-      await signInWithPopup(auth, googleProvider);
-      showToast('Đã đăng nhập Google và bật đồng bộ thời gian thực!');
-      setAccountOpen(false);
+      if (prevUser?.isAnonymous) {
+        try {
+          // Preferred zero-loss upgrade: attach Google credential directly to the anonymous uid!
+          const linked = await linkWithPopup(prevUser, googleProvider);
+          await linked.user.reload().catch(() => {});
+          setUser(linked.user);
+          userRef.current = linked.user;
+          setEmailVerifiedFlag(Boolean(linked.user.emailVerified));
+          const latest = await ensureCloudSaveExists(linked.user.uid, guestSnapshot);
+          stateRef.current = latest;
+          setState(latest);
+          const safeName = filterSafeDisplayName(
+            latest.displayName || linked.user.displayName || 'Bạn Nhỏ Spa',
+            'Bạn Nhỏ Spa'
+          ).name;
+          if (latest.displayName === 'Khách Spa' && linked.user.displayName) {
+            void updateCloudPreferences(linked.user.uid, { displayName: safeName });
+          }
+          await syncSignedInLeaderboard(linked.user, { ...latest, displayName: safeName }, safeName);
+          showToast('Đã liên kết Google! Giữ nguyên toàn bộ Coin, kho đồ & tiến trình.');
+          setAccountOpen(false);
+          return;
+        } catch (linkErr) {
+          const linkCode = (linkErr as { code?: string })?.code;
+          if (linkCode !== 'auth/credential-already-in-use') {
+            throw linkErr;
+          }
+          // Best-effort cleanup so the temporary anonymous session never lingers on leaderboard
+          void deleteGuestLeaderboardEntry(prevUser.uid);
+          // Target Google account already exists — switch cleanly without silent overwrite/double-merge!
+          const existingCred = GoogleAuthProvider.credentialFromError(
+            linkErr as Parameters<typeof GoogleAuthProvider.credentialFromError>[0]
+          );
+          const switched = existingCred
+            ? await signInWithCredential(auth, existingCred)
+            : await signInWithPopup(auth, googleProvider);
+          setUser(switched.user);
+          userRef.current = switched.user;
+          setEmailVerifiedFlag(Boolean(switched.user.emailVerified));
+          const hadConflict = await finalizeTargetAccountSave(
+            switched.user,
+            guestSnapshot,
+            'Google'
+          );
+          if (!hadConflict) {
+            showToast('Đã đăng nhập Google và chuyển tiến trình khách sang tài khoản!');
+            setAccountOpen(false);
+          }
+          return;
+        }
+      }
+
+      const cred = await signInWithPopup(auth, googleProvider);
+      setUser(cred.user);
+      userRef.current = cred.user;
+      setEmailVerifiedFlag(Boolean(cred.user.emailVerified));
+      const hadConflict = await finalizeTargetAccountSave(cred.user, guestSnapshot, 'Google');
+      if (!hadConflict) {
+        showToast('Đã đăng nhập Google và bật đồng bộ thời gian thực!');
+        setAccountOpen(false);
+      }
     } catch (err) {
-      const msg = mapAuthErrorVi(err);
-      setAuthError(msg);
-      showToast('Chưa thể đăng nhập Google.');
+      setAuthError(mapAuthErrorVi(err));
+      setAccountOpen(true);
+      showToast('Chưa thể đăng nhập Google — xem hướng dẫn chi tiết trên màn hình.');
     } finally {
+      isUpgradingRef.current = false;
       setIsCloudBusy(false);
     }
-  }, [showToast]);
+  }, [finalizeTargetAccountSave, showToast, syncSignedInLeaderboard]);
 
   const handleEmailSignIn = useCallback(
     async (email: string, password: string) => {
       setAuthError(null);
+      setAuthNotice(null);
+      setConflictNotice(null);
       setIsCloudBusy(true);
+      isUpgradingRef.current = true;
+      const guestSnapshot: GameState = { ...stateRef.current };
       try {
-        await signInWithEmailAndPassword(auth, email, password);
-        showToast('Đăng nhập thành công! Đã đồng bộ hồ sơ đám mây.');
-        setAccountOpen(false);
+        const cred = await signInWithEmailAndPassword(auth, email, password);
+        setUser(cred.user);
+        userRef.current = cred.user;
+        setEmailVerifiedFlag(Boolean(cred.user.emailVerified));
+        const hadConflict = await finalizeTargetAccountSave(cred.user, guestSnapshot, 'Email');
+        if (!hadConflict) {
+          showToast('Đăng nhập thành công! Đã đồng bộ hồ sơ đám mây.');
+          setAccountOpen(false);
+        }
       } catch (err) {
         setAuthError(mapAuthErrorVi(err));
       } finally {
+        isUpgradingRef.current = false;
         setIsCloudBusy(false);
       }
     },
-    [showToast]
+    [finalizeTargetAccountSave, showToast]
   );
 
   const handleEmailRegister = useCallback(
     async (email: string, password: string, displayName: string) => {
       setAuthError(null);
+      setAuthNotice(null);
+      setConflictNotice(null);
       setIsCloudBusy(true);
+      isUpgradingRef.current = true;
+      const guestSnapshot: GameState = { ...stateRef.current };
+      const prevUser = auth.currentUser || userRef.current;
+      const cleanName = filterSafeDisplayName(displayName, 'Bạn Nhỏ Spa').name;
+
       try {
-        const cred = await createUserWithEmailAndPassword(auth, email, password);
-        const filtered = filterSafeDisplayName(displayName, 'Bạn Nhỏ Spa');
-        const cleanName = filtered.name;
-        await updateProfile(cred.user, { displayName: cleanName });
-        const seedState = { ...stateRef.current, displayName: cleanName };
-        const authoritative = await ensureCloudSaveExists(cred.user.uid, seedState);
-        setState(authoritative);
-        void syncLeaderboardEntry(cred.user.uid, authoritative, cleanName, '');
-        showToast('Tạo tài khoản thành công và đã đồng bộ đám mây!');
-        setAccountOpen(false);
+        let targetUser: User;
+        if (prevUser?.isAnonymous) {
+          // Preferred zero-loss upgrade: link email credential to existing anonymous uid!
+          const emailCred = EmailAuthProvider.credential(email, password);
+          const linked = await linkWithCredential(prevUser, emailCred);
+          targetUser = linked.user;
+          await updateProfile(targetUser, { displayName: cleanName }).catch(() => {});
+          const latest = await ensureCloudSaveExists(targetUser.uid, {
+            ...guestSnapshot,
+            displayName: cleanName,
+          });
+          stateRef.current = latest;
+          setState(latest);
+          void updateCloudPreferences(targetUser.uid, { displayName: cleanName });
+        } else {
+          const cred = await createUserWithEmailAndPassword(auth, email, password);
+          targetUser = cred.user;
+          await updateProfile(targetUser, { displayName: cleanName }).catch(() => {});
+          const seeded = await ensureCloudSaveExists(targetUser.uid, {
+            ...guestSnapshot,
+            displayName: cleanName,
+          });
+          stateRef.current = seeded;
+          setState(seeded);
+        }
+
+        setUser(targetUser);
+        userRef.current = targetUser;
+        setEmailVerifiedFlag(Boolean(targetUser.emailVerified));
+        await sendEmailVerification(targetUser).catch(() => {});
+        await syncSignedInLeaderboard(targetUser, stateRef.current, cleanName);
+        setAuthNotice(
+          'Tạo tài khoản thành công! Đã gửi email xác minh (bạn kiểm tra hộp thư đến và Spam/Rác nhé).'
+        );
+        showToast('Tạo tài khoản thành công! Đã lưu tiến trình & gửi email xác minh.');
       } catch (err) {
         setAuthError(mapAuthErrorVi(err));
+      } finally {
+        isUpgradingRef.current = false;
+        setIsCloudBusy(false);
+      }
+    },
+    [showToast, syncSignedInLeaderboard]
+  );
+
+  const handleSendPasswordReset = useCallback(async (email: string): Promise<boolean> => {
+    setAuthError(null);
+    setAuthNotice(null);
+    setIsCloudBusy(true);
+    try {
+      await sendPasswordResetEmail(auth, email);
+      return true;
+    } catch (err) {
+      setAuthError(mapAuthErrorVi(err));
+      return false;
+    } finally {
+      setIsCloudBusy(false);
+    }
+  }, []);
+
+  const handleResendVerification = useCallback(async () => {
+    const activeUser = auth.currentUser || userRef.current;
+    if (!activeUser || activeUser.isAnonymous) return;
+    setAuthError(null);
+    setAuthNotice(null);
+    setIsCloudBusy(true);
+    try {
+      await sendEmailVerification(activeUser);
+      setAuthNotice('Đã gửi lại email xác minh! Bạn kiểm tra hộp thư đến và cả mục Spam/Rác nhé.');
+      showToast('Đã gửi lại email xác minh.');
+    } catch (err) {
+      setAuthError(mapAuthErrorVi(err));
+    } finally {
+      setIsCloudBusy(false);
+    }
+  }, [showToast]);
+
+  const handleRefreshVerification = useCallback(async () => {
+    const activeUser = auth.currentUser || userRef.current;
+    if (!activeUser || activeUser.isAnonymous) return;
+    setAuthError(null);
+    setAuthNotice(null);
+    setIsCloudBusy(true);
+    try {
+      await activeUser.reload();
+      const verified = Boolean(auth.currentUser?.emailVerified);
+      setEmailVerifiedFlag(verified);
+      setAuthNotice(
+        verified
+          ? 'Email đã được xác minh thành công! Cảm ơn bạn.'
+          : 'Email vẫn chưa được xác minh. Hãy bấm đường dẫn trong email rồi thử làm mới lại nhé.'
+      );
+    } catch (err) {
+      setAuthError(mapAuthErrorVi(err));
+    } finally {
+      setIsCloudBusy(false);
+    }
+  }, []);
+
+  const handleChangePassword = useCallback(
+    async (currentPass: string, newPass: string): Promise<boolean> => {
+      const activeUser = auth.currentUser || userRef.current;
+      if (!activeUser || !activeUser.email || activeUser.isAnonymous) {
+        setAuthError({
+          code: null,
+          message: 'Tài khoản hiện tại không hỗ trợ đổi mật khẩu bằng email.',
+        });
+        return false;
+      }
+      setAuthError(null);
+      setAuthNotice(null);
+      setIsCloudBusy(true);
+      try {
+        const cred = EmailAuthProvider.credential(activeUser.email, currentPass);
+        await reauthenticateWithCredential(activeUser, cred);
+        await updatePassword(activeUser, newPass);
+        setAuthNotice('Đã đổi mật khẩu thành công!');
+        showToast('Đã cập nhật mật khẩu tài khoản!');
+        return true;
+      } catch (err) {
+        setAuthError(mapAuthErrorVi(err));
+        return false;
       } finally {
         setIsCloudBusy(false);
       }
@@ -509,15 +818,22 @@ export default function App() {
       await flushTouchesDelta();
       const latest = await loadCloudSave(user.uid);
       if (latest) {
+        stateRef.current = latest;
         setState(latest);
-        await syncLeaderboardEntry(
-          user.uid,
-          latest,
-          latest.displayName || user.displayName || 'Người chơi Spa',
-          user.photoURL || ''
-        );
+        if (!user.isAnonymous) {
+          await syncLeaderboardEntry(
+            user.uid,
+            latest,
+            latest.displayName || user.displayName || 'Bạn Nhỏ Spa',
+            user.photoURL || ''
+          );
+        }
       }
-      showToast('Đã đồng bộ bản mới nhất từ đám mây & cập nhật Bảng vinh danh!');
+      showToast(
+        user.isAnonymous
+          ? 'Đã đồng bộ phiên khách! Đăng nhập để ghi danh Bảng vinh danh.'
+          : 'Đã đồng bộ bản mới nhất từ đám mây & cập nhật Bảng vinh danh!'
+      );
     } catch {
       showToast('Chưa thể đồng bộ đám mây lúc này.');
     } finally {
@@ -533,12 +849,14 @@ export default function App() {
       if (user) {
         void updateProfile(user, { displayName: clean }).catch(() => {});
         void updateCloudPreferences(user.uid, { displayName: clean });
-        void syncLeaderboardEntry(
-          user.uid,
-          { ...stateRef.current, displayName: clean },
-          clean,
-          user.photoURL || ''
-        );
+        if (!user.isAnonymous) {
+          void syncLeaderboardEntry(
+            user.uid,
+            { ...stateRef.current, displayName: clean },
+            clean,
+            user.photoURL || ''
+          );
+        }
       }
       showToast(
         filtered.wasFiltered
@@ -557,7 +875,7 @@ export default function App() {
       setState(m.state);
       if (m.tx) recordLocalOnlyTx(m.tx.type, m.tx.amount, m.tx.balanceAfter, m.tx.reason);
       audioEngine.playChime('reward');
-      showToast(`Quà chào mỗi ngày +${m.meta?.coinsDelta || 0} Sao thưởng!`);
+      showToast(`Quà chào mỗi ngày +${m.meta?.coinsDelta || 0} Coin!`);
       return;
     }
 
@@ -573,7 +891,7 @@ export default function App() {
         return;
       }
       audioEngine.playChime('reward');
-      showToast(`Quà chào mỗi ngày +${result.meta?.coinsDelta || 0} Sao thưởng!`);
+      showToast(`Quà chào mỗi ngày +${result.meta?.coinsDelta || 0} Coin!`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Chưa thể nhận quà hôm nay.');
     }
@@ -598,7 +916,7 @@ export default function App() {
           setState(m.state);
           if (m.tx) recordLocalOnlyTx(m.tx.type, m.tx.amount, m.tx.balanceAfter, m.tx.reason);
           audioEngine.playChime('reward');
-          showToast(`Giỏi lắm! Hoàn thành nhiệm vụ +${reward} Sao thưởng`);
+          showToast(`Giỏi lắm! Hoàn thành nhiệm vụ +${reward} Coin`);
         } catch (err) {
           showToast(err instanceof Error ? err.message : 'Chưa hoàn thành nhiệm vụ.');
         }
@@ -622,13 +940,13 @@ export default function App() {
         );
         setState(result.state);
         if (alreadyApplied) {
-          showToast('Nhiệm vụ này bạn đã nhận Sao thưởng rồi!');
+          showToast('Nhiệm vụ này bạn đã nhận Coin rồi!');
           return;
         }
         audioEngine.playChime('reward');
-        showToast(`Giỏi lắm! Hoàn thành nhiệm vụ +${reward} Sao thưởng`);
+        showToast(`Giỏi lắm! Hoàn thành nhiệm vụ +${reward} Coin`);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Chưa thể nhận Sao thưởng.');
+        showToast(err instanceof Error ? err.message : 'Chưa thể nhận Coin.');
       }
     },
     [quests, flushTouchesDelta, recordLocalOnlyTx, showToast]
@@ -639,8 +957,12 @@ export default function App() {
       const char = CHARACTERS.find((c) => c.id === id);
       if (!char) return;
       if (!stateRef.current.unlockedChars.includes(id)) {
-        const req = getItemUnlockRequirement(char.reqLevel);
-        showToast(`Chơi thêm để mở miễn phí ${char.name} (${req.label})`);
+        const prog = getCharacterUnlockProgress(char, stateRef.current);
+        showToast(
+          prog.met
+            ? `${char.name} đã sẵn sàng! Bấm "Mở miễn phí" để đồng hành ngay.`
+            : `Cần hoàn thành "${prog.label}" (${prog.current}/${prog.target}) để mở miễn phí ${char.name}!`
+        );
         return;
       }
       audioEngine.playChime('click');
@@ -657,18 +979,29 @@ export default function App() {
     async (id: string) => {
       const char = CHARACTERS.find((c) => c.id === id);
       if (!char) return;
-      if (!canUnlockByPlaying(char.reqLevel, stateRef.current.level, stateRef.current.sessionsCompleted)) {
-        const req = getItemUnlockRequirement(char.reqLevel);
-        showToast(`Chơi thêm chút nữa để mở miễn phí ${char.name} (${req.label}) nhé!`);
+      const prog = getCharacterUnlockProgress(char, stateRef.current);
+      if (!stateRef.current.unlockedChars.includes(id) && !prog.met) {
+        showToast(
+          `Chưa đủ điều kiện mở ${char.name}: ${prog.label} (${prog.current}/${prog.target}). Hoàn toàn miễn phí!`
+        );
         return;
       }
       const activeUser = userRef.current;
 
       if (!activeUser) {
-        const m = computeUnlockCharMutation(stateRef.current, id, char.name, 0);
-        setState(m.state);
-        audioEngine.playChime('reward');
-        showToast(`Tuyệt vời! Đã mở khóa miễn phí ${char.name}!`);
+        try {
+          const m = computeUnlockCharMutation(stateRef.current, id, char.name, 0);
+          stateRef.current = m.state;
+          setState(m.state);
+          audioEngine.playChime('reward');
+          showToast(
+            m.meta?.alreadyApplied
+              ? `${char.name} đã có trong danh sách của bạn rồi!`
+              : `Chúc mừng! Bạn đã mở khóa miễn phí ${char.name}!`
+          );
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'Chưa thể mở khóa nhân vật.');
+        }
         return;
       }
 
@@ -676,14 +1009,23 @@ export default function App() {
         const { result, alreadyApplied } = await runSaveMutation(
           activeUser.uid,
           stateRef.current,
-          (server) => computeUnlockCharMutation(server, id, char.name, 0)
+          (server) => {
+            const serverProg = getCharacterUnlockProgress(char, server);
+            if (!server.unlockedChars.includes(id) && !serverProg.met) {
+              throw new Error(
+                `Cần hoàn thành "${serverProg.label}" (${serverProg.current}/${serverProg.target}) để mở miễn phí ${char.name}.`
+              );
+            }
+            return computeUnlockCharMutation(server, id, char.name, 0);
+          }
         );
+        stateRef.current = result.state;
         setState(result.state);
         audioEngine.playChime('reward');
         showToast(
           alreadyApplied
             ? `${char.name} đã có trong danh sách của bạn rồi!`
-            : `Tuyệt vời! Đã mở khóa miễn phí ${char.name}!`
+            : `Chúc mừng! Bạn đã mở khóa miễn phí ${char.name}!`
         );
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Chưa thể mở khóa nhân vật.');
@@ -692,23 +1034,27 @@ export default function App() {
     [showToast]
   );
 
-  const handleUnlockItem = useCallback(
+  const handleBuyItem = useCallback(
     async (id: string) => {
       const item = SHOP_ITEMS.find((i) => i.id === id);
       if (!item) return;
-      if (!canUnlockByPlaying(item.reqLevel, stateRef.current.level, stateRef.current.sessionsCompleted)) {
-        const req = getItemUnlockRequirement(item.reqLevel);
-        showToast(`Chơi thêm để mở miễn phí ${item.name} (${req.label}) nhé!`);
-        return;
-      }
       const activeUser = userRef.current;
 
       if (!activeUser) {
-        const m = computeUnlockCollectionItemMutation(stateRef.current, item);
-        if (m.meta?.alreadyApplied) return;
-        setState(m.state);
-        audioEngine.playChime('reward');
-        showToast(`Đã thêm ${item.name} vào Tủ đồ sưu tập!`);
+        try {
+          const m = computeBuyShopItemMutation(stateRef.current, item);
+          if (m.meta?.alreadyApplied) {
+            showToast(`Bạn đã sở hữu ${item.name} rồi!`);
+            return;
+          }
+          stateRef.current = m.state;
+          setState(m.state);
+          if (m.tx) recordLocalOnlyTx(m.tx.type, m.tx.amount, m.tx.balanceAfter, m.tx.reason);
+          audioEngine.playChime('reward');
+          showToast(`Đã mua & trang bị ${item.name} (-${item.price} Coin)!`);
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'Chưa đủ Coin để mua món đồ này.');
+        }
         return;
       }
 
@@ -716,18 +1062,38 @@ export default function App() {
         const { result, alreadyApplied } = await runSaveMutation(
           activeUser.uid,
           stateRef.current,
-          (server) => computeUnlockCollectionItemMutation(server, item)
+          (server) => computeBuyShopItemMutation(server, item)
         );
+        stateRef.current = result.state;
         setState(result.state);
         if (alreadyApplied) {
-          showToast(`Bạn đã có ${item.name} trong Tủ đồ sưu tập rồi!`);
+          showToast(`Bạn đã sở hữu ${item.name} rồi!`);
           return;
         }
         audioEngine.playChime('reward');
-        showToast(`Đã mở miễn phí & mặc thử ${item.name}!`);
+        const prevReady = findNewlyEarnedCharacters(CHARACTERS, stateRef.current).length;
+        const newlyReady = findNewlyEarnedCharacters(CHARACTERS, result.state);
+        showToast(
+          newlyReady.length > prevReady
+            ? `Đã mua ${item.name}! Bạn cũng vừa đủ điều kiện mở miễn phí ${newlyReady[newlyReady.length - 1].name}!`
+            : `Đã mua & trang bị ${item.name} (-${item.price} Coin)!`
+        );
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Chưa thể mở món đồ này.');
+        showToast(err instanceof Error ? err.message : 'Chưa thể mua món đồ này.');
       }
+    },
+    [recordLocalOnlyTx, showToast]
+  );
+
+  const handleSyncFromMarket = useCallback(
+    (patch: Partial<GameState>, toastMsg: string) => {
+      setState((prev) => {
+        const next = { ...prev, ...patch };
+        stateRef.current = next;
+        return next;
+      });
+      audioEngine.playChime('reward');
+      showToast(toastMsg);
     },
     [showToast]
   );
@@ -757,7 +1123,7 @@ export default function App() {
         );
         setState(result.state);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Chưa thể cập nhật Tủ đồ.');
+        showToast(err instanceof Error ? err.message : 'Chưa thể cập nhật Kho đồ.');
       }
     },
     [showToast]
@@ -830,13 +1196,27 @@ export default function App() {
           })
         )
           .then(({ result }) => {
-            setState(result.state);
-            void syncLeaderboardEntry(
-              activeUser.uid,
-              result.state,
-              result.state.displayName || activeUser.displayName || 'Người chơi Spa',
-              activeUser.photoURL || ''
+            const beforeReady = new Set(
+              findNewlyEarnedCharacters(CHARACTERS, stateRef.current).map((c) => c.id)
             );
+            stateRef.current = result.state;
+            setState(result.state);
+            const fresh = findNewlyEarnedCharacters(CHARACTERS, result.state).filter(
+              (c) => !beforeReady.has(c.id)
+            );
+            if (fresh.length > 0) {
+              showToast(
+                `Chúc mừng! Bạn vừa mở được điều kiện mời miễn phí ${fresh[0].name} trong Bộ sưu tập!`
+              );
+            }
+            if (!activeUser.isAnonymous) {
+              void syncLeaderboardEntry(
+                activeUser.uid,
+                result.state,
+                result.state.displayName || activeUser.displayName || 'Bạn Nhỏ Spa',
+                activeUser.photoURL || ''
+              );
+            }
           })
           .catch(() => {
             showToast('Chưa thể lưu thưởng màn Spa lên máy chủ. Vui lòng kiểm tra mạng.');
@@ -878,7 +1258,7 @@ export default function App() {
         if (m.tx) recordLocalOnlyTx(m.tx.type, m.tx.amount, m.tx.balanceAfter, m.tx.reason);
         audioEngine.playChime('reward');
         const totalCoins = m.meta?.coinsDelta ?? rw.coins + challengeBonus;
-        showToast(`Chơi thật vui! Nhận +${totalCoins} Sao thưởng & +${rw.exp} XP`);
+        showToast(`Chơi thật vui! Nhận +${totalCoins} Coin & +${rw.exp} XP`);
         return {
           rank,
           rankCoins: rw.coins,
@@ -929,14 +1309,16 @@ export default function App() {
         const totalCoins = result.meta?.coinsDelta ?? rw.coins + challengeBonus;
         audioEngine.playChime('reward');
         showToast(
-          `Chơi thật vui! Nhận +${totalCoins} Sao thưởng & +${rw.exp} XP (Tổng: ${result.state.coins.toLocaleString('vi-VN')})`
+          `Chơi thật vui! Nhận +${totalCoins} Coin & +${rw.exp} XP (Số dư: ${result.state.coins.toLocaleString('vi-VN')} Coin)`
         );
-        void syncLeaderboardEntry(
-          activeUser.uid,
-          result.state,
-          result.state.displayName || activeUser.displayName || 'Người chơi Spa',
-          activeUser.photoURL || ''
-        );
+        if (!activeUser.isAnonymous) {
+          void syncLeaderboardEntry(
+            activeUser.uid,
+            result.state,
+            result.state.displayName || activeUser.displayName || 'Bạn Nhỏ Spa',
+            activeUser.photoURL || ''
+          );
+        }
         return {
           rank,
           rankCoins: rw.coins,
@@ -976,8 +1358,14 @@ export default function App() {
     setScreen('game');
   }, []);
 
+  const isPermanentAccount = Boolean(user && !user.isAnonymous);
+  const hasPasswordProvider = Boolean(
+    user?.providerData?.some((p) => p.providerId === 'password')
+  );
+  const playerStatsKey = `${user?.uid || 'guest'}_${state.level}_${state.totalTingles}_${state.wins}_${state.weeklyScore}`;
+
   const displayNameForUI = user
-    ? state.displayName || user.displayName || user.email || 'Người chơi Spa'
+    ? state.displayName || user.displayName || user.email || 'Bạn Nhỏ Spa'
     : null;
 
   return (
@@ -1008,16 +1396,29 @@ export default function App() {
           onToggleMute={handleToggleMute}
           onOpenAccount={() => {
             setAuthError(null);
+            setAuthNotice(null);
             void refreshTransactions();
             setAccountOpen(true);
           }}
         />
 
+        <ErrorBoundary
+          key={screen}
+          scopeName="màn hình"
+          variant="panel"
+          onClose={screen !== 'home' ? () => setScreen('home') : undefined}
+        >
         {screen === 'home' && (
           <HomeScreen
             state={state}
             selectedChar={selectedChar}
             quests={quests}
+            isPermanentAccount={isPermanentAccount}
+            showSignInInvite={!inviteDismissed}
+            isCloudBusy={isCloudBusy}
+            onGoogleSignIn={() => void handleGoogleSignIn()}
+            onOpenEmailAuth={() => handleOpenEmailAuth('login')}
+            onDismissSignInInvite={handleDismissSignInInvite}
             onNavigate={handleNavigate}
             onStartQuick={handleStartGame}
             onClaimDaily={handleClaimDaily}
@@ -1038,11 +1439,23 @@ export default function App() {
           />
         )}
 
-        {(screen === 'shop' || screen === 'market') && (
+        {screen === 'shop' && (
           <ShopScreen
             state={state}
-            onUnlockItem={handleUnlockItem}
+            onBuyItem={handleBuyItem}
             onToggleEquip={handleToggleEquip}
+            onNavigate={handleNavigate}
+          />
+        )}
+
+        {screen === 'market' && (
+          <MarketScreen
+            state={state}
+            userUid={user?.uid || null}
+            userDisplayName={displayNameForUI || state.displayName || 'Bạn Nhỏ Spa'}
+            onSyncFromMarket={handleSyncFromMarket}
+            onToggleEquip={handleToggleEquip}
+            onRequestAuth={() => handleOpenEmailAuth('login')}
             onNavigate={handleNavigate}
           />
         )}
@@ -1050,6 +1463,14 @@ export default function App() {
         {screen === 'leaderboard' && (
           <LeaderboardScreen
             currentUserId={user?.uid || null}
+            isPermanentAccount={isPermanentAccount}
+            isAnonymous={Boolean(user?.isAnonymous)}
+            playerStatsKey={playerStatsKey}
+            showSignInInvite={!inviteDismissed}
+            isCloudBusy={isCloudBusy}
+            onGoogleSignIn={() => void handleGoogleSignIn()}
+            onOpenEmailAuth={() => handleOpenEmailAuth('login')}
+            onDismissSignInInvite={handleDismissSignInInvite}
             onNavigate={handleNavigate}
           />
         )}
@@ -1061,12 +1482,13 @@ export default function App() {
             userDisplayName={displayNameForUI || state.displayName || 'Khách Spa'}
             userPhotoUrl={user?.photoURL || null}
             isAnonymous={Boolean(user?.isAnonymous)}
+            showSignInInvite={!inviteDismissed}
+            isCloudBusy={isCloudBusy}
+            onGoogleSignIn={() => void handleGoogleSignIn()}
+            onDismissSignInInvite={handleDismissSignInInvite}
             onEnsureGuestSession={ensureGuestSession}
             onUpdateDisplayName={handleUpdateDisplayName}
-            onRequestAuth={() => {
-              setAuthError(null);
-              setAccountOpen(true);
-            }}
+            onRequestAuth={() => handleOpenEmailAuth('login')}
             onFinishMultiplayer={handleFinishMultiplayer}
             onNavigate={handleNavigate}
           />
@@ -1087,9 +1509,16 @@ export default function App() {
             onNavigate={handleNavigate}
           />
         )}
+        </ErrorBoundary>
 
+        <ErrorBoundary
+          scopeName="Hồ sơ & Đăng nhập"
+          variant="modal"
+          onClose={() => setAccountOpen(false)}
+        >
         <AccountModal
           open={accountOpen}
+          initialAuthMode={initialAuthMode}
           onClose={() => setAccountOpen(false)}
           state={state}
           userUid={user?.uid || null}
@@ -1097,17 +1526,27 @@ export default function App() {
           userDisplayName={displayNameForUI}
           userPhotoUrl={user?.photoURL || null}
           isAnonymous={Boolean(user?.isAnonymous)}
+          emailVerified={emailVerifiedFlag}
+          hasPasswordProvider={hasPasswordProvider}
           isCloudBusy={isCloudBusy}
           transactions={transactions}
           authError={authError}
-          onGoogleSignIn={handleGoogleSignIn}
+          authNotice={authNotice}
+          conflictNotice={conflictNotice}
+          onDismissConflict={() => setConflictNotice(null)}
+          onGoogleSignIn={() => void handleGoogleSignIn()}
           onEmailSignIn={handleEmailSignIn}
           onEmailRegister={handleEmailRegister}
-          onSignOut={handleSignOut}
-          onSaveNow={handleSaveNow}
+          onSendPasswordReset={handleSendPasswordReset}
+          onResendVerification={handleResendVerification}
+          onRefreshVerification={handleRefreshVerification}
+          onChangePassword={handleChangePassword}
+          onSignOut={() => void handleSignOut()}
+          onSaveNow={() => void handleSaveNow()}
           onUpdateDisplayName={handleUpdateDisplayName}
           onRefreshTransactions={() => void refreshTransactions()}
         />
+        </ErrorBoundary>
       </div>
     </div>
   );

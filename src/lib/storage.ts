@@ -57,7 +57,13 @@ export const DEFAULT_STATE: GameState = {
 };
 
 export function expNeededFor(lv: number): number {
-  return 100 + (lv - 1) * 50;
+  const safeLv = typeof lv === 'number' && Number.isFinite(lv) && lv >= 1 ? Math.floor(lv) : 1;
+  return 100 + (safeLv - 1) * 50;
+}
+
+function safeFiniteInt(val: unknown, fallback: number, min = 0): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+  return Math.max(min, Math.round(val));
 }
 
 export function loadState(): GameState {
@@ -66,21 +72,28 @@ export function loadState(): GameState {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return base;
     const parsed = JSON.parse(raw) as Partial<GameState>;
+    if (!parsed || typeof parsed !== 'object') return base;
     const currentWeek = getCurrentWeekKey();
     const merged: GameState = {
       ...base,
       ...parsed,
-      coins: typeof parsed.coins === 'number' && parsed.coins >= 0 ? Math.round(parsed.coins) : base.coins,
-      wins: typeof parsed.wins === 'number' ? parsed.wins : 0,
-      matchesPlayed: typeof parsed.matchesPlayed === 'number' ? parsed.matchesPlayed : 0,
+      coins: safeFiniteInt(parsed.coins, base.coins, 0),
+      exp: safeFiniteInt(parsed.exp, base.exp, 0),
+      level: safeFiniteInt(parsed.level, base.level, 1),
+      totalTingles: safeFiniteInt(parsed.totalTingles, base.totalTingles, 0),
+      sessionsCompleted: safeFiniteInt(parsed.sessionsCompleted, base.sessionsCompleted, 0),
+      wins: safeFiniteInt(parsed.wins, 0, 0),
+      matchesPlayed: safeFiniteInt(parsed.matchesPlayed, 0, 0),
       weeklyScore:
-        parsed.weeklyKey === currentWeek && typeof parsed.weeklyScore === 'number'
-          ? parsed.weeklyScore
-          : 0,
+        parsed.weeklyKey === currentWeek ? safeFiniteInt(parsed.weeklyScore, 0, 0) : 0,
       weeklyKey: currentWeek,
-      achievements: Array.isArray(parsed.achievements) ? parsed.achievements : [],
+      dailyDay: Math.min(5, safeFiniteInt(parsed.dailyDay, base.dailyDay, 1)),
+      dailyClaimed: Boolean(parsed.dailyClaimed),
+      achievements: Array.isArray(parsed.achievements)
+        ? parsed.achievements.filter((x): x is string => typeof x === 'string')
+        : [],
       unlockedChars: Array.isArray(parsed.unlockedChars)
-        ? parsed.unlockedChars
+        ? parsed.unlockedChars.filter((x): x is string => typeof x === 'string')
         : base.unlockedChars,
       characterStyle:
         parsed.characterStyle === 'anime2d'
@@ -141,7 +154,26 @@ export function loadLocalTransactions(): CoinTransaction[] {
     const raw = localStorage.getItem(TX_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.slice(0, 40) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((t): t is Partial<CoinTransaction> => Boolean(t && typeof t === 'object'))
+      .map((t, i) => ({
+        id: typeof t.id === 'string' && t.id ? t.id : `local_${i}`,
+        type: (t.type === 'spend' ||
+        t.type === 'market_buy' ||
+        t.type === 'market_sell' ||
+        t.type === 'multiplayer'
+          ? t.type
+          : 'earn') as CoinTransaction['type'],
+        amount: safeFiniteInt(t.amount, 0, -10000000),
+        balanceAfter: safeFiniteInt(t.balanceAfter, 0, 0),
+        reason: typeof t.reason === 'string' ? t.reason : '',
+        createdAt:
+          typeof t.createdAt === 'number' && Number.isFinite(t.createdAt)
+            ? t.createdAt
+            : Date.now(),
+      }))
+      .slice(0, 40);
   } catch {
     return [];
   }
