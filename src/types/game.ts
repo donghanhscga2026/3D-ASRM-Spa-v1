@@ -283,6 +283,10 @@ export interface RoomDoc {
   endsAtMs: number;
   rematchCount: number;
   updatedAtMs: number;
+  hostLeft?: boolean;
+  hostLeftAtMs?: number;
+  closeAfterMs?: number;
+  allLeftAtMs?: number;
 }
 
 export interface RoomMember {

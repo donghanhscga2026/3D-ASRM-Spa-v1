@@ -34,6 +34,8 @@ import {
   finishRoomMatch,
   joinRoom,
   leaveRoom,
+  leaveRoomSafely,
+  markHostLeftRoom,
   removeBotsFromRoom,
   resetOwnMemberForMatch,
   sendMemberCheer,
@@ -112,6 +114,32 @@ const STALE_LOBBY_MS = 8500;
 const HOST_GONE_MS = 10500;
 const PROGRESS_SYNC_THROTTLE_MS = 350;
 
+interface FrozenMatchResults {
+  matchKey: string;
+  roomCode: string;
+  startedAtMs: number;
+  rematchCount: number;
+  challenge: RoomDoc['challenge'];
+  hostId: string;
+  hostLeft: boolean;
+  roomClosed: boolean;
+  rankedMembers: RoomMember[];
+  myChallengeDone: boolean;
+  myFinalScore: number;
+  myFinalProgress: number;
+}
+
+function sortMembersByRank(list: RoomMember[]): RoomMember[] {
+  return [...list].sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    if (b.progress !== a.progress) return b.progress - a.progress;
+    const finA = a.finishedAtMs || Number.MAX_SAFE_INTEGER;
+    const finB = b.finishedAtMs || Number.MAX_SAFE_INTEGER;
+    if (finA !== finB) return finA - finB;
+    return a.memberId.localeCompare(b.memberId);
+  });
+}
+
 export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   state,
   userUid,
@@ -167,6 +195,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   const [rewardSummary, setRewardSummary] = useState<MultiplayerRewardSummary | null>(null);
   const [rewardLoading, setRewardLoading] = useState(false);
   const [effectToast, setEffectToast] = useState<string | null>(null);
+  const [frozenResults, setFrozenResults] = useState<FrozenMatchResults | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const strokingRef = useRef(false);
@@ -184,6 +213,11 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   const lastBotTickRef = useRef(0);
   const challengeCountRef = useRef(0);
   const challengeDoneRef = useRef(false);
+  const lastRoomRef = useRef<RoomDoc | null>(null);
+  const lastMembersRef = useRef<RoomMember[]>([]);
+  const frozenResultsRef = useRef<FrozenMatchResults | null>(null);
+  const isLeavingSelfRef = useRef(false);
+  const departedMembersRef = useRef<Map<string, RoomMember>>(new Map());
   const lastLivePayloadRef = useRef<{
     progress: number;
     score: number;
@@ -206,10 +240,168 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     guestNameInput.trim() ||
     'Khách Spa'
   ).slice(0, 28);
-  const isHost = Boolean(room && userUid && room.hostId === userUid);
+  const isHost = Boolean(
+    userUid && ((room && room.hostId === userUid) || (frozenResults && frozenResults.hostId === userUid))
+  );
   const myMember = useMemo(
     () => members.find((m) => m.memberId === userUid) || null,
     [members, userUid]
+  );
+
+  // Mirror latest room, members, and frozenResults into refs for callbacks/listeners
+  useEffect(() => {
+    lastRoomRef.current = room;
+  }, [room]);
+
+  useEffect(() => {
+    lastMembersRef.current = members;
+  }, [members]);
+
+  useEffect(() => {
+    frozenResultsRef.current = frozenResults;
+  }, [frozenResults]);
+
+  // Helper: build/merge a local frozen results snapshot that survives host departure or room close
+  const captureOrMergeFrozenResults = useCallback(
+    (
+      baseRoom: RoomDoc,
+      memberList: RoomMember[],
+      opts?: { hostLeft?: boolean; roomClosed?: boolean }
+    ) => {
+      const matchKey = `${baseRoom.roomCode}_${baseRoom.startedAtMs}`;
+      const hw = highWaterRef.current;
+      const liveSelf = lastLivePayloadRef.current;
+      const mergedMap = new Map<string, RoomMember>();
+
+      // Seed with previously captured snapshot for the same match so departing players stay ranked
+      const existing = frozenResultsRef.current;
+      if (existing && existing.matchKey === matchKey) {
+        for (const m of existing.rankedMembers) {
+          mergedMap.set(m.memberId, m);
+        }
+      }
+
+      // Seed with known departed members from this match
+      for (const [id, dm] of departedMembersRef.current.entries()) {
+        if (!mergedMap.has(id)) {
+          mergedMap.set(id, dm);
+        }
+      }
+
+      // Merge current live member docs (taking max score/progress so late flushes update cleanly)
+      for (const m of memberList) {
+        const prev = mergedMap.get(m.memberId);
+        const hwEntry = hw.get(m.memberId);
+        const isMe = m.memberId === userUid;
+        const bestScore = Math.max(
+          m.score,
+          prev?.score ?? 0,
+          hwEntry?.score ?? 0,
+          isMe ? liveSelf.score : 0
+        );
+        const bestProg = Math.max(
+          m.progress,
+          prev?.progress ?? 0,
+          hwEntry?.progress ?? 0,
+          isMe ? liveSelf.progress : 0
+        );
+        const bestFin =
+          m.finishedAtMs && prev?.finishedAtMs
+            ? Math.min(m.finishedAtMs, prev.finishedAtMs)
+            : m.finishedAtMs || prev?.finishedAtMs || 0;
+        mergedMap.set(m.memberId, {
+          ...prev,
+          ...m,
+          score: bestScore,
+          progress: bestProg,
+          combo: Math.max(m.combo, prev?.combo ?? 1, isMe ? liveSelf.combo : 1),
+          spotsCleared: Math.max(
+            m.spotsCleared,
+            prev?.spotsCleared ?? 0,
+            isMe ? liveSelf.spotsCleared : 0
+          ),
+          finishedAtMs: bestFin,
+        });
+      }
+
+      // Guarantee current player is ALWAYS present even if their member doc wasn't returned yet
+      if (userUid && !mergedMap.has(userUid)) {
+        const hwSelf = hw.get(userUid);
+        mergedMap.set(userUid, {
+          memberId: userUid,
+          displayName: myDisplayName,
+          avatarUrl: userPhotoUrl || '',
+          charId: state.selectedChar,
+          charStyle: state.characterStyle,
+          isBot: false,
+          ready: true,
+          progress: Math.max(hwSelf?.progress ?? 0, liveSelf.progress),
+          score: Math.max(hwSelf?.score ?? 0, liveSelf.score),
+          combo: liveSelf.combo,
+          spotsCleared: liveSelf.spotsCleared,
+          mood: liveSelf.mood,
+          activeTool: liveSelf.activeTool,
+          slowedUntilMs: 0,
+          lastHeartbeatMs: Date.now(),
+          finishedAtMs: liveSelf.progress >= 100 ? Date.now() : 0,
+          rank: 0,
+          rematchVote: 'none',
+        });
+      } else if (userUid) {
+        // Ensure own local live score/progress is reflected even before Firestore flush finishes
+        const curSelf = mergedMap.get(userUid)!;
+        const hwSelf = hw.get(userUid);
+        mergedMap.set(userUid, {
+          ...curSelf,
+          score: Math.max(curSelf.score, hwSelf?.score ?? 0, liveSelf.score),
+          progress: Math.max(curSelf.progress, hwSelf?.progress ?? 0, liveSelf.progress),
+          combo: Math.max(curSelf.combo, liveSelf.combo),
+          spotsCleared: Math.max(curSelf.spotsCleared, liveSelf.spotsCleared),
+        });
+      }
+
+      const nextRanked = sortMembersByRank(Array.from(mergedMap.values()));
+      for (const m of nextRanked) {
+        departedMembersRef.current.set(m.memberId, m);
+      }
+
+      const selfFinal = nextRanked.find((m) => m.memberId === userUid);
+      const nextFrozen: FrozenMatchResults = {
+        matchKey,
+        roomCode: baseRoom.roomCode,
+        startedAtMs: baseRoom.startedAtMs,
+        rematchCount: baseRoom.rematchCount,
+        challenge: baseRoom.challenge,
+        hostId: baseRoom.hostId,
+        hostLeft: Boolean(
+          opts?.hostLeft ||
+            baseRoom.hostLeft ||
+            (existing?.matchKey === matchKey && existing.hostLeft)
+        ),
+        roomClosed: Boolean(
+          opts?.roomClosed || (existing?.matchKey === matchKey && existing.roomClosed)
+        ),
+        rankedMembers: nextRanked,
+        myChallengeDone:
+          challengeDoneRef.current ||
+          Boolean(existing?.matchKey === matchKey && existing.myChallengeDone),
+        myFinalScore: Math.max(
+          selfFinal?.score ?? 0,
+          liveSelf.score,
+          existing?.matchKey === matchKey ? existing.myFinalScore : 0
+        ),
+        myFinalProgress: Math.max(
+          selfFinal?.progress ?? 0,
+          liveSelf.progress,
+          existing?.matchKey === matchKey ? existing.myFinalProgress : 0
+        ),
+      };
+
+      frozenResultsRef.current = nextFrozen;
+      setFrozenResults(nextFrozen);
+      return nextFrozen;
+    },
+    [userUid, myDisplayName, userPhotoUrl, state.selectedChar, state.characterStyle]
   );
 
   // Keep local ref synced with latest own match stats for immediate/trailing flushes
@@ -246,7 +438,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     return () => window.clearInterval(id);
   }, [roomCode]);
 
-  // Real-time Firestore subscription (handles graceful host room close)
+  // Real-time Firestore subscription (NEVER wipes match results if host leaves or closes room!)
   useEffect(() => {
     if (!roomCode) return;
     seenRoomOnceRef.current = false;
@@ -255,17 +447,60 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       onRoom: (nextRoom) => {
         if (nextRoom) {
           seenRoomOnceRef.current = true;
+          lastRoomRef.current = nextRoom;
           setRoom(nextRoom);
+          if (nextRoom.status === 'finished') {
+            captureOrMergeFrozenResults(nextRoom, lastMembersRef.current, {
+              hostLeft: Boolean(nextRoom.hostLeft),
+              roomClosed: false,
+            });
+          } else if (nextRoom.hostLeft && frozenResultsRef.current) {
+            setFrozenResults((prev) => (prev ? { ...prev, hostLeft: true } : prev));
+          }
         } else if (seenRoomOnceRef.current) {
+          if (isLeavingSelfRef.current) return;
+          const prevRoom = lastRoomRef.current;
+          const existingFrozen = frozenResultsRef.current;
+          if (existingFrozen) {
+            // Keep results screen visible locally until player dismisses it
+            const nextFrozen: FrozenMatchResults = {
+              ...existingFrozen,
+              hostLeft: true,
+              roomClosed: true,
+            };
+            frozenResultsRef.current = nextFrozen;
+            setFrozenResults(nextFrozen);
+            setRoom(null);
+            return;
+          }
+          if (prevRoom && (prevRoom.status === 'finished' || prevRoom.status === 'playing')) {
+            // Host deleted/closed room right around match end: freeze results instead of kicking back!
+            captureOrMergeFrozenResults(prevRoom, lastMembersRef.current, {
+              hostLeft: true,
+              roomClosed: true,
+            });
+            setRoom(null);
+            return;
+          }
           setRoom(null);
           setRoomDeletedNotice('Chủ phòng đã rời phòng — phòng đã đóng.');
         }
       },
-      onMembers: setMembers,
+      onMembers: (nextMembers) => {
+        lastMembersRef.current = nextMembers;
+        setMembers(nextMembers);
+        const curRoom = lastRoomRef.current;
+        if (curRoom?.status === 'finished') {
+          captureOrMergeFrozenResults(curRoom, nextMembers, {
+            hostLeft: Boolean(curRoom.hostLeft),
+            roomClosed: false,
+          });
+        }
+      },
       onEffects: setEffects,
     });
     return unsub;
-  }, [roomCode]);
+  }, [roomCode, captureOrMergeFrozenResults]);
 
   // Heartbeat in lobby, playing, and finished so disconnect/closed tab is caught within seconds
   useEffect(() => {
@@ -277,12 +512,15 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     return () => window.clearInterval(hb);
   }, [roomCode, userUid, room?.status]);
 
-  // Best-effort cleanup when user closes tab/window
+  // Best-effort cleanup when user closes tab/window (NEVER delete room in playing/finished!)
   useEffect(() => {
     if (!roomCode || !userUid) return;
     const handleUnload = () => {
-      if (isHost && room?.status === 'lobby') {
+      const curStatus = lastRoomRef.current?.status;
+      if (isHost && curStatus === 'lobby') {
         void deleteRoom(roomCode);
+      } else if (isHost && (curStatus === 'finished' || curStatus === 'playing' || frozenResultsRef.current)) {
+        void markHostLeftRoom(roomCode, curStatus === 'playing' ? 'playing' : 'finished');
       }
       void leaveRoom(roomCode, userUid);
     };
@@ -292,7 +530,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       window.removeEventListener('pagehide', handleUnload);
       window.removeEventListener('beforeunload', handleUnload);
     };
-  }, [roomCode, userUid, isHost, room?.status]);
+  }, [roomCode, userUid, isHost]);
 
   // Track peers leaving or declining rematch for clear Vietnamese notices
   useEffect(() => {
@@ -358,16 +596,23 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     if (!room) return;
     const matchKey = `${room.roomCode}_${room.startedAtMs}`;
     if (room.status === 'lobby') {
-      if (rewardTimerRef.current !== null) {
-        window.clearTimeout(rewardTimerRef.current);
-        rewardTimerRef.current = null;
+      const existingFrozen = frozenResultsRef.current;
+      // Only clear frozen results if returning to lobby for a rematch (rematchCount incremented) or no match finished
+      if (!existingFrozen || room.rematchCount > existingFrozen.rematchCount) {
+        frozenResultsRef.current = null;
+        setFrozenResults(null);
+        departedMembersRef.current.clear();
+        if (rewardTimerRef.current !== null) {
+          window.clearTimeout(rewardTimerRef.current);
+          rewardTimerRef.current = null;
+        }
+        rewardedMatchKeyRef.current = null;
+        setRewardSummary(null);
+        setRewardLoading(false);
+        setRematchNotice(null);
+        setRematchBusy(false);
+        rematchTriggeredKeyRef.current = null;
       }
-      rewardedMatchKeyRef.current = null;
-      setRewardSummary(null);
-      setRewardLoading(false);
-      setRematchNotice(null);
-      setRematchBusy(false);
-      rematchTriggeredKeyRef.current = null;
       return;
     }
     if (room.status === 'playing' && roomCode && userUid && prevMatchKeyRef.current !== matchKey) {
@@ -377,6 +622,9 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       }
       rewardedMatchKeyRef.current = null;
       prevMatchKeyRef.current = matchKey;
+      frozenResultsRef.current = null;
+      setFrozenResults(null);
+      departedMembersRef.current.clear();
       highWaterRef.current.clear();
       setMyProgress(0);
       setMyScore(0);
@@ -409,7 +657,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       }
       void resetOwnMemberForMatch(roomCode, userUid);
     }
-  }, [room?.status, room?.startedAtMs, room?.roomCode, roomCode, userUid, activeTool]);
+  }, [room?.status, room?.startedAtMs, room?.roomCode, room?.rematchCount, roomCode, userUid, activeTool]);
 
   // Countdown + Bot Simulation
   useEffect(() => {
@@ -450,12 +698,28 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
           });
       }
 
-      if (rem <= 0 && isHost) {
+      if (rem <= 0) {
+        // Both host AND non-host can mark status='finished' (allowed by firestore.rules),
+        // and non-hosts immediately transition locally so a departed/slow host never hides results.
+        const payload = lastLivePayloadRef.current;
+        void syncMemberProgress(roomCode, userUid, {
+          progress: payload.progress,
+          score: payload.score,
+          combo: payload.combo,
+          spotsCleared: payload.spotsCleared,
+          mood: payload.mood,
+          activeTool: payload.activeTool,
+          ...(payload.progress >= 100 ? { finishedAtMs: now } : {}),
+        });
         void finishRoomMatch(roomCode);
+        captureOrMergeFrozenResults(room, lastMembersRef.current, {
+          hostLeft: Boolean(room.hostLeft),
+          roomClosed: false,
+        });
       }
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [room, roomCode, userUid, isHost, members]);
+  }, [room, roomCode, userUid, isHost, members, captureOrMergeFrozenResults]);
 
   // Helper: check whether a member is currently connected (bots always connected)
   const isMemberConnected = useCallback(
@@ -504,22 +768,20 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   }, [members, userUid, room?.status, room?.roomCode, room?.startedAtMs, myScore, myProgress, myCombo, clearedSpots.length, myMood, activeTool]);
 
   // RANKING RULE (Item a): Primarily by POINTS (score); completion % ONLY as tie-breaker!
-  const rankedMembers = useMemo(() => {
-    return [...syncedMembers].sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      if (b.progress !== a.progress) return b.progress - a.progress;
-      const finA = a.finishedAtMs || Number.MAX_SAFE_INTEGER;
-      const finB = b.finishedAtMs || Number.MAX_SAFE_INTEGER;
-      if (finA !== finB) return finA - finB;
-      return a.memberId.localeCompare(b.memberId);
-    });
-  }, [syncedMembers]);
+  const rankedMembers = useMemo(() => sortMembersByRank(syncedMembers), [syncedMembers]);
+
+  // Effective ranked list for final results: prefer frozen match snapshot so departing players
+  // NEVER vanish from the standings or shift other players' ranks!
+  const resultsRankedMembers = useMemo(
+    () => (frozenResults ? frozenResults.rankedMembers : rankedMembers),
+    [frozenResults, rankedMembers]
+  );
 
   // Keep latest rankedMembers ref for reward settlement
-  const rankedMembersRef = useRef(rankedMembers);
+  const rankedMembersRef = useRef(resultsRankedMembers);
   useEffect(() => {
-    rankedMembersRef.current = rankedMembers;
-  }, [rankedMembers]);
+    rankedMembersRef.current = resultsRankedMembers;
+  }, [resultsRankedMembers]);
 
   // Apply end-of-match rewards cleanly & idempotently, displaying exact breakdown immediately
   const applyMatchReward = useCallback(
@@ -530,7 +792,11 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       const rankIdx = list.findIndex((m) => m.memberId === userUid);
       const rank = rankIdx >= 0 ? rankIdx + 1 : 4;
       const selfEntry = list.find((m) => m.memberId === userUid);
-      const finalScore = Math.max(selfEntry?.score ?? 0, lastLivePayloadRef.current.score);
+      const finalScore = Math.max(
+        selfEntry?.score ?? 0,
+        frozenResultsRef.current?.myFinalScore ?? 0,
+        lastLivePayloadRef.current.score
+      );
       const summary = await onFinishMultiplayer(matchKey, rank, finalScore, bonusCoins);
       setRewardSummary(summary);
       setRewardLoading(false);
@@ -541,34 +807,44 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     [userUid, onFinishMultiplayer]
   );
 
-  // Flush final score immediately when match finishes, then settle reward once snapshot settles
+  // Flush final score immediately when match finishes (or freezes locally), then settle reward once snapshot settles
   useEffect(() => {
-    if (room?.status !== 'finished' || !userUid || !roomCode) return;
-    const matchKey = `${room.roomCode}_${room.startedAtMs}`;
-    if (rewardedMatchKeyRef.current === matchKey) return;
-    rewardedMatchKeyRef.current = matchKey;
+    const activeMatchKey = frozenResults
+      ? frozenResults.matchKey
+      : room?.status === 'finished'
+        ? `${room.roomCode}_${room.startedAtMs}`
+        : null;
+    if (!activeMatchKey || !userUid) return;
+    if (rewardedMatchKeyRef.current === activeMatchKey) return;
+    rewardedMatchKeyRef.current = activeMatchKey;
 
-    const payload = lastLivePayloadRef.current;
-    void syncMemberProgress(roomCode, userUid, {
-      progress: payload.progress,
-      score: payload.score,
-      combo: payload.combo,
-      spotsCleared: payload.spotsCleared,
-      mood: payload.mood,
-      activeTool: payload.activeTool,
-      finishedAtMs: payload.progress >= 100 ? Date.now() : undefined,
-    });
+    const activeCode = frozenResults?.roomCode || roomCode;
+    const isClosed = Boolean(frozenResults?.roomClosed);
+    if (activeCode && !isClosed) {
+      const payload = lastLivePayloadRef.current;
+      void syncMemberProgress(activeCode, userUid, {
+        progress: payload.progress,
+        score: payload.score,
+        combo: payload.combo,
+        spotsCleared: payload.spotsCleared,
+        mood: payload.mood,
+        activeTool: payload.activeTool,
+        finishedAtMs: payload.progress >= 100 ? Date.now() : undefined,
+      });
+    }
 
-    const bonusCoins = challengeDoneRef.current ? room.challenge.bonusCoins : 0;
+    const challengeObj = frozenResults?.challenge || room?.challenge;
+    const bonusDone = frozenResults?.myChallengeDone ?? challengeDoneRef.current;
+    const bonusCoins = bonusDone && challengeObj ? challengeObj.bonusCoins : 0;
     setRewardLoading(true);
     if (rewardTimerRef.current !== null) {
       window.clearTimeout(rewardTimerRef.current);
     }
     rewardTimerRef.current = window.setTimeout(() => {
       rewardTimerRef.current = null;
-      void applyMatchReward(matchKey, bonusCoins);
-    }, 350);
-  }, [room, userUid, roomCode, challengeDone, applyMatchReward]);
+      void applyMatchReward(activeMatchKey, bonusCoins);
+    }, isClosed ? 100 : 450);
+  }, [frozenResults, room, userUid, roomCode, challengeDone, applyMatchReward]);
 
   // Automatic Rematch transition when ALL remaining connected human players vote 'yes'
   const activeMembersForRematch = useMemo(
@@ -593,16 +869,20 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     }
   }, [room, roomCode, isHost, activeMembersForRematch, connectedHumans, members]);
 
-  // Detect host missing or disconnected in lobby/finished
+  // Detect host missing, departed, or disconnected in lobby/finished
+  const activeHostId = room?.hostId || frozenResults?.hostId || '';
   const hostMember = useMemo(
-    () => (room ? members.find((m) => m.memberId === room.hostId) || null : null),
-    [room, members]
+    () => (activeHostId ? members.find((m) => m.memberId === activeHostId) || null : null),
+    [activeHostId, members]
   );
   const hostDisconnected = Boolean(
-    room &&
-      !isHost &&
-      members.length > 0 &&
-      (!hostMember || nowMs - hostMember.lastHeartbeatMs > HOST_GONE_MS)
+    !isHost &&
+      (room?.hostLeft ||
+        frozenResults?.hostLeft ||
+        frozenResults?.roomClosed ||
+        (room &&
+          members.length > 0 &&
+          (!hostMember || nowMs - hostMember.lastHeartbeatMs > HOST_GONE_MS)))
   );
 
   const resolveActiveName = () => {
@@ -707,6 +987,11 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       rewardTimerRef.current = null;
     }
     rewardedMatchKeyRef.current = null;
+    frozenResultsRef.current = null;
+    setFrozenResults(null);
+    departedMembersRef.current.clear();
+    lastRoomRef.current = null;
+    lastMembersRef.current = [];
     setRoomCode(null);
     setRoom(null);
     setMembers([]);
@@ -717,27 +1002,31 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     setRematchBusy(false);
     highWaterRef.current.clear();
     prevMatchKeyRef.current = null;
+    isLeavingSelfRef.current = false;
   };
 
   const handleLeave = async (markDeclinedRematch = false) => {
-    const code = roomCode;
+    const code = roomCode || frozenResultsRef.current?.roomCode || null;
     const uid = userUid;
     const wasHost = isHost;
-    if (code && uid) {
-      if (markDeclinedRematch) {
-        try {
-          await setMemberRematchVote(code, uid, 'no');
-        } catch {
-          // ignore
-        }
+    const curStatus: 'lobby' | 'playing' | 'finished' = frozenResultsRef.current
+      ? 'finished'
+      : lastRoomRef.current?.status || 'lobby';
+    const alreadyClosed = Boolean(frozenResultsRef.current?.roomClosed);
+
+    isLeavingSelfRef.current = true;
+    try {
+      if (code && uid && !alreadyClosed) {
+        await leaveRoomSafely(code, uid, {
+          wasHost,
+          status: curStatus,
+          markDeclinedRematch,
+        });
       }
-      await leaveRoom(code, uid);
-      if (wasHost) {
-        await deleteRoom(code);
-      }
+    } finally {
+      resetRoomLocal();
+      setRoomDeletedNotice(null);
     }
-    resetRoomLocal();
-    setRoomDeletedNotice(null);
   };
 
   const handleVoteRematch = async () => {
@@ -815,7 +1104,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
 
   // Interactive stroke on own spa bed canvas
   const applyBedStroke = (clientX: number, clientY: number) => {
-    if (!room || room.status !== 'playing' || myProgress >= 100) return;
+    if (!room || room.status !== 'playing' || frozenResultsRef.current || myProgress >= 100) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
@@ -920,7 +1209,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   };
 
   const handlePopBlemish = (idx: number) => {
-    if (!room || room.status !== 'playing' || clearedSpots.includes(idx)) return;
+    if (!room || room.status !== 'playing' || frozenResultsRef.current || clearedSpots.includes(idx)) return;
     const nextSpots = [...clearedSpots, idx];
     const now = Date.now();
     const precMul = activeBuffs.precision > now ? 1.5 : 1.0;
@@ -1001,7 +1290,8 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   };
 
   // ================= VIEW 1: ROOM ENTRY (or Room Closed Notice) =================
-  if (!roomCode || !room) {
+  // NEVER kick player back to Entry if frozenResults is active!
+  if ((!roomCode || !room) && !frozenResults) {
     return (
       <section className="animate-screen-reveal relative z-10 flex-1 overflow-y-auto px-4 py-6 md:px-10 flex flex-col items-center justify-center">
         <div className="w-full max-w-[680px] rounded-3xl bg-white/92 border border-white p-6 md:p-8 shadow-[0_14px_38px_rgba(76,29,149,0.12)]">
@@ -1160,7 +1450,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   }
 
   // Host disconnected / left guard in lobby
-  if (hostDisconnected && room.status === 'lobby') {
+  if (room && hostDisconnected && room.status === 'lobby' && !frozenResults) {
     return (
       <section className="animate-screen-reveal relative z-10 flex-1 overflow-y-auto px-4 py-6 md:px-10 flex flex-col items-center justify-center">
         <div className="w-full max-w-md rounded-3xl bg-white p-7 text-center shadow-2xl border border-rose-200 space-y-4">
@@ -1184,7 +1474,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   }
 
   // ================= VIEW 2: LOBBY =================
-  if (room.status === 'lobby') {
+  if (room && room.status === 'lobby' && !frozenResults) {
     const connectedMembers = members.filter((m) => isMemberConnected(m));
     const canStart = isHost && connectedMembers.length >= 2;
     const hasBots = members.some((m) => m.isBot);
@@ -1355,11 +1645,22 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     );
   }
 
-  // ================= VIEW 3: LIVE 4-BED ARENA =================
+  // ================= VIEW 3: LIVE 4-BED ARENA / RESULTS =================
+  const activeRoomCode = frozenResults?.roomCode || room?.roomCode || roomCode || '';
+  const activeChallenge = frozenResults?.challenge || room!.challenge;
+  const activeStartedAtMs = frozenResults?.startedAtMs ?? room!.startedAtMs;
+  const activeRematchCount = frozenResults?.rematchCount ?? room!.rematchCount;
+  const activeMatchKey = `${activeRoomCode}_${activeStartedAtMs}`;
+  const isResultsVisible = Boolean(frozenResults || room?.status === 'finished');
+  const isPlayingLive = Boolean(room?.status === 'playing' && !frozenResults);
+
   const myChar = CHARACTERS.find((c) => c.id === state.selectedChar) || CHARACTERS[0];
   const isSlowed = slowedUntilMs > Date.now();
   const myRematchVote = myMember?.rematchVote || 'none';
-  const canRematch = activeMembersForRematch.length >= 2 && !hostDisconnected;
+  const canRematch =
+    Boolean(room && !frozenResults?.roomClosed) &&
+    activeMembersForRematch.length >= 2 &&
+    !hostDisconnected;
   const waitingForNames = connectedHumans
     .filter((m) => m.rematchVote !== 'yes')
     .map((m) => m.displayName);
@@ -1377,26 +1678,26 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-white/95 border border-purple-100 px-4 py-2 shadow-sm">
         <div className="flex items-center gap-2 text-xs font-extrabold text-violet-950">
           <span className="rounded-full bg-pink-100 px-2.5 py-0.5 text-pink-800">
-            Phòng {room.roomCode}
+            Phòng {activeRoomCode}
           </span>
           <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-amber-900 tabular-nums">
             <Target className="h-3.5 w-3.5" />
-            {room.challenge.title}{' '}
-            {challengeDone
+            {activeChallenge.title}{' '}
+            {challengeDone || frozenResults?.myChallengeDone
               ? '✓ Xong'
               : `(${Math.min(
-                  room.challenge.targetTool === 'extract'
+                  activeChallenge.targetTool === 'extract'
                     ? clearedSpots.length
-                    : room.challenge.targetTool === 'combo'
+                    : activeChallenge.targetTool === 'combo'
                       ? myCombo
                       : challengeCount,
-                  room.challenge.targetCount
-                )}/${room.challenge.targetCount})`}
+                  activeChallenge.targetCount
+                )}/${activeChallenge.targetCount})`}
           </span>
         </div>
         <div className="flex items-center gap-3 text-xs font-black tabular-nums">
-          <span className={`${timeLeft <= 15 ? 'text-rose-600 animate-pulse' : 'text-violet-900'}`}>
-            ⏱ {timeLeft}s
+          <span className={`${timeLeft <= 15 && isPlayingLive ? 'text-rose-600 animate-pulse' : 'text-violet-900'}`}>
+            ⏱ {isResultsVisible ? '0s' : `${timeLeft}s`}
           </span>
           <button
             type="button"
@@ -1504,7 +1805,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                 <button
                   key={sk.id}
                   type="button"
-                  disabled={cd > 0 || room.status !== 'playing'}
+                  disabled={cd > 0 || !isPlayingLive}
                   onClick={() => handleUseSkill(sk.id)}
                   className={`rounded-xl px-2.5 py-2 text-left text-white shadow-sm transition-all cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed bg-gradient-to-r ${sk.color}`}
                 >
@@ -1644,8 +1945,8 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         </div>
       </div>
 
-      {/* Match Results Modal */}
-      {room.status === 'finished' && (
+      {/* Match Results Modal (ALWAYS driven by frozenResults once finished so host leaving cannot wipe it!) */}
+      {isResultsVisible && (
         <div className="fixed inset-0 z-[95] flex items-center justify-center bg-violet-950/60 backdrop-blur-sm p-3 sm:p-4">
           <div className="w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-3xl bg-white p-5 sm:p-6 shadow-2xl border border-purple-100 text-center">
             <Trophy className="h-10 w-10 text-amber-500 mx-auto mb-2" />
@@ -1672,8 +1973,10 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                     type="button"
                     onClick={() =>
                       void applyMatchReward(
-                        `${room.roomCode}_${room.startedAtMs}`,
-                        challengeDone ? room.challenge.bonusCoins : 0
+                        activeMatchKey,
+                        (frozenResults?.myChallengeDone ?? challengeDone)
+                          ? activeChallenge.bonusCoins
+                          : 0
                       )
                     }
                     className="rounded-full bg-rose-600 px-4 py-1.5 text-xs font-bold text-white cursor-pointer"
@@ -1744,7 +2047,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
 
             {/* Điều hay hôm nay card */}
             {(() => {
-              const lesson = pickLesson(room.startedAtMs + (room.rematchCount || 0));
+              const lesson = pickLesson(activeStartedAtMs + (activeRematchCount || 0));
               return (
                 <div className="mb-3 rounded-2xl border border-sky-200 bg-sky-50/90 p-3 text-left">
                   <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-sky-900 mb-0.5">
@@ -1761,13 +2064,23 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
               );
             })()}
 
-            {/* Ranked Players List */}
+            {/* Ranked Players List (frozen snapshot keeps departing players accurately ranked) */}
             <div className="space-y-2 mb-4 text-left">
-              {rankedMembers.map((m, idx) => {
+              {resultsRankedMembers.map((m, idx) => {
                 const rw = RANK_REWARDS[idx + 1] || RANK_REWARDS[4];
                 const isMe = m.memberId === userUid;
-                const online = isMemberConnected(m);
-                const vote = m.isBot ? 'yes' : m.rematchVote || 'none';
+                const liveMember = members.find((lm) => lm.memberId === m.memberId) || null;
+                const isHostRow = Boolean(activeHostId && m.memberId === activeHostId);
+                const online = m.isBot
+                  ? true
+                  : isMe
+                    ? true
+                    : Boolean(
+                        liveMember &&
+                          isMemberConnected(liveMember) &&
+                          !(isHostRow && hostDisconnected)
+                      );
+                const vote = m.isBot ? 'yes' : liveMember?.rematchVote || m.rematchVote || 'none';
                 return (
                   <div
                     key={m.memberId}
@@ -1779,7 +2092,12 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate">
-                        #{idx + 1} · {m.displayName} {m.isBot ? '(BOT)' : ''}
+                        #{idx + 1} · {m.displayName} {m.isBot ? '(BOT)' : ''}{' '}
+                        {isHostRow && (
+                          <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-900">
+                            Chủ phòng
+                          </span>
+                        )}
                       </span>
                       <span className="tabular-nums text-amber-800 shrink-0">
                         {m.score.toLocaleString('vi-VN')}đ · {Math.round(m.progress)}% · +{rw.coins} Coin
@@ -1788,11 +2106,15 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                     {!m.isBot && (
                       <div className="mt-0.5 text-[10px] font-semibold">
                         {!online ? (
-                          <span className="text-rose-600">Đã rời / Mất kết nối</span>
+                          <span className="text-rose-600">
+                            {isHostRow ? 'Chủ phòng đã rời phòng' : 'Đã rời / Mất kết nối'}
+                          </span>
                         ) : vote === 'yes' ? (
                           <span className="text-emerald-700">✓ Đã đồng ý chơi lại</span>
                         ) : vote === 'no' ? (
                           <span className="text-rose-600">✗ Đã rời / không chơi lại</span>
+                        ) : hostDisconnected ? (
+                          <span className="text-slate-500">Đang xem kết quả</span>
                         ) : (
                           <span className="text-slate-500">Đang chờ chọn đấu lại...</span>
                         )}
@@ -1805,8 +2127,8 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
 
             {/* Rematch / Leave Notices */}
             {hostDisconnected && (
-              <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-800">
-                Chủ phòng đã rời phòng hoặc mất kết nối — không thể đấu lại trong phòng này.
+              <div className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-950">
+                Chủ phòng đã rời phòng — kết quả của bạn vẫn được giữ nguyên. Không thể đấu lại trong phòng này.
               </div>
             )}
             {!hostDisconnected && !canRematch && (

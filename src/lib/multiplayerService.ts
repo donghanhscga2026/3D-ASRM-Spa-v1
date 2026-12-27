@@ -30,6 +30,9 @@ const ROOMS_COL = 'rooms';
 
 const BOT_NAMES = ['BOT Sakura', 'BOT Mây Nhỏ', 'BOT Nắng Mai'];
 
+export const FINISHED_ROOM_TTL_MS = 10 * 60 * 1000;
+const EMPTY_FINISHED_TTL_MS = 60 * 1000;
+
 export function generateRoomCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let out = '';
@@ -63,6 +66,10 @@ export async function createRoom(
       startedAtMs: 0,
       endsAtMs: 0,
       rematchCount: 0,
+      hostLeft: false,
+      hostLeftAtMs: 0,
+      closeAfterMs: 0,
+      allLeftAtMs: 0,
       updatedAtMs: now,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -230,6 +237,145 @@ export async function deleteRoom(roomCode: string): Promise<void> {
   }
 }
 
+/**
+ * Checks Firestore directly for any other non-bot human member still in the room.
+ * Returns null if the check fails so callers fail safe (do NOT delete the room).
+ */
+export async function getRemainingHumanMembers(
+  roomCode: string,
+  excludeUid: string
+): Promise<RoomMember[] | null> {
+  try {
+    const snap = await getDocs(query(collection(db, ROOMS_COL, roomCode, 'members'), limit(6)));
+    const remaining: RoomMember[] = [];
+    for (const d of snap.docs) {
+      if (d.id === excludeUid) continue;
+      const data = d.data();
+      if (Boolean(data.isBot)) continue;
+      remaining.push({
+        memberId: d.id,
+        displayName: String(data.displayName || 'Người chơi'),
+        avatarUrl: String(data.avatarUrl || ''),
+        charId: String(data.charId || 'mai'),
+        charStyle:
+          data.charStyle === 'anime2d' || data.charStyle === 'pixar3d'
+            ? data.charStyle
+            : 'realistic',
+        isBot: false,
+        ready: Boolean(data.ready),
+        progress: typeof data.progress === 'number' ? data.progress : 0,
+        score: typeof data.score === 'number' ? data.score : 0,
+        combo: typeof data.combo === 'number' ? data.combo : 1,
+        spotsCleared: typeof data.spotsCleared === 'number' ? data.spotsCleared : 0,
+        mood: (data.mood as MoodId) || 'idle',
+        activeTool: (data.activeTool as ToolId) || 'foam',
+        slowedUntilMs: typeof data.slowedUntilMs === 'number' ? data.slowedUntilMs : 0,
+        lastHeartbeatMs:
+          typeof data.lastHeartbeatMs === 'number' ? data.lastHeartbeatMs : Date.now(),
+        finishedAtMs: typeof data.finishedAtMs === 'number' ? data.finishedAtMs : 0,
+        rank: typeof data.rank === 'number' ? data.rank : 0,
+        rematchVote:
+          data.rematchVote === 'yes' || data.rematchVote === 'no'
+            ? data.rematchVote
+            : 'none',
+      });
+    }
+    return remaining;
+  } catch {
+    return null;
+  }
+}
+
+export async function markHostLeftRoom(
+  roomCode: string,
+  status: 'playing' | 'finished' = 'finished',
+  ttlMs = FINISHED_ROOM_TTL_MS
+): Promise<void> {
+  const now = Date.now();
+  try {
+    await updateDoc(doc(db, ROOMS_COL, roomCode), {
+      status,
+      hostLeft: true,
+      hostLeftAtMs: now,
+      closeAfterMs: now + ttlMs,
+      updatedAtMs: now,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Soft fail if room was already removed or caller lacks permission
+  }
+}
+
+export async function markFinishedRoomAllLeft(roomCode: string): Promise<void> {
+  const now = Date.now();
+  try {
+    await updateDoc(doc(db, ROOMS_COL, roomCode), {
+      status: 'finished',
+      allLeftAtMs: now,
+      closeAfterMs: now + EMPTY_FINISHED_TTL_MS,
+      updatedAtMs: now,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Soft fail if room was already removed
+  }
+}
+
+/**
+ * Safely departs a room:
+ * - In 'lobby': host deletes room as before; non-host deletes own member doc.
+ * - In 'playing' / 'finished': NEVER deletes the room while other humans remain!
+ *   Host departure marks hostLeft=true with a safe closeAfterMs timeout.
+ *   Only deletes when the host leaves an empty room (0 other humans verified).
+ *   If the last non-host leaves a finished room, marks allLeftAtMs for cleanup.
+ */
+export async function leaveRoomSafely(
+  roomCode: string,
+  uid: string,
+  opts: {
+    wasHost: boolean;
+    status: 'lobby' | 'playing' | 'finished';
+    markDeclinedRematch?: boolean;
+  }
+): Promise<void> {
+  if (opts.markDeclinedRematch) {
+    try {
+      await setMemberRematchVote(roomCode, uid, 'no');
+    } catch {
+      // ignore soft errors
+    }
+  }
+
+  if (opts.status === 'lobby') {
+    await leaveRoom(roomCode, uid);
+    if (opts.wasHost) {
+      await deleteRoom(roomCode);
+    }
+    return;
+  }
+
+  // In 'playing' or 'finished', inspect Firestore before deciding whether to delete
+  const remaining = await getRemainingHumanMembers(roomCode, uid);
+  const noOtherHumans = remaining !== null && remaining.length === 0;
+
+  if (opts.wasHost) {
+    if (noOtherHumans) {
+      await leaveRoom(roomCode, uid);
+      await deleteRoom(roomCode);
+    } else {
+      // Keep room & results alive for remaining players; mark host departed with safe TTL
+      await markHostLeftRoom(roomCode, opts.status, FINISHED_ROOM_TTL_MS);
+      await leaveRoom(roomCode, uid);
+    }
+    return;
+  }
+
+  await leaveRoom(roomCode, uid);
+  if (noOtherHumans && opts.status === 'finished') {
+    await markFinishedRoomAllLeft(roomCode);
+  }
+}
+
 export async function fillRoomWithBots(
   roomCode: string,
   currentMembers: RoomMember[]
@@ -290,6 +436,10 @@ export async function startMatch(
     matchDurationSec: durationSec,
     startedAtMs: now,
     endsAtMs: now + durationSec * 1000,
+    hostLeft: false,
+    hostLeftAtMs: 0,
+    closeAfterMs: 0,
+    allLeftAtMs: 0,
     updatedAtMs: now,
     updatedAt: serverTimestamp(),
   });
@@ -401,6 +551,10 @@ export async function triggerRematch(
     startedAtMs: 0,
     endsAtMs: 0,
     rematchCount: prevRematchCount + 1,
+    hostLeft: false,
+    hostLeftAtMs: 0,
+    closeAfterMs: 0,
+    allLeftAtMs: 0,
     updatedAtMs: now,
     updatedAt: serverTimestamp(),
   });
@@ -451,6 +605,10 @@ function mapRoomDoc(data: Record<string, unknown>): RoomDoc {
     endsAtMs: typeof data.endsAtMs === 'number' ? data.endsAtMs : 0,
     rematchCount: typeof data.rematchCount === 'number' ? data.rematchCount : 0,
     updatedAtMs: typeof data.updatedAtMs === 'number' ? data.updatedAtMs : Date.now(),
+    hostLeft: Boolean(data.hostLeft),
+    hostLeftAtMs: typeof data.hostLeftAtMs === 'number' ? data.hostLeftAtMs : 0,
+    closeAfterMs: typeof data.closeAfterMs === 'number' ? data.closeAfterMs : 0,
+    allLeftAtMs: typeof data.allLeftAtMs === 'number' ? data.allLeftAtMs : 0,
   };
 }
 
