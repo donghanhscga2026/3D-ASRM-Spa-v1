@@ -1,8 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import { CHARACTERS, DAILY_REWARDS, SHOP_ITEMS } from './data/gameData';
 import { audioEngine } from './lib/audioEngine';
+import { loadCloudSave, saveCloudProgress } from './lib/cloudSync';
+import { auth, googleProvider } from './lib/firebase';
 import { expNeededFor, getTodayKey, loadState, saveState } from './lib/storage';
-import { GameState, LightingPresetId, QuestDef, ScreenId, SessionReward } from './types/game';
+import {
+  CharacterStyle,
+  GameState,
+  LightingPresetId,
+  QuestDef,
+  ScreenId,
+  SessionReward,
+} from './types/game';
 import { AmbientOrbs } from './components/AmbientOrbs';
 import { TopBar } from './components/TopBar';
 import { HomeScreen } from './components/HomeScreen';
@@ -20,9 +30,79 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [isCloudBusy, setIsCloudBusy] = useState(false);
+  const cloudDocExistsRef = useRef(false);
+  const skipNextCloudSaveRef = useRef(false);
+  const cloudSaveTimerRef = useRef<number | null>(null);
+  const stateRef = useRef(state);
+
   useEffect(() => {
+    stateRef.current = state;
     saveState(state);
   }, [state]);
+
+  // Subscribe to Firebase Auth readiness & initial cloud save load
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+      if (!nextUser) {
+        cloudDocExistsRef.current = false;
+        return;
+      }
+
+      setIsCloudBusy(true);
+      try {
+        const remote = await loadCloudSave(nextUser.uid);
+        if (remote) {
+          cloudDocExistsRef.current = true;
+          skipNextCloudSaveRef.current = true;
+          setState(remote);
+        } else {
+          cloudDocExistsRef.current = false;
+          await saveCloudProgress(nextUser.uid, stateRef.current, false);
+          cloudDocExistsRef.current = true;
+        }
+      } catch {
+        // Error logged by handleFirestoreError; local progress remains safe
+      } finally {
+        setIsCloudBusy(false);
+      }
+    });
+    return () => {
+      unsubscribe();
+      if (cloudSaveTimerRef.current !== null) {
+        window.clearTimeout(cloudSaveTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Debounced cloud sync (>= 1.5s) while authenticated
+  useEffect(() => {
+    if (!authReady || !user) return;
+    if (skipNextCloudSaveRef.current) {
+      skipNextCloudSaveRef.current = false;
+      return;
+    }
+    if (cloudSaveTimerRef.current !== null) {
+      window.clearTimeout(cloudSaveTimerRef.current);
+    }
+    cloudSaveTimerRef.current = window.setTimeout(async () => {
+      try {
+        await saveCloudProgress(user.uid, stateRef.current, cloudDocExistsRef.current);
+        cloudDocExistsRef.current = true;
+      } catch {
+        // Error logged by handleFirestoreError
+      }
+    }, 1500);
+    return () => {
+      if (cloudSaveTimerRef.current !== null) {
+        window.clearTimeout(cloudSaveTimerRef.current);
+      }
+    };
+  }, [authReady, user, state]);
 
   useEffect(() => {
     return () => {
@@ -108,6 +188,43 @@ export default function App() {
   const handleChangeLighting = useCallback((preset: LightingPresetId) => {
     setState((prev) => ({ ...prev, lighting: preset }));
   }, []);
+
+  const handleChangeCharacterStyle = useCallback(
+    (style: CharacterStyle) => {
+      audioEngine.playChime('click');
+      setState((prev) => ({ ...prev, characterStyle: style }));
+      showToast(
+        style === 'voxel'
+          ? 'Đã chuyển sang bộ Hoạt hình 3D Pixel!'
+          : 'Đã chuyển sang bộ Chân dung thật!'
+      );
+    },
+    [showToast]
+  );
+
+  const handleSignIn = useCallback(async () => {
+    setIsCloudBusy(true);
+    try {
+      await signInWithPopup(auth, googleProvider);
+      showToast('Đã đăng nhập và đồng bộ tiến trình lên mây!');
+    } catch {
+      showToast('Chưa thể đăng nhập Google. Vui lòng thử lại.');
+    } finally {
+      setIsCloudBusy(false);
+    }
+  }, [showToast]);
+
+  const handleSignOut = useCallback(async () => {
+    setIsCloudBusy(true);
+    try {
+      await signOut(auth);
+      showToast('Đã đăng xuất. Tiến trình vẫn lưu trên thiết bị.');
+    } catch {
+      showToast('Chưa thể đăng xuất. Vui lòng thử lại.');
+    } finally {
+      setIsCloudBusy(false);
+    }
+  }, [showToast]);
 
   const handleClaimDaily = useCallback(() => {
     if (state.dailyClaimed) return;
@@ -323,8 +440,13 @@ export default function App() {
           state={state}
           activeScreen={screen}
           isMuted={isMuted}
+          userDisplayName={user?.displayName || user?.email || null}
+          userPhotoUrl={user?.photoURL || null}
+          isCloudBusy={isCloudBusy}
           onNavigate={handleNavigate}
           onToggleMute={handleToggleMute}
+          onSignIn={handleSignIn}
+          onSignOut={handleSignOut}
         />
 
         {screen === 'home' && (
@@ -346,6 +468,7 @@ export default function App() {
             state={state}
             onSelectChar={handleSelectChar}
             onUnlockChar={handleUnlockChar}
+            onChangeStyle={handleChangeCharacterStyle}
             onStartGame={handleStartGame}
             onNavigate={handleNavigate}
           />
@@ -369,6 +492,7 @@ export default function App() {
             onToggleRain={handleToggleRain}
             onTogglePad={handleTogglePad}
             onChangeLighting={handleChangeLighting}
+            onChangeCharacterStyle={handleChangeCharacterStyle}
             onTouchIncrement={handleTouchIncrement}
             onCompleteSession={handleCompleteSession}
             onNavigate={handleNavigate}

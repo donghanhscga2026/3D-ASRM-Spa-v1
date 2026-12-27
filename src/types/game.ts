@@ -23,6 +23,8 @@ export type ShopCategory = 'head' | 'decor' | 'skin';
 
 export type HairStyle = 'soft' | 'bob' | 'side' | 'wave' | 'twin';
 
+export type CharacterStyle = 'realistic' | 'voxel';
+
 export type LightingPresetId = 'dawn' | 'sunset' | 'lavender';
 
 export type CameraPresetId = 'front' | 'angle' | 'closeup' | 'room';
@@ -115,6 +117,7 @@ export interface GameState {
   sessionsCompleted: number;
   unlockedChars: string[];
   selectedChar: string;
+  characterStyle: CharacterStyle;
   ownedItems: string[];
   equipped: {
     head: string | null;

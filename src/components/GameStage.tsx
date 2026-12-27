@@ -24,6 +24,7 @@ import { audioEngine } from '../lib/audioEngine';
 import {
   CameraPresetId,
   CharacterData,
+  CharacterStyle,
   GameState,
   LightingPresetId,
   MoodId,
@@ -59,6 +60,7 @@ interface GameStageProps {
   onToggleRain: () => void;
   onTogglePad: () => void;
   onChangeLighting: (preset: LightingPresetId) => void;
+  onChangeCharacterStyle: (style: CharacterStyle) => void;
   onTouchIncrement: () => void;
   onCompleteSession: (
     score: number,
@@ -120,6 +122,7 @@ export const GameStage: React.FC<GameStageProps> = ({
   onToggleRain,
   onTogglePad,
   onChangeLighting,
+  onChangeCharacterStyle,
   onTouchIncrement,
   onCompleteSession,
   onNavigate,
@@ -206,6 +209,12 @@ export const GameStage: React.FC<GameStageProps> = ({
       rigRef.current.setEquipped(state.equipped.head, state.equipped.decor);
     }
   }, [state.equipped.head, state.equipped.decor, state.equipped.skin]);
+
+  useEffect(() => {
+    if (rigRef.current) {
+      rigRef.current.setCharacterStyle(state.characterStyle);
+    }
+  }, [state.characterStyle]);
 
   useEffect(() => {
     isRainOnRef.current = isRainOn;
@@ -571,6 +580,7 @@ export const GameStage: React.FC<GameStageProps> = ({
         beforeSnapRef.current = captureSnapshot();
       }, 100);
     });
+    rig.setCharacterStyle(state.characterStyle);
     rig.setEquipped(state.equipped.head, state.equipped.decor);
     rig.setLightingColors(initLighting);
     scene.add(rig.root);
@@ -647,9 +657,10 @@ export const GameStage: React.FC<GameStageProps> = ({
       if (tool === char.favTool) usedFavToolRef.current = true;
 
       // Check if we touched any uncleared 3D blemish spot directly!
-      const blemishMeshes = rig.blemishes.filter((b) => !b.cleared).map((b) => b.mesh);
+      const activeBlemishes = rig.getBlemishes();
+      const blemishMeshes = activeBlemishes.filter((b) => !b.cleared).map((b) => b.mesh);
       let clearedNow = false;
-      for (const spot of rig.blemishes) {
+      for (const spot of activeBlemishes) {
         if (spot.cleared) continue;
         const worldSpot = new THREE.Vector3();
         spot.mesh.getWorldPosition(worldSpot);
@@ -680,10 +691,8 @@ export const GameStage: React.FC<GameStageProps> = ({
       const favBonus = tool === char.favTool ? 1.22 : 1.0;
       const toolStep = TOOL_MAP[tool].step;
 
-      // Paint realistic foam / mint clay mask / mist / blush / gloss directly on face UV
-      if (hit.uv) {
-        rig.paintStroke(hit.uv, tool);
-      }
+      // Paint realistic foam / mint clay mask / mist / blush / gloss directly on face (or voxel layer)
+      rig.paintStroke(hit.uv, tool);
       if (tool === 'roller') {
         glowFactorRef.current = Math.min(1, glowFactorRef.current + 0.045);
       } else if (tool === 'brush' || tool === 'gloss') {
@@ -760,7 +769,8 @@ export const GameStage: React.FC<GameStageProps> = ({
       _ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
       _ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(_ndc, camera);
-      const hits = raycaster.intersectObject(rig.faceHitMesh, false);
+      const hitMesh = rig.getHitMesh();
+      const hits = raycaster.intersectObject(hitMesh, false);
 
       Object.values(toolModels).forEach((m) => (m.visible = false));
 
@@ -769,7 +779,7 @@ export const GameStage: React.FC<GameStageProps> = ({
         const hit = hits[0];
         _hitPoint.copy(hit.point);
         if (hit.face) {
-          _normalOffset.copy(hit.face.normal).transformDirection(rig.faceHitMesh.matrixWorld);
+          _normalOffset.copy(hit.face.normal).transformDirection(hitMesh.matrixWorld);
           _hitPoint.addScaledVector(_normalOffset, isStrokingRef.current ? 0.04 : 0.24);
         } else {
           _hitPoint.z += 0.2;
@@ -1328,6 +1338,34 @@ export const GameStage: React.FC<GameStageProps> = ({
                   })}
                 </div>
 
+                {/* Character Style Switcher */}
+                <div className="flex items-center gap-1 overflow-x-auto">
+                  {(
+                    [
+                      { id: 'realistic', label: 'Chân dung' },
+                      { id: 'voxel', label: '3D Pixel' },
+                    ] as const
+                  ).map((st) => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => {
+                        audioEngine.playChime('click');
+                        onChangeCharacterStyle(st.id);
+                      }}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
+                        state.characterStyle === st.id
+                          ? 'bg-emerald-500 text-white'
+                          : isDarkTheme
+                            ? 'bg-violet-900/60 text-violet-100 hover:bg-violet-800'
+                            : 'bg-purple-50 text-violet-900 hover:bg-purple-100'
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+
                 {/* Quick 7 Mood Buttons */}
                 <div className="flex items-center gap-1 overflow-x-auto w-full pt-1 border-t border-purple-200/30">
                   {MOOD_PRESETS.map((preset) => (
@@ -1363,6 +1401,7 @@ export const GameStage: React.FC<GameStageProps> = ({
       {reward && (
         <GlowUpModal
           character={character}
+          characterStyle={state.characterStyle}
           reward={reward}
           playerLevel={state.level}
           beforeSnapshot={beforeSnap}

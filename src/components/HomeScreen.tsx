@@ -50,8 +50,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
             {/* Quick selected character strip */}
             <div className="mb-7 flex items-center gap-3.5 py-3 border-y border-purple-100/90">
-              <div className="h-12 w-12 shrink-0 rounded-full overflow-hidden border-2 border-white shadow-sm">
-                <CharacterAvatar character={selectedChar} />
+              <div
+                className={`h-12 w-12 shrink-0 overflow-hidden border-2 border-white shadow-sm ${
+                  state.characterStyle === 'voxel' ? 'rounded-xl' : 'rounded-full'
+                }`}
+              >
+                <CharacterAvatar character={selectedChar} style={state.characterStyle} />
               </div>
               <div className="min-w-0 flex-1">
                 <div className="text-xs text-slate-500">Đang chọn chăm sóc</div>

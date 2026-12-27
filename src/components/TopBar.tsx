@@ -1,5 +1,5 @@
 import React from 'react';
-import { Volume2, VolumeX, Headphones, Coins, Sparkles } from 'lucide-react';
+import { Volume2, VolumeX, Headphones, Coins, Sparkles, Cloud, LogOut } from 'lucide-react';
 import { GameState, ScreenId } from '../types/game';
 import { expNeededFor } from '../lib/storage';
 
@@ -7,16 +7,26 @@ interface TopBarProps {
   state: GameState;
   activeScreen: ScreenId;
   isMuted: boolean;
+  userDisplayName: string | null;
+  userPhotoUrl: string | null;
+  isCloudBusy: boolean;
   onNavigate: (screen: ScreenId) => void;
   onToggleMute: () => void;
+  onSignIn: () => void;
+  onSignOut: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
   state,
   activeScreen,
   isMuted,
+  userDisplayName,
+  userPhotoUrl,
+  isCloudBusy,
   onNavigate,
   onToggleMute,
+  onSignIn,
+  onSignOut,
 }) => {
   const need = expNeededFor(state.level);
   const pct = Math.min(100, Math.round((state.exp / need) * 100));
@@ -101,6 +111,41 @@ export const TopBar: React.FC<TopBarProps> = ({
             <span>{state.totalTingles.toLocaleString('vi-VN')}</span>
           </span>
         </div>
+
+        {userDisplayName ? (
+          <button
+            type="button"
+            onClick={onSignOut}
+            disabled={isCloudBusy}
+            title={`Đang đồng bộ: ${userDisplayName} (nhấn để đăng xuất)`}
+            className="flex h-9 items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/90 pl-1 pr-2.5 text-[11px] font-bold text-emerald-800 shadow-sm hover:bg-emerald-100 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+          >
+            {userPhotoUrl ? (
+              <img
+                src={userPhotoUrl}
+                alt={userDisplayName}
+                referrerPolicy="no-referrer"
+                className="h-6.5 w-6.5 rounded-full object-cover border border-white"
+              />
+            ) : (
+              <span className="flex h-6.5 w-6.5 items-center justify-center rounded-full bg-emerald-500 text-white text-[11px]">
+                {userDisplayName.charAt(0).toUpperCase()}
+              </span>
+            )}
+            <LogOut className="h-3.5 w-3.5" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onSignIn}
+            disabled={isCloudBusy}
+            title="Đăng nhập Google để lưu dữ liệu lên đám mây"
+            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-purple-200/80 bg-white px-3 text-[11px] font-bold text-violet-900 shadow-sm hover:bg-purple-50 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+          >
+            <Cloud className="h-3.5 w-3.5 text-violet-500" />
+            <span className="hidden sm:inline">{isCloudBusy ? 'Đang tải...' : 'Lưu mây'}</span>
+          </button>
+        )}
 
         <button
           type="button"

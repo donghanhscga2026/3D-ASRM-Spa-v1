@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { CharacterData, LightingPreset, MoodId, ToolId } from '../types/game';
+import { CharacterData, CharacterStyle, LightingPreset, MoodId, ToolId } from '../types/game';
 import { ProceduralTextureSet } from './proceduralTextures';
+import { buildVoxelCharacter } from './voxelCharacterBuilder';
 
 export interface BlemishSpot {
   id: number;
@@ -13,9 +14,7 @@ export interface BlemishSpot {
 export interface SpaSceneRig {
   root: THREE.Group;
   headGroup: THREE.Group;
-  faceHitMesh: THREE.Mesh;
   wallMat: THREE.MeshStandardMaterial;
-  blemishes: BlemishSpot[];
   candleLight: THREE.PointLight;
   candleFlames: THREE.Mesh[];
   fairyBulbs: THREE.Mesh[];
@@ -23,11 +22,14 @@ export interface SpaSceneRig {
   decorCandlesGroup: THREE.Group;
   decorPlantGroup: THREE.Group;
   accGroups: Record<string, THREE.Group>;
+  getHitMesh: () => THREE.Mesh;
+  getBlemishes: () => BlemishSpot[];
+  setCharacterStyle: (style: CharacterStyle) => void;
   setMoodVisual: (mood: MoodId, glowFactor: number) => void;
   setCharacter: (char: CharacterData, onLoaded?: () => void) => void;
   setEquipped: (head: string | null, decor: string[]) => void;
   setLightingColors: (preset: LightingPreset) => void;
-  paintStroke: (uv: THREE.Vector2, tool: ToolId) => void;
+  paintStroke: (uv: THREE.Vector2 | undefined, tool: ToolId) => void;
   clearSkincareLayer: (keepBlush?: boolean) => void;
   fadeOverlaysForFinish: () => void;
   updateMoodExpressions: (time: number, blinkAmount: number) => void;
@@ -351,10 +353,20 @@ export function buildSpaScene(
   decorPlantGroup.visible = false;
   root.add(decorPlantGroup);
 
-  // ================= 3. SCULPTED 3D PORTRAIT RELIEF =================
+  // ================= 3. SCULPTED 3D PORTRAIT RELIEF & VOXEL CHARACTER =================
   const headGroup = new THREE.Group();
   headGroup.position.set(0, 0.08, 0);
   root.add(headGroup);
+
+  // Wrapper for realistic portrait style
+  const realisticGroup = new THREE.Group();
+  headGroup.add(realisticGroup);
+
+  // Sibling 3D Pixel / Voxel Cartoon character rig
+  const voxelRig = buildVoxelCharacter();
+  voxelRig.group.visible = false;
+  headGroup.add(voxelRig.group);
+  let currentStyle: CharacterStyle = 'realistic';
 
   // Soft wooden backing halo behind portrait for luxury mirror depth
   const backingFrame = new THREE.Mesh(
@@ -362,7 +374,7 @@ export function buildSpaScene(
     woodMat
   );
   backingFrame.position.set(0, 0, -0.09);
-  headGroup.add(backingFrame);
+  realisticGroup.add(backingFrame);
 
   // Soft cream inner bezel
   const bezel = new THREE.Mesh(
@@ -370,7 +382,7 @@ export function buildSpaScene(
     new THREE.MeshStandardMaterial({ color: 0xfff8f6, roughness: 0.85, envMapIntensity: 0.1 })
   );
   bezel.position.set(0, 0, -0.045);
-  headGroup.add(bezel);
+  realisticGroup.add(bezel);
 
   // Soft rounded alpha mask for seamless portrait presentation
   const roundedAlpha = createRoundedAlphaTexture();
@@ -386,7 +398,7 @@ export function buildSpaScene(
     envMapIntensity: 0.08,
   });
   const portraitMesh = new THREE.Mesh(portraitGeo, portraitMat);
-  headGroup.add(portraitMesh);
+  realisticGroup.add(portraitMesh);
 
   // Raycast hit mesh sharing exact curved geometry & UV mapping
   const faceHitMesh = portraitMesh;
@@ -412,7 +424,7 @@ export function buildSpaScene(
     depthWrite: false,
   });
   const paintMesh = new THREE.Mesh(paintGeo, paintMat);
-  headGroup.add(paintMesh);
+  realisticGroup.add(paintMesh);
 
   // Subtle Ambient Rosy Glow Cheeks & Radiance Layer (reacts to mood + glowFactor)
   const cheekGlowTex = createSoftGlowTexture(251, 113, 133);
@@ -426,7 +438,7 @@ export function buildSpaScene(
   cheekL.position.copy(uvToLocal(0.415, 0.525, 0.022));
   const cheekR = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.46), cheekGlowMat);
   cheekR.position.copy(uvToLocal(0.585, 0.525, 0.022));
-  headGroup.add(cheekL, cheekR);
+  realisticGroup.add(cheekL, cheekR);
 
   // Subtle mood tint veil (cool lavender when sleepy, soft sky-blue when sad)
   const moodVeilMat = new THREE.MeshBasicMaterial({
@@ -440,7 +452,7 @@ export function buildSpaScene(
     buildCurvedPortraitGeometry(PORTRAIT_SIZE, 24, 0.026),
     moodVeilMat
   );
-  headGroup.add(moodVeilMesh);
+  realisticGroup.add(moodVeilMesh);
 
   // ================= 4. TASTEFUL 3D MOOD EFFECTS (7 MOODS) =================
   // Love: Floating Crystalline 3D Hearts beside temples
@@ -479,7 +491,7 @@ export function buildSpaScene(
     loveHeartsGroup.add(hm);
   });
   loveHeartsGroup.visible = false;
-  headGroup.add(loveHeartsGroup);
+  realisticGroup.add(loveHeartsGroup);
 
   // Sleepy: Rising translucent Zzz sprites near top-right temple
   const zzzTex = createZzzTexture();
@@ -501,7 +513,7 @@ export function buildSpaScene(
     zzzSprites.push(sp);
   }
   sleepyGroup.visible = false;
-  headGroup.add(sleepyGroup);
+  realisticGroup.add(sleepyGroup);
 
   // Surprised: Dewy Aqua Shimmer Ring expanding gently
   const surprisedRingMat = new THREE.MeshBasicMaterial({
@@ -517,7 +529,7 @@ export function buildSpaScene(
   );
   surprisedRing.position.set(0, 0.18, 0.34);
   surprisedRing.visible = false;
-  headGroup.add(surprisedRing);
+  realisticGroup.add(surprisedRing);
 
   // Sad: Glossy 3D teardrop gliding softly down from left lash line (UV 0.415, 0.585)
   const tearMat = new THREE.MeshPhysicalMaterial({
@@ -532,7 +544,7 @@ export function buildSpaScene(
   const tearStart = uvToLocal(0.415, 0.582, 0.04);
   tearDrop.position.copy(tearStart);
   tearDrop.visible = false;
-  headGroup.add(tearDrop);
+  realisticGroup.add(tearDrop);
 
   // ================= 5. EQUIPPED 3D HEAD ACCESSORIES =================
   const accGroups: Record<string, THREE.Group> = {};
@@ -556,7 +568,7 @@ export function buildSpaScene(
   accFlower.position.copy(uvToLocal(0.65, 0.705, 0.08));
   accFlower.rotation.set(-0.18, 0.25, -0.2);
   accFlower.visible = false;
-  headGroup.add(accFlower);
+  realisticGroup.add(accFlower);
   accGroups['acc_flower'] = accFlower;
 
   // Băng Đô Tai Thỏ 3D — curved cleanly across crown (UV center 0.50, 0.77)
@@ -589,7 +601,7 @@ export function buildSpaScene(
     accBunny.add(earOuter, earIn);
   });
   accBunny.visible = false;
-  headGroup.add(accBunny);
+  realisticGroup.add(accBunny);
   accGroups['acc_bunny'] = accBunny;
 
   // Tai Nghe Studio 3D — framing ears cleanly at UV (0.31 / 0.69, 0.56)
@@ -620,7 +632,7 @@ export function buildSpaScene(
     accPhones.add(cup, ring);
   });
   accPhones.visible = false;
-  headGroup.add(accPhones);
+  realisticGroup.add(accPhones);
   accGroups['acc_phones'] = accPhones;
 
   // Vương Miện Vàng 3D — perched gracefully on top crown (UV 0.50, 0.83)
@@ -651,7 +663,7 @@ export function buildSpaScene(
   accCrown.position.copy(uvToLocal(0.5, 0.83, 0.16));
   accCrown.rotation.x = -0.14;
   accCrown.visible = false;
-  headGroup.add(accCrown);
+  realisticGroup.add(accCrown);
   accGroups['acc_crown'] = accCrown;
 
   // ================= 6. INTERACTIVE 3D BLEMISH / PORE SPOTS =================
@@ -679,12 +691,17 @@ export function buildSpaScene(
     mesh.scale.set(1.0, 1.0, 0.45);
     mesh.position.copy(uvToLocal(u, v, 0.018));
     mesh.userData.blemishId = id;
-    headGroup.add(mesh);
+    realisticGroup.add(mesh);
     return { id, mesh, baseScale, cleared: false, clearAnim: 0 };
   });
 
   // ================= 7. LIVE INTERACTIVE SKINCARE CANVAS PAINTING =================
-  const paintStroke = (uv: THREE.Vector2, tool: ToolId) => {
+  const paintStroke = (uv: THREE.Vector2 | undefined, tool: ToolId) => {
+    if (currentStyle === 'voxel') {
+      voxelRig.paintStroke(tool);
+      return;
+    }
+    if (!uv) return;
     const px = uv.x * PAINT_RES;
     const py = (1 - uv.y) * PAINT_RES;
     // Clamp gently to facial zone so players don't paint over the wooden frame
@@ -775,11 +792,13 @@ export function buildSpaScene(
     paintCtx.clearRect(0, 0, PAINT_RES, PAINT_RES);
     paintTex.needsUpdate = true;
     paintMat.opacity = 0.96;
+    voxelRig.clearSkincareLayer();
   };
 
   const fadeOverlaysForFinish = () => {
     // Keep soft rosy glow but fade heavy foam/mask residues so Before/After looks radiant!
     paintMat.opacity = 0.28;
+    voxelRig.fadeOverlaysForFinish();
   };
 
   // ================= 8. MOOD, CHARACTER & LIGHTING SETTERS =================
@@ -789,6 +808,7 @@ export function buildSpaScene(
   const setMoodVisual = (mood: MoodId, glowFactor: number) => {
     currentMood = mood;
     currentGlow = glowFactor;
+    voxelRig.setMoodVisual(mood, glowFactor);
 
     loveHeartsGroup.visible = mood === 'love';
     sleepyGroup.visible = mood === 'sleepy';
@@ -823,6 +843,7 @@ export function buildSpaScene(
   };
 
   const setCharacter = (char: CharacterData, onLoaded?: () => void) => {
+    voxelRig.setCharacter(char);
     const token = ++activePortraitToken;
     portraitMat.color.set(char.portraitTint || '#ffffff');
 
@@ -854,10 +875,17 @@ export function buildSpaScene(
     );
   };
 
+  const setCharacterStyle = (style: CharacterStyle) => {
+    currentStyle = style;
+    realisticGroup.visible = style === 'realistic';
+    voxelRig.group.visible = style === 'voxel';
+  };
+
   const setEquipped = (head: string | null, decor: string[]) => {
     Object.keys(accGroups).forEach((key) => {
       accGroups[key].visible = key === head;
     });
+    voxelRig.setEquipped(head);
     decorLightsGroup.visible = decor.includes('dec_lights');
     decorCandlesGroup.visible = decor.includes('dec_candle');
     decorPlantGroup.visible = decor.includes('dec_plant');
@@ -930,6 +958,8 @@ export function buildSpaScene(
         0.18 + currentGlow * 0.22 + Math.sin(time * 2.2) * 0.03
       );
     }
+
+    voxelRig.update(time);
   };
 
   const resetBlemishes = () => {
@@ -939,8 +969,12 @@ export function buildSpaScene(
       spot.mesh.visible = true;
       spot.mesh.scale.set(1.0, 1.0, 0.45);
     });
+    voxelRig.resetBlemishes();
     clearSkincareLayer();
   };
+
+  const getHitMesh = () => (currentStyle === 'voxel' ? voxelRig.hitMesh : faceHitMesh);
+  const getBlemishes = () => (currentStyle === 'voxel' ? voxelRig.blemishes : blemishes);
 
   const dispose = () => {
     portraitCache.forEach((tex) => tex.dispose());
@@ -952,6 +986,7 @@ export function buildSpaScene(
     portraitGeo.dispose();
     paintGeo.dispose();
     heartGeo.dispose();
+    voxelRig.dispose();
   };
 
   setMoodVisual('idle', 0);
@@ -959,9 +994,7 @@ export function buildSpaScene(
   return {
     root,
     headGroup,
-    faceHitMesh,
     wallMat,
-    blemishes,
     candleLight,
     candleFlames,
     fairyBulbs,
@@ -969,6 +1002,9 @@ export function buildSpaScene(
     decorCandlesGroup,
     decorPlantGroup,
     accGroups,
+    getHitMesh,
+    getBlemishes,
+    setCharacterStyle,
     setMoodVisual,
     setCharacter,
     setEquipped,

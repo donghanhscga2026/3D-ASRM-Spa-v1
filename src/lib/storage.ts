@@ -18,6 +18,7 @@ export const DEFAULT_STATE: GameState = {
   sessionsCompleted: 0,
   unlockedChars: ['mai', 'minhanh'],
   selectedChar: 'mai',
+  characterStyle: 'realistic',
   ownedItems: [],
   equipped: {
     head: null,
@@ -52,6 +53,7 @@ export function loadState(): GameState {
       unlockedChars: Array.isArray(parsed.unlockedChars)
         ? parsed.unlockedChars
         : base.unlockedChars,
+      characterStyle: parsed.characterStyle === 'voxel' ? 'voxel' : 'realistic',
       ownedItems: Array.isArray(parsed.ownedItems) ? parsed.ownedItems : base.ownedItems,
       equipped: {
         head: parsed.equipped?.head ?? null,

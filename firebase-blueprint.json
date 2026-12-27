@@ -1,0 +1,149 @@
+{
+  "entities": {
+    "PlayerSave": {
+      "title": "PlayerSave",
+      "description": "Cloud-synced player progress, unlocked characters, style preference, equipped items, daily check-in, and quest counters for ASMR Spa 3D.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this save document.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "coins": {
+          "type": "integer",
+          "description": "Current player coin balance."
+        },
+        "exp": {
+          "type": "integer",
+          "description": "Experience points within the current level."
+        },
+        "level": {
+          "type": "integer",
+          "description": "Current player level."
+        },
+        "totalTingles": {
+          "type": "integer",
+          "description": "Cumulative ASMR tingle score."
+        },
+        "sessionsCompleted": {
+          "type": "integer",
+          "description": "Total completed spa sessions."
+        },
+        "unlockedChars": {
+          "type": "array",
+          "description": "IDs of unlocked characters (bounded to max 30 entries)."
+        },
+        "selectedChar": {
+          "type": "string",
+          "description": "Currently selected character ID.",
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "characterStyle": {
+          "type": "string",
+          "description": "Active character art style.",
+          "enum": ["realistic", "voxel"],
+          "maxLength": 20
+        },
+        "ownedItems": {
+          "type": "array",
+          "description": "IDs of purchased shop items (bounded to max 40 entries)."
+        },
+        "equippedHead": {
+          "type": "string",
+          "description": "Equipped head accessory ID or empty string.",
+          "maxLength": 40
+        },
+        "equippedDecor": {
+          "type": "array",
+          "description": "Equipped decor item IDs (bounded to max 20 entries)."
+        },
+        "equippedSkin": {
+          "type": "string",
+          "description": "Equipped particle skin ID or empty string.",
+          "maxLength": 40
+        },
+        "lighting": {
+          "type": "string",
+          "description": "Selected spa lighting preset.",
+          "enum": ["dawn", "sunset", "lavender"],
+          "maxLength": 20
+        },
+        "bestStars": {
+          "type": "integer",
+          "description": "Highest star rating earned (0..3)."
+        },
+        "dailyDay": {
+          "type": "integer",
+          "description": "Current daily check-in streak day (1..5)."
+        },
+        "dailyClaimed": {
+          "type": "boolean",
+          "description": "Whether today's daily reward has been claimed."
+        },
+        "lastDailyDate": {
+          "type": "string",
+          "description": "ISO date string YYYY-MM-DD or empty string.",
+          "maxLength": 20
+        },
+        "questSessions": {
+          "type": "integer",
+          "description": "Quest progress counter for completed sessions."
+        },
+        "questTouches": {
+          "type": "integer",
+          "description": "Quest progress counter for stroke interactions."
+        },
+        "questClaimed": {
+          "type": "array",
+          "description": "Fixed-length 3 boolean array indicating claimed quests."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the save document was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the save document was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "coins",
+        "exp",
+        "level",
+        "totalTingles",
+        "sessionsCompleted",
+        "unlockedChars",
+        "selectedChar",
+        "characterStyle",
+        "ownedItems",
+        "equippedHead",
+        "equippedDecor",
+        "equippedSkin",
+        "lighting",
+        "bestStars",
+        "dailyDay",
+        "dailyClaimed",
+        "lastDailyDate",
+        "questSessions",
+        "questTouches",
+        "questClaimed",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/playerSaves/{userId}": {
+      "schema": {
+        "$ref": "#/entities/PlayerSave"
+      },
+      "description": "Stores one private, owner-only save document per authenticated player."
+    }
+  }
+}

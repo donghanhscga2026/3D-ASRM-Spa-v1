@@ -1,13 +1,14 @@
 import React from 'react';
 import { ArrowLeft, Lock, Play, Check } from 'lucide-react';
 import { CHARACTERS } from '../data/gameData';
-import { GameState, ScreenId } from '../types/game';
+import { CharacterStyle, GameState, ScreenId } from '../types/game';
 import { CharacterAvatar } from './CharacterAvatar';
 
 interface CharsScreenProps {
   state: GameState;
   onSelectChar: (id: string) => void;
   onUnlockChar: (id: string) => void;
+  onChangeStyle: (style: CharacterStyle) => void;
   onStartGame: () => void;
   onNavigate: (screen: ScreenId) => void;
 }
@@ -16,22 +17,49 @@ export const CharsScreen: React.FC<CharsScreenProps> = ({
   state,
   onSelectChar,
   onUnlockChar,
+  onChangeStyle,
   onStartGame,
   onNavigate,
 }) => {
   return (
     <section className="animate-screen-reveal relative z-10 flex-1 overflow-y-auto px-4 py-6 md:px-8 flex flex-col items-center justify-center">
       <div className="w-full max-w-[1040px]">
-        <div className="text-center mb-5">
+        <div className="text-center mb-4">
           <h2
             className="text-3xl font-bold text-violet-950 mb-1"
             style={{ fontFamily: 'var(--font-display)' }}
           >
             Chọn nhân vật
           </h2>
-          <p className="text-sm text-slate-600">
-            10 nhân vật nữ đặc sắc · Dùng Xu để mở khóa thêm nhân vật mới
+          <p className="text-sm text-slate-600 mb-3">
+            2 bộ phong cách · 10 nhân vật nữ đặc sắc · Dùng Xu để mở khóa thêm nhân vật mới
           </p>
+
+          {/* Character Style Toggle */}
+          <div className="inline-flex items-center rounded-full bg-white/90 border border-purple-200/80 p-1 shadow-sm">
+            <button
+              type="button"
+              onClick={() => onChangeStyle('realistic')}
+              className={`rounded-full px-4 py-1.5 text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                state.characterStyle === 'realistic'
+                  ? 'bg-gradient-to-r from-pink-500 to-violet-500 text-white shadow-sm'
+                  : 'text-slate-600 hover:text-violet-900'
+              }`}
+            >
+              Chân dung thật
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeStyle('voxel')}
+              className={`rounded-full px-4 py-1.5 text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                state.characterStyle === 'voxel'
+                  ? 'bg-gradient-to-r from-emerald-500 to-cyan-500 text-white shadow-sm'
+                  : 'text-slate-600 hover:text-violet-900'
+              }`}
+            >
+              Hoạt hình 3D Pixel
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 mb-6">
@@ -75,11 +103,11 @@ export const CharsScreen: React.FC<CharsScreenProps> = ({
 
                 {/* Avatar */}
                 <div
-                  className={`h-[76px] w-[76px] rounded-full overflow-hidden border-2 border-white shadow-sm mb-2 ${
-                    !unlocked ? 'grayscale-[0.55] brightness-95' : ''
-                  }`}
+                  className={`h-[76px] w-[76px] overflow-hidden border-2 border-white shadow-sm mb-2 ${
+                    state.characterStyle === 'voxel' ? 'rounded-2xl' : 'rounded-full'
+                  } ${!unlocked ? 'grayscale-[0.55] brightness-95' : ''}`}
                 >
-                  <CharacterAvatar character={char} />
+                  <CharacterAvatar character={char} style={state.characterStyle} />
                 </div>
 
                 <div className="text-[13px] font-extrabold text-violet-950 tracking-wide">

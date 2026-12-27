@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { RotateCcw, ShoppingBag, Star } from 'lucide-react';
-import { CharacterData, SessionReward } from '../types/game';
+import { CharacterData, CharacterStyle, SessionReward } from '../types/game';
 import { CharacterAvatar } from './CharacterAvatar';
 
 interface GlowUpModalProps {
   character: CharacterData;
+  characterStyle?: CharacterStyle;
   reward: SessionReward;
   playerLevel: number;
   beforeSnapshot: string | null;
@@ -15,6 +16,7 @@ interface GlowUpModalProps {
 
 export const GlowUpModal: React.FC<GlowUpModalProps> = ({
   character,
+  characterStyle = 'realistic',
   reward,
   playerLevel,
   beforeSnapshot,
@@ -76,13 +78,13 @@ export const GlowUpModal: React.FC<GlowUpModalProps> = ({
             <div className="flex h-full w-full items-center justify-center gap-6 px-6">
               <div className="flex flex-col items-center">
                 <div className="h-24 w-24 rounded-full overflow-hidden border-2 border-white shadow-sm opacity-75 grayscale-[0.25]">
-                  <CharacterAvatar character={character} />
+                  <CharacterAvatar character={character} style={characterStyle} />
                 </div>
                 <span className="mt-1.5 text-[11px] font-bold text-slate-500">Trước</span>
               </div>
               <div className="flex flex-col items-center">
                 <div className="h-24 w-24 rounded-full overflow-hidden border-2 border-pink-400 shadow-md">
-                  <CharacterAvatar character={character} />
+                  <CharacterAvatar character={character} style={characterStyle} />
                 </div>
                 <span className="mt-1.5 text-[11px] font-bold text-pink-600">Sau Glow-Up</span>
               </div>
