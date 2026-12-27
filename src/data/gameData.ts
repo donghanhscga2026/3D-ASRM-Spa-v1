@@ -34,6 +34,8 @@ export const CHARACTERS: CharacterData[] = [
     price: 0,
     portraitUrl: '/src/assets/images/char_mai_portrait_1798383894036.jpg',
     portraitTint: '#ffffff',
+    pixarPortraitUrl: '/src/assets/images/pixar_mai_portrait_1798388492186.jpg',
+    pixarPortraitTint: '#ffffff',
   },
   {
     id: 'minhanh',
@@ -58,6 +60,8 @@ export const CHARACTERS: CharacterData[] = [
     price: 0,
     portraitUrl: '/src/assets/images/char_minhanh_portrait_1798383890442.jpg',
     portraitTint: '#ffffff',
+    pixarPortraitUrl: '/src/assets/images/pixar_minhanh_portrait_1798388492365.jpg',
+    pixarPortraitTint: '#ffffff',
   },
   {
     id: 'linh',
@@ -82,6 +86,8 @@ export const CHARACTERS: CharacterData[] = [
     price: 120,
     portraitUrl: '/src/assets/images/char_linh_portrait_1798383894951.jpg',
     portraitTint: '#ffffff',
+    pixarPortraitUrl: '/src/assets/images/pixar_linh_portrait_1798388489755.jpg',
+    pixarPortraitTint: '#ffffff',
   },
   {
     id: 'char4',
@@ -106,6 +112,8 @@ export const CHARACTERS: CharacterData[] = [
     price: 150,
     portraitUrl: '/src/assets/images/char_trang_portrait_1798383893377.jpg',
     portraitTint: '#ffffff',
+    pixarPortraitUrl: '/src/assets/images/pixar_trang_portrait_1798388491094.jpg',
+    pixarPortraitTint: '#ffffff',
   },
   {
     id: 'vy',
@@ -130,6 +138,8 @@ export const CHARACTERS: CharacterData[] = [
     price: 180,
     portraitUrl: '/src/assets/images/char_vy_portrait_1798383892138.jpg',
     portraitTint: '#ffffff',
+    pixarPortraitUrl: '/src/assets/images/pixar_vy_portrait_1798388489739.jpg',
+    pixarPortraitTint: '#ffffff',
   },
   {
     id: 'ngoc',
@@ -154,6 +164,8 @@ export const CHARACTERS: CharacterData[] = [
     price: 220,
     portraitUrl: '/src/assets/images/char_ngoc_portrait_1798383890380.jpg',
     portraitTint: '#ffffff',
+    pixarPortraitUrl: '/src/assets/images/pixar_ngoc_portrait_1798388499272.jpg',
+    pixarPortraitTint: '#ffffff',
   },
   {
     id: 'ha',
@@ -179,6 +191,9 @@ export const CHARACTERS: CharacterData[] = [
     portraitUrl: '/src/assets/images/char_minhanh_portrait_1798383890442.jpg',
     portraitTint: '#ffe8ee',
     portraitCssFilter: 'hue-rotate(-8deg) saturate(1.06)',
+    pixarPortraitUrl: '/src/assets/images/pixar_minhanh_portrait_1798388492365.jpg',
+    pixarPortraitTint: '#ffe8ee',
+    pixarPortraitCssFilter: 'hue-rotate(-14deg) saturate(1.08)',
   },
   {
     id: 'phuong',
@@ -204,6 +219,9 @@ export const CHARACTERS: CharacterData[] = [
     portraitUrl: '/src/assets/images/char_trang_portrait_1798383893377.jpg',
     portraitTint: '#fff2e4',
     portraitCssFilter: 'sepia(0.08) saturate(1.1)',
+    pixarPortraitUrl: '/src/assets/images/pixar_trang_portrait_1798388491094.jpg',
+    pixarPortraitTint: '#fff0de',
+    pixarPortraitCssFilter: 'sepia(0.1) saturate(1.12)',
   },
   {
     id: 'chi',
@@ -229,6 +247,9 @@ export const CHARACTERS: CharacterData[] = [
     portraitUrl: '/src/assets/images/char_linh_portrait_1798383894951.jpg',
     portraitTint: '#f2f0fa',
     portraitCssFilter: 'contrast(1.04) saturate(0.92)',
+    pixarPortraitUrl: '/src/assets/images/pixar_linh_portrait_1798388489755.jpg',
+    pixarPortraitTint: '#eeeefa',
+    pixarPortraitCssFilter: 'contrast(1.04) saturate(0.9)',
   },
   {
     id: 'an',
@@ -254,6 +275,9 @@ export const CHARACTERS: CharacterData[] = [
     portraitUrl: '/src/assets/images/char_vy_portrait_1798383892138.jpg',
     portraitTint: '#f2eaff',
     portraitCssFilter: 'hue-rotate(10deg) saturate(1.1) brightness(1.02)',
+    pixarPortraitUrl: '/src/assets/images/pixar_vy_portrait_1798388489739.jpg',
+    pixarPortraitTint: '#efe5ff',
+    pixarPortraitCssFilter: 'hue-rotate(18deg) saturate(1.14) brightness(1.03)',
   },
 ];
 

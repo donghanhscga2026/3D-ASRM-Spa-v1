@@ -23,7 +23,7 @@ export type ShopCategory = 'head' | 'decor' | 'skin';
 
 export type HairStyle = 'soft' | 'bob' | 'side' | 'wave' | 'twin';
 
-export type CharacterStyle = 'realistic' | 'voxel';
+export type CharacterStyle = 'realistic' | 'anime2d' | 'pixar3d';
 
 export type LightingPresetId = 'dawn' | 'sunset' | 'lavender';
 
@@ -65,6 +65,9 @@ export interface CharacterData {
   portraitUrl: string;
   portraitTint?: string;
   portraitCssFilter?: string;
+  pixarPortraitUrl: string;
+  pixarPortraitTint?: string;
+  pixarPortraitCssFilter?: string;
 }
 
 export interface ShopItem {

@@ -66,7 +66,10 @@ function stateToPayload(uid: string, state: GameState, includeCreatedAt: boolean
     sessionsCompleted: clampInt(state.sessionsCompleted, 0, 100000),
     unlockedChars: sanitizeStringList(state.unlockedChars, 30),
     selectedChar: sanitizeId(state.selectedChar, 'mai'),
-    characterStyle: state.characterStyle === 'voxel' ? 'voxel' : 'realistic',
+    characterStyle:
+      state.characterStyle === 'anime2d' || state.characterStyle === 'pixar3d'
+        ? state.characterStyle
+        : 'realistic',
     ownedItems: sanitizeStringList(state.ownedItems, 40),
     equippedHead: state.equipped.head ? sanitizeId(state.equipped.head, '') : '',
     equippedDecor: sanitizeStringList(state.equipped.decor, 20),
@@ -98,6 +101,7 @@ function stateToPayload(uid: string, state: GameState, includeCreatedAt: boolean
 
 function docToGameState(data: Record<string, unknown>): GameState {
   const claimedRaw = Array.isArray(data.questClaimed) ? data.questClaimed : [];
+  const rawStyle = data.characterStyle;
   return {
     coins: typeof data.coins === 'number' ? data.coins : DEFAULT_STATE.coins,
     exp: typeof data.exp === 'number' ? data.exp : DEFAULT_STATE.exp,
@@ -113,7 +117,12 @@ function docToGameState(data: Record<string, unknown>): GameState {
       : DEFAULT_STATE.unlockedChars,
     selectedChar:
       typeof data.selectedChar === 'string' ? data.selectedChar : DEFAULT_STATE.selectedChar,
-    characterStyle: data.characterStyle === 'voxel' ? 'voxel' : 'realistic',
+    characterStyle:
+      rawStyle === 'anime2d'
+        ? 'anime2d'
+        : rawStyle === 'pixar3d' || rawStyle === 'voxel'
+          ? 'pixar3d'
+          : 'realistic',
     ownedItems: Array.isArray(data.ownedItems)
       ? (data.ownedItems as string[])
       : DEFAULT_STATE.ownedItems,

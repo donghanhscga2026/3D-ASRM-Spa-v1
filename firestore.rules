@@ -49,7 +49,7 @@ service cloud.firestore {
         && isValidBoundedStringList(data.unlockedChars, 30)
         && data.selectedChar is string && data.selectedChar.size() >= 1 && data.selectedChar.size() <= 40
         && data.selectedChar.matches('^[a-zA-Z0-9_\\-]+$')
-        && data.characterStyle is string && data.characterStyle in ['realistic', 'voxel']
+        && data.characterStyle is string && data.characterStyle in ['realistic', 'anime2d', 'pixar3d']
         && isValidBoundedStringList(data.ownedItems, 40)
         && data.equippedHead is string && data.equippedHead.size() <= 40
         && isValidBoundedStringList(data.equippedDecor, 20)

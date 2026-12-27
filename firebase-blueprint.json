@@ -44,7 +44,7 @@
         "characterStyle": {
           "type": "string",
           "description": "Active character art style.",
-          "enum": ["realistic", "voxel"],
+          "enum": ["realistic", "anime2d", "pixar3d"],
           "maxLength": 20
         },
         "ownedItems": {

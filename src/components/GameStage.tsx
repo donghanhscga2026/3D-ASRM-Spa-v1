@@ -1338,12 +1338,13 @@ export const GameStage: React.FC<GameStageProps> = ({
                   })}
                 </div>
 
-                {/* Character Style Switcher */}
+                {/* Character Style Switcher (3 Styles) */}
                 <div className="flex items-center gap-1 overflow-x-auto">
                   {(
                     [
-                      { id: 'realistic', label: 'Chân dung' },
-                      { id: 'voxel', label: '3D Pixel' },
+                      { id: 'realistic', label: 'Người thật' },
+                      { id: 'anime2d', label: '2D Nhật' },
+                      { id: 'pixar3d', label: '3D Pixar' },
                     ] as const
                   ).map((st) => (
                     <button

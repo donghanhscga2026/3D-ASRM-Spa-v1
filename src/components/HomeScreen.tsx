@@ -52,7 +52,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <div className="mb-7 flex items-center gap-3.5 py-3 border-y border-purple-100/90">
               <div
                 className={`h-12 w-12 shrink-0 overflow-hidden border-2 border-white shadow-sm ${
-                  state.characterStyle === 'voxel' ? 'rounded-xl' : 'rounded-full'
+                  state.characterStyle === 'realistic' ? 'rounded-full' : 'rounded-xl'
                 }`}
               >
                 <CharacterAvatar character={selectedChar} style={state.characterStyle} />

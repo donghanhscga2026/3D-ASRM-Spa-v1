@@ -53,7 +53,12 @@ export function loadState(): GameState {
       unlockedChars: Array.isArray(parsed.unlockedChars)
         ? parsed.unlockedChars
         : base.unlockedChars,
-      characterStyle: parsed.characterStyle === 'voxel' ? 'voxel' : 'realistic',
+      characterStyle:
+        parsed.characterStyle === 'anime2d'
+          ? 'anime2d'
+          : parsed.characterStyle === 'pixar3d' || (parsed.characterStyle as string) === 'voxel'
+            ? 'pixar3d'
+            : 'realistic',
       ownedItems: Array.isArray(parsed.ownedItems) ? parsed.ownedItems : base.ownedItems,
       equipped: {
         head: parsed.equipped?.head ?? null,

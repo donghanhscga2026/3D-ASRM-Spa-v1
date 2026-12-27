@@ -32,32 +32,43 @@ export const CharsScreen: React.FC<CharsScreenProps> = ({
             Chọn nhân vật
           </h2>
           <p className="text-sm text-slate-600 mb-3">
-            2 bộ phong cách · 10 nhân vật nữ đặc sắc · Dùng Xu để mở khóa thêm nhân vật mới
+            3 bộ phong cách · 10 nhân vật nữ đặc sắc · Biểu cảm linh hoạt theo tác động Spa
           </p>
 
-          {/* Character Style Toggle */}
-          <div className="inline-flex items-center rounded-full bg-white/90 border border-purple-200/80 p-1 shadow-sm">
+          {/* Character Style Toggle (3 Styles) */}
+          <div className="inline-flex flex-wrap items-center justify-center gap-1 rounded-full bg-white/90 border border-purple-200/80 p-1 shadow-sm">
             <button
               type="button"
               onClick={() => onChangeStyle('realistic')}
-              className={`rounded-full px-4 py-1.5 text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+              className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                 state.characterStyle === 'realistic'
                   ? 'bg-gradient-to-r from-pink-500 to-violet-500 text-white shadow-sm'
                   : 'text-slate-600 hover:text-violet-900'
               }`}
             >
-              Chân dung thật
+              Chân dung người thật
             </button>
             <button
               type="button"
-              onClick={() => onChangeStyle('voxel')}
-              className={`rounded-full px-4 py-1.5 text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                state.characterStyle === 'voxel'
-                  ? 'bg-gradient-to-r from-emerald-500 to-cyan-500 text-white shadow-sm'
+              onClick={() => onChangeStyle('anime2d')}
+              className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                state.characterStyle === 'anime2d'
+                  ? 'bg-gradient-to-r from-rose-400 to-fuchsia-500 text-white shadow-sm'
                   : 'text-slate-600 hover:text-violet-900'
               }`}
             >
-              Hoạt hình 3D Pixel
+              Hoạt hình 2D Nhật
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeStyle('pixar3d')}
+              className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                state.characterStyle === 'pixar3d'
+                  ? 'bg-gradient-to-r from-sky-500 to-indigo-500 text-white shadow-sm'
+                  : 'text-slate-600 hover:text-violet-900'
+              }`}
+            >
+              Hoạt hình 3D Pixar
             </button>
           </div>
         </div>
@@ -104,7 +115,7 @@ export const CharsScreen: React.FC<CharsScreenProps> = ({
                 {/* Avatar */}
                 <div
                   className={`h-[76px] w-[76px] overflow-hidden border-2 border-white shadow-sm mb-2 ${
-                    state.characterStyle === 'voxel' ? 'rounded-2xl' : 'rounded-full'
+                    state.characterStyle === 'realistic' ? 'rounded-full' : 'rounded-2xl'
                   } ${!unlocked ? 'grayscale-[0.55] brightness-95' : ''}`}
                 >
                   <CharacterAvatar character={char} style={state.characterStyle} />

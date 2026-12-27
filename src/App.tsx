@@ -193,11 +193,12 @@ export default function App() {
     (style: CharacterStyle) => {
       audioEngine.playChime('click');
       setState((prev) => ({ ...prev, characterStyle: style }));
-      showToast(
-        style === 'voxel'
-          ? 'Đã chuyển sang bộ Hoạt hình 3D Pixel!'
-          : 'Đã chuyển sang bộ Chân dung thật!'
-      );
+      const labels: Record<CharacterStyle, string> = {
+        realistic: 'Đã chuyển sang Chân dung người thật!',
+        anime2d: 'Đã chuyển sang Hoạt hình 2D kiểu Nhật Bản!',
+        pixar3d: 'Đã chuyển sang Hoạt hình 3D Pixar!',
+      };
+      showToast(labels[style]);
     },
     [showToast]
   );

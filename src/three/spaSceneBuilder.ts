@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { CharacterData, CharacterStyle, LightingPreset, MoodId, ToolId } from '../types/game';
 import { ProceduralTextureSet } from './proceduralTextures';
-import { buildVoxelCharacter } from './voxelCharacterBuilder';
+import { buildAnime2DCharacter } from './anime2dCharacterBuilder';
+import { buildPixar3DCharacter } from './pixar3dCharacterBuilder';
 
 export interface BlemishSpot {
   id: number;
@@ -362,10 +363,16 @@ export function buildSpaScene(
   const realisticGroup = new THREE.Group();
   headGroup.add(realisticGroup);
 
-  // Sibling 3D Pixel / Voxel Cartoon character rig
-  const voxelRig = buildVoxelCharacter();
-  voxelRig.group.visible = false;
-  headGroup.add(voxelRig.group);
+  // Sibling Hoạt hình 2D kiểu Nhật Bản rig
+  const animeRig = buildAnime2DCharacter(woodMat);
+  animeRig.group.visible = false;
+  headGroup.add(animeRig.group);
+
+  // Sibling Hoạt hình 3D Pixar rig (CGI portrait relief + animated expressions)
+  const pixarRig = buildPixar3DCharacter(woodMat, maxAnisotropy);
+  pixarRig.group.visible = false;
+  headGroup.add(pixarRig.group);
+
   let currentStyle: CharacterStyle = 'realistic';
 
   // Soft wooden backing halo behind portrait for luxury mirror depth
@@ -546,6 +553,31 @@ export function buildSpaScene(
   tearDrop.visible = false;
   realisticGroup.add(tearDrop);
 
+  // Happy / Tickle: Soft floating golden sparkle stars near temples
+  const sparkleGroup = new THREE.Group();
+  const sparkleMat = new THREE.MeshBasicMaterial({
+    color: 0xfde047,
+    transparent: true,
+    opacity: 0.92,
+  });
+  const sparkleCoords: [number, number, number][] = [
+    [-1.02, 0.56, 0.28],
+    [1.04, 0.52, 0.28],
+    [-0.86, 0.98, 0.24],
+    [0.88, 0.96, 0.24],
+    [-1.12, 0.14, 0.26],
+    [1.12, 0.18, 0.26],
+  ];
+  const sparkleGeo = new THREE.OctahedronGeometry(0.065, 0);
+  sparkleCoords.forEach(([x, y, z], idx) => {
+    const sp = new THREE.Mesh(sparkleGeo, sparkleMat);
+    sp.position.set(x, y, z);
+    sp.scale.set(idx % 2 === 0 ? 1.0 : 0.72, idx % 2 === 0 ? 1.35 : 0.95, 0.45);
+    sparkleGroup.add(sp);
+  });
+  sparkleGroup.visible = false;
+  realisticGroup.add(sparkleGroup);
+
   // ================= 5. EQUIPPED 3D HEAD ACCESSORIES =================
   const accGroups: Record<string, THREE.Group> = {};
 
@@ -697,8 +729,12 @@ export function buildSpaScene(
 
   // ================= 7. LIVE INTERACTIVE SKINCARE CANVAS PAINTING =================
   const paintStroke = (uv: THREE.Vector2 | undefined, tool: ToolId) => {
-    if (currentStyle === 'voxel') {
-      voxelRig.paintStroke(tool);
+    if (currentStyle === 'anime2d') {
+      animeRig.paintStroke(uv, tool);
+      return;
+    }
+    if (currentStyle === 'pixar3d') {
+      pixarRig.paintStroke(uv, tool);
       return;
     }
     if (!uv) return;
@@ -792,13 +828,15 @@ export function buildSpaScene(
     paintCtx.clearRect(0, 0, PAINT_RES, PAINT_RES);
     paintTex.needsUpdate = true;
     paintMat.opacity = 0.96;
-    voxelRig.clearSkincareLayer();
+    animeRig.clearSkincareLayer();
+    pixarRig.clearSkincareLayer();
   };
 
   const fadeOverlaysForFinish = () => {
     // Keep soft rosy glow but fade heavy foam/mask residues so Before/After looks radiant!
     paintMat.opacity = 0.28;
-    voxelRig.fadeOverlaysForFinish();
+    animeRig.fadeOverlaysForFinish();
+    pixarRig.fadeOverlaysForFinish();
   };
 
   // ================= 8. MOOD, CHARACTER & LIGHTING SETTERS =================
@@ -808,12 +846,14 @@ export function buildSpaScene(
   const setMoodVisual = (mood: MoodId, glowFactor: number) => {
     currentMood = mood;
     currentGlow = glowFactor;
-    voxelRig.setMoodVisual(mood, glowFactor);
+    animeRig.setMoodVisual(mood, glowFactor);
+    pixarRig.setMoodVisual(mood, glowFactor);
 
     loveHeartsGroup.visible = mood === 'love';
     sleepyGroup.visible = mood === 'sleepy';
     surprisedRing.visible = mood === 'surprised';
     tearDrop.visible = mood === 'sad';
+    sparkleGroup.visible = mood === 'happy' || mood === 'tickle';
 
     if (mood === 'sleepy') {
       moodVeilMat.color.setHex(0xc4b5fd);
@@ -843,7 +883,8 @@ export function buildSpaScene(
   };
 
   const setCharacter = (char: CharacterData, onLoaded?: () => void) => {
-    voxelRig.setCharacter(char);
+    animeRig.setCharacter(char);
+    pixarRig.setCharacter(char);
     const token = ++activePortraitToken;
     portraitMat.color.set(char.portraitTint || '#ffffff');
 
@@ -878,14 +919,21 @@ export function buildSpaScene(
   const setCharacterStyle = (style: CharacterStyle) => {
     currentStyle = style;
     realisticGroup.visible = style === 'realistic';
-    voxelRig.group.visible = style === 'voxel';
+    animeRig.group.visible = style === 'anime2d';
+    pixarRig.group.visible = style === 'pixar3d';
+    if (style === 'anime2d') {
+      animeRig.setMoodVisual(currentMood, currentGlow);
+    } else if (style === 'pixar3d') {
+      pixarRig.setMoodVisual(currentMood, currentGlow);
+    }
   };
 
   const setEquipped = (head: string | null, decor: string[]) => {
     Object.keys(accGroups).forEach((key) => {
       accGroups[key].visible = key === head;
     });
-    voxelRig.setEquipped(head);
+    animeRig.setEquipped(head);
+    pixarRig.setEquipped(head);
     decorLightsGroup.visible = decor.includes('dec_lights');
     decorCandlesGroup.visible = decor.includes('dec_candle');
     decorPlantGroup.visible = decor.includes('dec_plant');
@@ -959,7 +1007,21 @@ export function buildSpaScene(
       );
     }
 
-    voxelRig.update(time);
+    // Happy / Tickle golden sparkle twinkle
+    if (sparkleGroup.visible) {
+      sparkleGroup.children.forEach((sp, idx) => {
+        const pulse = 0.72 + Math.abs(Math.sin(time * (currentMood === 'tickle' ? 7.5 : 3.8) + idx * 1.3)) * 0.6;
+        sp.scale.set(pulse * 0.85, pulse * 1.25, 0.45);
+        sp.position.y = sparkleCoords[idx][1] + Math.sin(time * 3.2 + idx) * 0.05;
+        sp.rotation.z = time * (idx % 2 === 0 ? 1.2 : -1.2);
+      });
+    }
+
+    if (currentStyle === 'anime2d') {
+      animeRig.update(time);
+    } else if (currentStyle === 'pixar3d') {
+      pixarRig.update(time);
+    }
   };
 
   const resetBlemishes = () => {
@@ -969,12 +1031,21 @@ export function buildSpaScene(
       spot.mesh.visible = true;
       spot.mesh.scale.set(1.0, 1.0, 0.45);
     });
-    voxelRig.resetBlemishes();
+    animeRig.resetBlemishes();
+    pixarRig.resetBlemishes();
     clearSkincareLayer();
   };
 
-  const getHitMesh = () => (currentStyle === 'voxel' ? voxelRig.hitMesh : faceHitMesh);
-  const getBlemishes = () => (currentStyle === 'voxel' ? voxelRig.blemishes : blemishes);
+  const getHitMesh = () => {
+    if (currentStyle === 'anime2d') return animeRig.hitMesh;
+    if (currentStyle === 'pixar3d') return pixarRig.hitMesh;
+    return faceHitMesh;
+  };
+  const getBlemishes = () => {
+    if (currentStyle === 'anime2d') return animeRig.blemishes;
+    if (currentStyle === 'pixar3d') return pixarRig.blemishes;
+    return blemishes;
+  };
 
   const dispose = () => {
     portraitCache.forEach((tex) => tex.dispose());
@@ -986,7 +1057,9 @@ export function buildSpaScene(
     portraitGeo.dispose();
     paintGeo.dispose();
     heartGeo.dispose();
-    voxelRig.dispose();
+    sparkleGeo.dispose();
+    animeRig.dispose();
+    pixarRig.dispose();
   };
 
   setMoodVisual('idle', 0);
