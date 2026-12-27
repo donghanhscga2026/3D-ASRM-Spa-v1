@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  signInAnonymously,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -108,6 +109,7 @@ export default function App() {
   const [isCloudBusy, setIsCloudBusy] = useState(false);
   const stateRef = useRef(state);
   const userRef = useRef<User | null>(null);
+  const anonSignInPromiseRef = useRef<Promise<User> | null>(null);
   const pendingTouchesRef = useRef(0);
   const touchesFlushTimerRef = useRef<number | null>(null);
   const saveUnsubRef = useRef<(() => void) | null>(null);
@@ -190,9 +192,13 @@ export default function App() {
 
       setIsCloudBusy(true);
       try {
-        // Ensure a remote doc exists atomically WITHOUT overwriting any existing cloud doc
+        // Preserve chosen guest name or existing server name cleanly
+        const localPreferredName =
+          stateRef.current.displayName && stateRef.current.displayName !== 'Khách Spa'
+            ? stateRef.current.displayName.trim().slice(0, 32)
+            : '';
         const seedName =
-          nextUser.displayName || stateRef.current.displayName || 'Người chơi Spa';
+          localPreferredName || nextUser.displayName || 'Khách Spa';
         const seedState: GameState = { ...stateRef.current, displayName: seedName };
         const authoritative = await ensureCloudSaveExists(nextUser.uid, seedState);
         setState(authoritative);
@@ -209,18 +215,22 @@ export default function App() {
           setTransactions(list);
         });
 
-        // Update displayName only if missing on server and provided by Google profile
-        if (
-          (!authoritative.displayName || authoritative.displayName === 'Khách Spa') &&
-          nextUser.displayName
-        ) {
-          void updateCloudPreferences(nextUser.uid, { displayName: nextUser.displayName });
+        // Update displayName only if missing/default on server and we have a better name
+        const authName = authoritative.displayName?.trim() || '';
+        const isDefaultAuthName =
+          !authName || authName === 'Khách Spa' || authName === 'Người chơi Spa';
+        const betterName =
+          (nextUser.isAnonymous ? localPreferredName : '') ||
+          nextUser.displayName ||
+          localPreferredName;
+        if (isDefaultAuthName && betterName) {
+          void updateCloudPreferences(nextUser.uid, { displayName: betterName });
         }
 
         void syncLeaderboardEntry(
           nextUser.uid,
           authoritative,
-          authoritative.displayName || nextUser.displayName || 'Người chơi Spa',
+          (!isDefaultAuthName ? authName : betterName) || 'Khách Spa',
           nextUser.photoURL || ''
         );
       } catch {
@@ -412,6 +422,62 @@ export default function App() {
     },
     [showToast]
   );
+
+  const ensureGuestSession = useCallback(async (requestedName: string) => {
+    const cleanName = (requestedName || stateRef.current.displayName || 'Khách Spa')
+      .trim()
+      .slice(0, 32) || 'Khách Spa';
+
+    // Persist chosen name locally BEFORE auth so migration seeds the exact chosen name
+    if (cleanName !== stateRef.current.displayName) {
+      setState((prev) => ({ ...prev, displayName: cleanName }));
+      stateRef.current = { ...stateRef.current, displayName: cleanName };
+      saveState(stateRef.current);
+    }
+
+    // Reuse existing authenticated session (Google, Email, OR persisted Anonymous uid!)
+    let activeUser = auth.currentUser || userRef.current;
+    if (!activeUser) {
+      if (!anonSignInPromiseRef.current) {
+        anonSignInPromiseRef.current = signInAnonymously(auth)
+          .then((cred) => cred.user)
+          .finally(() => {
+            anonSignInPromiseRef.current = null;
+          });
+      }
+      // Do NOT catch silently — let real Firebase error code/message surface to the player
+      activeUser = await anonSignInPromiseRef.current;
+    }
+
+    userRef.current = activeUser;
+    setUser(activeUser);
+
+    // Best-effort profile update so Firebase Auth stores the guest display name too
+    if (activeUser.isAnonymous && activeUser.displayName !== cleanName) {
+      void updateProfile(activeUser, { displayName: cleanName }).catch(() => {});
+    }
+
+    // Safely migrate/seed local guest progress into /playerSaves/{uid} without wiping existing server doc
+    const authoritative = await ensureCloudSaveExists(activeUser.uid, {
+      ...stateRef.current,
+      displayName: cleanName,
+    });
+    setState(authoritative);
+
+    if (
+      activeUser.isAnonymous &&
+      cleanName &&
+      authoritative.displayName !== cleanName
+    ) {
+      void updateCloudPreferences(activeUser.uid, { displayName: cleanName });
+    }
+
+    return {
+      uid: activeUser.uid,
+      displayName: cleanName,
+      photoUrl: activeUser.photoURL || '',
+    };
+  }, []);
 
   const handleSignOut = useCallback(async () => {
     setIsCloudBusy(true);
@@ -885,6 +951,7 @@ export default function App() {
           isMuted={isMuted}
           userDisplayName={displayNameForUI}
           userPhotoUrl={user?.photoURL || null}
+          isAnonymous={Boolean(user?.isAnonymous)}
           isCloudBusy={isCloudBusy}
           onNavigate={handleNavigate}
           onToggleMute={handleToggleMute}
@@ -955,8 +1022,11 @@ export default function App() {
           <MultiplayerScreen
             state={state}
             userUid={user?.uid || null}
-            userDisplayName={displayNameForUI || state.displayName || 'Người chơi Spa'}
+            userDisplayName={displayNameForUI || state.displayName || 'Khách Spa'}
             userPhotoUrl={user?.photoURL || null}
+            isAnonymous={Boolean(user?.isAnonymous)}
+            onEnsureGuestSession={ensureGuestSession}
+            onUpdateDisplayName={handleUpdateDisplayName}
             onRequestAuth={() => {
               setAuthError(null);
               setAccountOpen(true);
@@ -990,6 +1060,7 @@ export default function App() {
           userEmail={user?.email || null}
           userDisplayName={displayNameForUI}
           userPhotoUrl={user?.photoURL || null}
+          isAnonymous={Boolean(user?.isAnonymous)}
           isCloudBusy={isCloudBusy}
           transactions={transactions}
           authError={authError}

@@ -171,6 +171,18 @@ export async function updateMemberCharacter(
   });
 }
 
+export async function updateMemberDisplayName(
+  roomCode: string,
+  uid: string,
+  displayName: string
+): Promise<void> {
+  const clean = (displayName || 'Khách Spa').trim().slice(0, 28) || 'Khách Spa';
+  await updateDoc(doc(db, ROOMS_COL, roomCode, 'members', uid), {
+    displayName: clean,
+    lastHeartbeatMs: Date.now(),
+  });
+}
+
 export async function fillRoomWithBots(
   roomCode: string,
   currentMembers: RoomMember[]

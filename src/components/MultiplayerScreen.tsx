@@ -30,6 +30,7 @@ import {
   subscribeRoom,
   syncMemberProgress,
   triggerRematch,
+  updateMemberDisplayName,
 } from '../lib/multiplayerService';
 import { audioEngine } from '../lib/audioEngine';
 import {
@@ -50,6 +51,13 @@ interface MultiplayerScreenProps {
   userUid: string | null;
   userDisplayName: string | null;
   userPhotoUrl: string | null;
+  isAnonymous?: boolean;
+  onEnsureGuestSession: (displayName: string) => Promise<{
+    uid: string;
+    displayName: string;
+    photoUrl: string;
+  }>;
+  onUpdateDisplayName: (displayName: string) => void;
   onRequestAuth: () => void;
   onFinishMultiplayer: (
     matchId: string,
@@ -81,11 +89,19 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   userUid,
   userDisplayName,
   userPhotoUrl,
+  isAnonymous = false,
+  onEnsureGuestSession,
+  onUpdateDisplayName,
   onRequestAuth,
   onFinishMultiplayer,
   onNavigate,
 }) => {
   const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [guestNameInput, setGuestNameInput] = useState(
+    state.displayName && state.displayName !== 'Khách Spa'
+      ? state.displayName
+      : userDisplayName || ''
+  );
   const [roomCode, setRoomCode] = useState<string | null>(null);
   const [room, setRoom] = useState<RoomDoc | null>(null);
   const [members, setMembers] = useState<RoomMember[]>([]);
@@ -120,12 +136,32 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   const lastSyncRef = useRef(0);
   const seenEffectsRef = useRef<Set<string>>(new Set());
 
-  const myDisplayName = state.displayName || userDisplayName || 'Người chơi Spa';
+  const myDisplayName = (
+    state.displayName ||
+    userDisplayName ||
+    guestNameInput.trim() ||
+    'Khách Spa'
+  ).slice(0, 28);
   const isHost = Boolean(room && userUid && room.hostId === userUid);
   const myMember = useMemo(
     () => members.find((m) => m.memberId === userUid) || null,
     [members, userUid]
   );
+
+  // Keep local guest name input aligned when profile displayName changes elsewhere
+  useEffect(() => {
+    if (!roomCode && state.displayName && state.displayName !== 'Khách Spa') {
+      setGuestNameInput((prev) => (prev.trim() ? prev : state.displayName || ''));
+    }
+  }, [roomCode, state.displayName]);
+
+  // If player renames while inside a room, sync the new name to the room member doc immediately
+  useEffect(() => {
+    if (!roomCode || !userUid || !myMember) return;
+    const clean = myDisplayName.trim().slice(0, 28);
+    if (!clean || myMember.displayName === clean) return;
+    void updateMemberDisplayName(roomCode, userUid, clean).catch(() => {});
+  }, [roomCode, userUid, myMember, myDisplayName]);
 
   // Real-time Firestore subscription
   useEffect(() => {
@@ -266,21 +302,48 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     audioEngine.playChime(rank === 1 ? 'levelup' : 'complete');
   }, [room, userUid, rankedMembers, rewardedMatchKey, challengeDone, myScore, onFinishMultiplayer]);
 
+  const resolveActiveName = () => {
+    const raw =
+      guestNameInput.trim() ||
+      (state.displayName && state.displayName !== 'Khách Spa' ? state.displayName.trim() : '') ||
+      userDisplayName?.trim() ||
+      'Khách Spa';
+    return raw.slice(0, 28);
+  };
+
+  const formatRealError = (err: unknown, fallback: string): string => {
+    if (err && typeof err === 'object') {
+      const code = (err as { code?: unknown }).code;
+      const msg = (err as { message?: unknown }).message;
+      if (typeof code === 'string' && typeof msg === 'string') {
+        return `[${code}] ${msg}`;
+      }
+      if (typeof msg === 'string' && msg.trim()) {
+        return msg;
+      }
+    }
+    return fallback;
+  };
+
   const handleCreateRoom = async () => {
-    if (!userUid) return onRequestAuth();
+    const cleanName = resolveActiveName();
+    if (cleanName !== state.displayName) {
+      onUpdateDisplayName(cleanName);
+    }
     setBusy(true);
     setErrorMsg(null);
     try {
+      const session = await onEnsureGuestSession(cleanName);
       const code = await createRoom(
-        userUid,
-        myDisplayName,
-        userPhotoUrl || '',
+        session.uid,
+        cleanName,
+        session.photoUrl || userPhotoUrl || '',
         state.selectedChar,
         state.characterStyle
       );
       setRoomCode(code);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Chưa thể tạo phòng.');
+      setErrorMsg(formatRealError(err, 'Chưa thể tạo phòng online.'));
     } finally {
       setBusy(false);
     }
@@ -288,22 +351,29 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
 
   const handleJoinRoom = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!userUid) return onRequestAuth();
-    if (!joinCodeInput.trim()) return;
+    if (!joinCodeInput.trim()) {
+      setErrorMsg('Vui lòng nhập mã phòng.');
+      return;
+    }
+    const cleanName = resolveActiveName();
+    if (cleanName !== state.displayName) {
+      onUpdateDisplayName(cleanName);
+    }
     setBusy(true);
     setErrorMsg(null);
     try {
+      const session = await onEnsureGuestSession(cleanName);
       const joined = await joinRoom(
         joinCodeInput,
-        userUid,
-        myDisplayName,
-        userPhotoUrl || '',
+        session.uid,
+        cleanName,
+        session.photoUrl || userPhotoUrl || '',
         state.selectedChar,
         state.characterStyle
       );
       setRoomCode(joined.roomCode);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không vào được phòng.');
+      setErrorMsg(formatRealError(err, 'Không vào được phòng.'));
     } finally {
       setBusy(false);
     }
@@ -531,23 +601,48 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
             </p>
           </div>
 
-          {!userUid && (
-            <div className="mb-5 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-center space-y-2">
-              <div className="text-xs font-bold text-amber-950">
-                Bạn cần đăng nhập để tạo hoặc tham gia phòng chơi Online thật.
-              </div>
-              <button
-                type="button"
-                onClick={onRequestAuth}
-                className="rounded-full bg-amber-500 px-5 py-2 text-xs font-bold text-white cursor-pointer"
+          <div className="mb-4 rounded-2xl border border-sky-200 bg-sky-50/90 p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor="guest-mp-name"
+                className="text-xs font-extrabold text-sky-950"
               >
-                Đăng nhập ngay
-              </button>
+                Tên hiển thị của bạn {(!userUid || isAnonymous) && '(Chơi khách Online ngay)'}
+              </label>
+              {(!userUid || isAnonymous) && (
+                <button
+                  type="button"
+                  onClick={onRequestAuth}
+                  className="text-[11px] font-bold text-violet-700 hover:underline cursor-pointer"
+                >
+                  Đăng nhập Google / Email (tùy chọn)
+                </button>
+              )}
             </div>
-          )}
+            <input
+              id="guest-mp-name"
+              type="text"
+              value={guestNameInput}
+              onChange={(e) => setGuestNameInput(e.target.value)}
+              onBlur={() => {
+                const clean = guestNameInput.trim().slice(0, 28);
+                if (clean && clean !== state.displayName) {
+                  onUpdateDisplayName(clean);
+                }
+              }}
+              maxLength={28}
+              placeholder="Nhập tên của bạn (VD: Wi.Can)"
+              className="w-full rounded-xl border border-sky-200 bg-white px-3 py-2 text-sm font-bold text-violet-950 focus:outline-none focus:ring-2 focus:ring-pink-400"
+            />
+            {(!userUid || isAnonymous) && (
+              <p className="text-[11px] text-sky-800 leading-snug">
+                Không cần tài khoản — bấm <strong>Tạo phòng mới</strong> hoặc <strong>Vào phòng</strong> để chơi Online thật ngay bằng phiên khách Firebase ẩn danh.
+              </p>
+            )}
+          </div>
 
           {errorMsg && (
-            <div className="mb-4 rounded-xl bg-rose-50 border border-rose-200 px-4 py-2 text-xs font-semibold text-rose-700">
+            <div className="mb-4 rounded-xl bg-rose-50 border border-rose-200 px-4 py-2 text-xs font-semibold text-rose-700 break-words">
               {errorMsg}
             </div>
           )}

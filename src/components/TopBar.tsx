@@ -17,6 +17,7 @@ interface TopBarProps {
   userDisplayName: string | null;
   userPhotoUrl: string | null;
   isCloudBusy: boolean;
+  isAnonymous?: boolean;
   onNavigate: (screen: ScreenId) => void;
   onToggleMute: () => void;
   onOpenAccount: () => void;
@@ -29,6 +30,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   userDisplayName,
   userPhotoUrl,
   isCloudBusy,
+  isAnonymous = false,
   onNavigate,
   onToggleMute,
   onOpenAccount,
@@ -131,13 +133,17 @@ export const TopBar: React.FC<TopBarProps> = ({
             disabled={isCloudBusy}
             title={
               userDisplayName
-                ? `Hồ sơ: ${userDisplayName} (đang đồng bộ đám mây)`
-                : 'Hồ sơ, Đăng nhập & Lưu bài'
+                ? isAnonymous
+                  ? `Khách Online: ${userDisplayName} (nhấn để đổi tên hoặc đăng nhập tài khoản)`
+                  : `Hồ sơ: ${userDisplayName} (đang đồng bộ đám mây)`
+                : 'Hồ sơ, Đổi tên khách & Đăng nhập'
             }
             className={`inline-flex h-8.5 md:h-9 items-center gap-1.5 rounded-full border pl-1 pr-2.5 text-[11px] font-bold shadow-sm transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
-              userDisplayName
+              userDisplayName && !isAnonymous
                 ? 'border-emerald-200 bg-emerald-50/90 text-emerald-800 hover:bg-emerald-100'
-                : 'border-purple-200/80 bg-white text-violet-900 hover:bg-purple-50 pl-2.5'
+                : userDisplayName && isAnonymous
+                  ? 'border-sky-200 bg-sky-50/90 text-sky-900 hover:bg-sky-100'
+                  : 'border-purple-200/80 bg-white text-violet-900 hover:bg-purple-50 pl-2.5'
             }`}
           >
             {userDisplayName ? (
@@ -149,15 +155,25 @@ export const TopBar: React.FC<TopBarProps> = ({
                   className="h-6.5 w-6.5 rounded-full object-cover border border-white"
                 />
               ) : (
-                <span className="flex h-6.5 w-6.5 items-center justify-center rounded-full bg-emerald-500 text-white text-[11px]">
+                <span
+                  className={`flex h-6.5 w-6.5 items-center justify-center rounded-full text-white text-[11px] ${
+                    isAnonymous ? 'bg-sky-500' : 'bg-emerald-500'
+                  }`}
+                >
                   {userDisplayName.charAt(0).toUpperCase()}
                 </span>
               )
             ) : (
               <UserIcon className="h-3.5 w-3.5 text-violet-500" />
             )}
-            <span className="hidden sm:inline max-w-[92px] truncate">
-              {isCloudBusy ? 'Đang tải...' : userDisplayName || 'Tài khoản'}
+            <span className="hidden sm:inline max-w-[100px] truncate">
+              {isCloudBusy
+                ? 'Đang tải...'
+                : userDisplayName
+                  ? isAnonymous
+                    ? `${userDisplayName}`
+                    : userDisplayName
+                  : 'Tài khoản'}
             </span>
           </button>
 

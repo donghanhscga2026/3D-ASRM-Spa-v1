@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   User as UserIcon,
@@ -23,6 +23,7 @@ interface AccountModalProps {
   userEmail: string | null;
   userDisplayName: string | null;
   userPhotoUrl: string | null;
+  isAnonymous: boolean;
   isCloudBusy: boolean;
   transactions: CoinTransaction[];
   authError: string | null;
@@ -43,6 +44,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   userEmail,
   userDisplayName,
   userPhotoUrl,
+  isAnonymous,
   isCloudBusy,
   transactions,
   authError,
@@ -61,6 +63,12 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const [regName, setRegName] = useState('');
   const [editName, setEditName] = useState(state.displayName || userDisplayName || '');
   const [savedFlag, setSavedFlag] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setEditName(state.displayName || userDisplayName || '');
+    }
+  }, [open, state.displayName, userDisplayName]);
 
   if (!open) return null;
 
@@ -104,7 +112,11 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 Hồ sơ & Tài khoản
               </h3>
               <p className="text-[11px] font-medium text-slate-500">
-                {userUid ? 'Đã kết nối lưu trữ đám mây' : 'Chế độ chơi khách (chỉ lưu trên máy)'}
+                {userUid
+                  ? isAnonymous
+                    ? 'Chế độ khách Online (phiên ẩn danh Firebase)'
+                    : 'Đã kết nối lưu trữ đám mây'
+                  : 'Chế độ chơi khách (vẫn đấu Online ngay không cần tài khoản)'}
               </p>
             </div>
           </div>
@@ -174,7 +186,10 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                       {state.displayName || userDisplayName || 'Khách Spa'}
                     </div>
                     <div className="text-xs text-slate-500 truncate">
-                      {userEmail || 'Chưa đăng nhập tài khoản'}
+                      {userEmail ||
+                        (isAnonymous
+                          ? 'Khách Online (không cần tài khoản)'
+                          : 'Chưa đăng nhập tài khoản')}
                     </div>
                     <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] font-bold">
                       <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-amber-900 tabular-nums">
@@ -225,8 +240,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 </div>
               </div>
 
-              {/* Action Buttons when Logged In */}
-              {userUid ? (
+              {/* Action Buttons when Logged In (Full Account or Anonymous) */}
+              {userUid && (
                 <div className="flex flex-wrap items-center gap-2.5">
                   <button
                     type="button"
@@ -235,7 +250,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                     className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:brightness-105 cursor-pointer disabled:opacity-60"
                   >
                     <Save className="h-4 w-4" />
-                    {isCloudBusy ? 'Đang lưu...' : 'Lưu lên đám mây ngay'}
+                    {isCloudBusy ? 'Đang lưu...' : 'Đồng bộ đám mây ngay'}
                   </button>
                   <button
                     type="button"
@@ -244,14 +259,18 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                     className="inline-flex items-center justify-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
                   >
                     <LogOut className="h-4 w-4" />
-                    Đăng xuất
+                    {isAnonymous ? 'Thoát phiên khách' : 'Đăng xuất'}
                   </button>
                 </div>
-              ) : (
+              )}
+
+              {(!userUid || isAnonymous) && (
                 <div className="space-y-3 rounded-2xl border border-purple-100 bg-slate-50/70 p-4">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-extrabold text-violet-950">
-                      Đăng nhập để lưu bài thật, Đua top & Chơi 4 người
+                      {isAnonymous
+                        ? 'Đăng nhập Google / Email để lưu vĩnh viễn trên nhiều thiết bị'
+                        : 'Đăng nhập để đồng bộ nhiều thiết bị (không bắt buộc để đấu Online)'}
                     </span>
                   </div>
 
@@ -337,7 +356,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                     onClick={onClose}
                     className="w-full rounded-full border border-purple-200 bg-white py-2 text-xs font-semibold text-slate-600 hover:bg-purple-50 cursor-pointer"
                   >
-                    Tiếp tục chơi khách (lưu tạm trên máy)
+                    Tiếp tục chơi khách (có thể Đấu Online ngay)
                   </button>
                 </div>
               )}
