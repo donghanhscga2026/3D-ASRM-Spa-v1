@@ -1019,11 +1019,11 @@ export function buildSpaScene(
     const fullScene = isFullSpaSceneUrl(portraitUrl);
     envGroup.visible = !fullScene;
     headGroup.rotation.x = fullScene ? 0 : -0.38;
-    headGroup.position.set(0, fullScene ? (char.portraitUrl.includes('_topdown_b544') || currentAngle === 'front' ? -0.52 : -0.42) : 0.22, -0.18);
+    headGroup.position.set(0, fullScene ? (char.portraitUrl.includes('_topdown_b544') || currentAngle === 'front' ? -0.88 : -0.42) : 0.22, -0.18);
     headGroup.userData.baseY = headGroup.position.y;
     const sceneAlpha = fullScene ? fullSceneAlpha : softAlpha;
     portraitMat.alphaMap = sceneAlpha; paintMat.alphaMap = sceneAlpha; moodVeilMat.alphaMap = sceneAlpha;
-    realisticGroup.scale.setScalar(fullScene ? (currentAngle === 'front' ? 1.28 : 1.18) : 1);
+    realisticGroup.scale.setScalar(fullScene ? (currentAngle === 'front' ? 1.12 : 1.18) : 1);
 
     const cached = portraitCache.get(portraitUrl);
     if (cached) {
