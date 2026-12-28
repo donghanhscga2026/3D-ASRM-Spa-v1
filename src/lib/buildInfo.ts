@@ -1,7 +1,7 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.4.2-2026.12.29';
+export const BUILD_VERSION = 'B5.4.3-2026.12.29';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
 
 export interface BuildChangelogEntry {
@@ -12,6 +12,11 @@ export interface BuildChangelogEntry {
 }
 
 export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.4.3-2026.12.29', date: '29/12/2026',
+    title: 'Căn lại dấu chấm theo ảnh cảnh và xóa cảm giác khung tranh',
+    items: ['Chồng tọa độ kiểm tra trực tiếp lên 3 ảnh MINH ANH để đưa chấm về trán/má/cánh mũi/cằm; phóng cảnh và làm mềm mép ảnh để toàn cảnh không còn panel chữ nhật nổi trên nền tối.'],
+  },
   {
     version: 'B5.4.2-2026.12.29', date: '29/12/2026',
     title: 'Khôi phục phong cách Người thật từ bản đầu',

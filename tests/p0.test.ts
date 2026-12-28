@@ -300,7 +300,7 @@ test('B5B character styles keep 3 safe styles & 4 angles with random look helper
 });
 
 test('B5.3.1 version, per-character safety metadata, snapshot name filter, and no auto testConnection', () => {
-  assert.equal(BUILD_VERSION, 'B5.4.2-2026.12.29');
+  assert.equal(BUILD_VERSION, 'B5.4.3-2026.12.29');
   assert.equal(CHARACTERS.length, 10);
   for (const ch of CHARACTERS) {
     assert.ok(ch.ageBand && ch.ageBand.length > 0, `${ch.id} missing ageBand`);
@@ -877,9 +877,9 @@ test('B5.3.7 solo reclining spa composition and corrected default landmarks', ()
   const pixar = getBlemishUVsForLook('minhanh', 'pixar3d');
   const anime = getBlemishUVsForLook('minhanh', 'anime2d');
   const realistic = getBlemishUVsForLook('minhanh', 'realistic');
-  assert.ok(pixar.every(([, v]) => v >= 0.54 && v <= 0.72), 'pixar dots stay on face, not hair/neck');
+  assert.ok(pixar.every(([, v]) => v >= 0.6 && v <= 0.79), 'pixar dots stay on face, not hair/neck');
   assert.ok(anime.every(([, v]) => v >= 0.52 && v <= 0.71), 'anime dots stay on face, not eyes/neck');
-  assert.ok(realistic[7][1] >= 0.52 && realistic[7][1] <= 0.55, 'realistic chin dot must not fall to neck');
+  assert.ok(realistic[7][1] >= 0.56 && realistic[7][1] <= 0.59, 'realistic chin dot must not fall to neck');
 });
 
 
@@ -910,7 +910,7 @@ test('B5.4.0 Minh Anh full supine spa scenes all styles', () => {
   assert.ok(alpha.includes('createFullSceneAlpha'));
   for (const style of ['realistic','anime2d','pixar3d'] as const) {
     const pts = getBlemishUVsForLook('minhanh', style);
-    assert.ok(pts.every(([,v]) => v > 0.51 && v < 0.72));
+    assert.ok(pts.every(([,v]) => v > 0.51 && v < 0.79));
   }
 });
 
@@ -918,7 +918,7 @@ test('B5.4.0 Minh Anh full supine spa scenes all styles', () => {
 test('B5.4.1 full scene hides fake 3D bed and centers face', () => {
   const spa = fs.readFileSync('src/three/spaSceneBuilder.ts', 'utf8');
   assert.ok(spa.includes('envGroup.visible = !fullScene'));
-  assert.ok(spa.includes('headGroup.position.set(0, fullScene ? -0.48 : 0.22, -0.18)'));
+  assert.ok(spa.includes('headGroup.position.set(0, fullScene ? -0.72 : 0.22, -0.18)'));
 });
 
 

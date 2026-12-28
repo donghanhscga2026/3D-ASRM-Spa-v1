@@ -1014,10 +1014,10 @@ export function buildSpaScene(
     const fullScene = isFullSpaSceneUrl(char.portraitUrl);
     envGroup.visible = !fullScene;
     headGroup.rotation.x = fullScene ? 0 : -0.38;
-    headGroup.position.set(0, fullScene ? -0.48 : 0.22, -0.18);
+    headGroup.position.set(0, fullScene ? -0.72 : 0.22, -0.18);
     const sceneAlpha = fullScene ? fullSceneAlpha : softAlpha;
     portraitMat.alphaMap = sceneAlpha; paintMat.alphaMap = sceneAlpha; moodVeilMat.alphaMap = sceneAlpha;
-    realisticGroup.scale.setScalar(fullScene ? 1.16 : 1);
+    realisticGroup.scale.setScalar(fullScene ? 1.34 : 1);
 
     const cached = portraitCache.get(char.portraitUrl);
     if (cached) {
