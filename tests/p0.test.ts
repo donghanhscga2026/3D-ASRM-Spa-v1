@@ -300,7 +300,7 @@ test('B5B character styles keep 3 safe styles & 4 angles with random look helper
 });
 
 test('B5.3.1 version, per-character safety metadata, snapshot name filter, and no auto testConnection', () => {
-  assert.equal(BUILD_VERSION, 'B5.3.7-2026.12.29');
+  assert.equal(BUILD_VERSION, 'B5.3.8-2026.12.29');
   assert.equal(CHARACTERS.length, 10);
   for (const ch of CHARACTERS) {
     assert.ok(ch.ageBand && ch.ageBand.length > 0, `${ch.id} missing ageBand`);
@@ -880,4 +880,14 @@ test('B5.3.7 solo reclining spa composition and corrected default landmarks', ()
   assert.ok(pixar.every(([, v]) => v >= 0.36 && v <= 0.65), 'pixar dots stay on face, not hair/neck');
   assert.ok(anime.every(([, v]) => v >= 0.33 && v <= 0.61), 'anime dots stay on face, not eyes/neck');
   assert.ok(realistic[7][1] >= 0.4 && realistic[7][1] <= 0.43, 'realistic chin dot must not fall to neck');
+});
+
+
+test('B5.3.8 soft blanket, nose landmarks, no white side shards', () => {
+  const spaSrc = fs.readFileSync('src/three/spaSceneBuilder.ts', 'utf8');
+  assert.ok(spaSrc.includes('blanketMain.scale.set(2.32, 0.42, 1.08)'));
+  assert.ok(!spaSrc.includes('pillowBolsterL'));
+  assert.ok(getBlemishUVsForLook('minhanh', 'realistic')[6][1] >= 0.53);
+  assert.ok(getBlemishUVsForLook('minhanh', 'pixar3d')[6][1] >= 0.5);
+  assert.ok(getBlemishUVsForLook('minhanh', 'anime2d')[0][1] <= 0.58);
 });

@@ -1,7 +1,7 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.3.7-2026.12.29';
+export const BUILD_VERSION = 'B5.3.8-2026.12.29';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
 
 export interface BuildChangelogEntry {
@@ -12,6 +12,16 @@ export interface BuildChangelogEntry {
 }
 
 export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.3.8-2026.12.29',
+    date: '29/12/2026',
+    title: 'Chăn spa mềm có dáng người nằm & dấu chấm đúng mũi',
+    items: [
+      'Thay khối chăn trắng vuông bằng chăn bo tròn thấp, thấy vai/áo choàng và dáng nằm dưới chăn, không che miệng/cằm.',
+      'Đưa chấm cánh mũi Tả thực/Pixar lên đúng mũi, hạ chấm trán Anime xuống da trán và giữ chấm cằm trên mặt.',
+      'Bỏ hai gối ôm nhọn hai bên gây mảnh trắng lạ cạnh tóc/cổ.',
+    ],
+  },
   {
     version: 'B5.3.7-2026.12.29',
     date: '29/12/2026',

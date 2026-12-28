@@ -44,7 +44,7 @@ export function createFeatheredPortraitAlpha(
     const d = Math.min(head, shoulders);
     let a = Math.max(0, Math.min(1, (1.04 - d) / 0.16));
     // Fade the themed torso/props out before the foreground blanket.
-    if (y > 335) a *= Math.max(0, 1 - (y - 335) / 58);
+    if (y > 365) a *= Math.max(0, 1 - (y - 365) / 58);
     if (x < pad + feather) a *= Math.max(0, (x - pad) / feather);
     if (x > size - pad - feather) a *= Math.max(0, (size - pad - x) / feather);
     if (y < pad + feather) a *= Math.max(0, (y - pad) / feather);

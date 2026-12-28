@@ -62,7 +62,7 @@ const DEFAULT_PIXAR_LANDMARKS: CharacterFaceLandmarks = {
     [0.425, 0.44], // cheek L lower
     [0.618, 0.475], // cheek R outer
     [0.575, 0.44], // cheek R lower
-    [0.484, 0.475], // nose wing
+    [0.484, 0.505], // nose wing
     [0.506, 0.375], // chin
   ],
 };
@@ -73,14 +73,14 @@ const DEFAULT_ANIME_LANDMARKS: CharacterFaceLandmarks = {
   cheekRight: [0.625, 0.42],
   faceBounds: { minU: 0.33, maxU: 0.67, minV: 0.32, maxV: 0.64 },
   blemishes: [
-    [0.435, 0.6], // forehead L
-    [0.565, 0.605], // forehead R
+    [0.435, 0.575], // forehead L
+    [0.565, 0.58], // forehead R
     [0.37, 0.42], // cheek L outer (below large anime eye)
     [0.42, 0.39], // cheek L lower
     [0.63, 0.42], // cheek R outer
     [0.58, 0.39], // cheek R lower
     [0.492, 0.44], // nose bridge tip
-    [0.504, 0.34], // chin
+    [0.504, 0.355], // chin
   ],
 };
 
@@ -126,7 +126,7 @@ export const FACE_LANDMARKS_BY_LOOK: Record<
         [0.432, 0.485],
         [0.608, 0.52],
         [0.568, 0.485],
-        [0.482, 0.5],
+        [0.482, 0.535],
         [0.502, 0.41],
       ],
     },
