@@ -89,6 +89,9 @@ export const CHARACTERS: CharacterData[] = [
     reqLevel: 1,
     price: 0,
     portraitUrl: '/src/assets/images/minhanh_realistic_spa_scene_b540.svg',
+    topdownPortraitUrl: '/src/assets/images/minhanh_realistic_topdown_b544.svg',
+    topdownAnimePortraitUrl: '/src/assets/images/minhanh_anime_topdown_b544.svg',
+    topdownPixarPortraitUrl: '/src/assets/images/minhanh_pixar_topdown_b544.svg',
     portraitTint: '#ffffff',
     pixarPortraitUrl: '/src/assets/images/minhanh_pixar_spa_scene_b540.svg',
     pixarPortraitTint: '#ffffff',
@@ -944,10 +947,8 @@ export const LIGHTING_PRESETS: Record<LightingPresetId, LightingPreset> = {
 };
 
 export const CAMERA_PRESETS: { id: CameraPresetId; label: string }[] = [
-  { id: 'front', label: 'Mặt trước' },
-  { id: 'angle', label: 'Góc nghiêng' },
-  { id: 'closeup', label: 'Cận cảnh' },
-  { id: 'room', label: 'Toàn cảnh' },
+  { id: 'front', label: 'Thẳng đứng' },
+  { id: 'angle', label: 'Nghiêng' },
 ];
 
 export const DAILY_REWARDS = [60, 90, 120, 160, 220];

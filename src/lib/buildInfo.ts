@@ -1,7 +1,7 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.4.3-2026.12.29';
+export const BUILD_VERSION = 'B5.4.4-2026.12.29';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
 
 export interface BuildChangelogEntry {
@@ -12,6 +12,11 @@ export interface BuildChangelogEntry {
 }
 
 export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.4.4-2026.12.29', date: '29/12/2026',
+    title: 'Chỉ 2 góc cận cảnh: thẳng đứng và nghiêng',
+    items: ['Bỏ toàn cảnh/mặt trước/cận cảnh cũ; chỉ còn Cận cảnh thẳng đứng từ trên nhìn xuống mặt và Cận cảnh nghiêng, bối cảnh spa lấp trọn giao diện. MINH ANH có ảnh thẳng đứng riêng đủ 3 phong cách.'],
+  },
   {
     version: 'B5.4.3-2026.12.29', date: '29/12/2026',
     title: 'Căn lại dấu chấm theo ảnh cảnh và xóa cảm giác khung tranh',

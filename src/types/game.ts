@@ -39,7 +39,7 @@ export type CharacterViewAngle = 'front' | 'left' | 'right' | 'closeup';
 
 export type LightingPresetId = 'dawn' | 'sunset' | 'lavender';
 
-export type CameraPresetId = 'front' | 'angle' | 'closeup' | 'room';
+export type CameraPresetId = 'front' | 'angle';
 
 export type SpaStepId = 'cleanse' | 'extract' | 'mask' | 'glow';
 
@@ -111,6 +111,9 @@ export interface CharacterData {
   animePortraitUrl: string;
   animePortraitTint?: string;
   animePortraitCssFilter?: string;
+  topdownPortraitUrl?: string;
+  topdownAnimePortraitUrl?: string;
+  topdownPixarPortraitUrl?: string;
   animeRoleLabel: string;
   // Distinct identity, story, interests & healthy mission-based unlock metadata
   faceFeatures: string;

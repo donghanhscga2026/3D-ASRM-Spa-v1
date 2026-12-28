@@ -327,11 +327,18 @@ export const FACE_LANDMARKS_BY_LOOK: Record<
   },
 };
 
+const MINHANH_TOPDOWN: Record<CharacterStyle, CharacterFaceLandmarks> = {
+  realistic: { faceCenter:[0.5,0.56], cheekLeft:[0.42,0.545], cheekRight:[0.58,0.545], faceBounds:{minU:0.36,maxU:0.64,minV:0.44,maxV:0.71}, blemishes:[[0.46,0.68],[0.54,0.68],[0.42,0.545],[0.45,0.505],[0.58,0.545],[0.55,0.505],[0.495,0.535],[0.5,0.455]] },
+  anime2d: { faceCenter:[0.52,0.62], cheekLeft:[0.465,0.605], cheekRight:[0.575,0.605], faceBounds:{minU:0.42,maxU:0.62,minV:0.51,maxV:0.73}, blemishes:[[0.49,0.7],[0.55,0.7],[0.465,0.605],[0.49,0.565],[0.575,0.605],[0.55,0.565],[0.52,0.585],[0.52,0.525]] },
+  pixar3d: { faceCenter:[0.5,0.65], cheekLeft:[0.45,0.635], cheekRight:[0.55,0.635], faceBounds:{minU:0.4,maxU:0.6,minV:0.54,maxV:0.75}, blemishes:[[0.47,0.72],[0.53,0.72],[0.45,0.635],[0.475,0.595],[0.55,0.635],[0.525,0.595],[0.5,0.615],[0.5,0.555]] },
+};
 export function getFaceLandmarksForLook(
   charId: string,
-  style: CharacterStyle
+  style: CharacterStyle,
+  angle: CharacterViewAngle = 'left'
 ): CharacterFaceLandmarks {
   const safeStyle = normalizeCharacterStyle(style);
+  if (charId === 'minhanh' && normalizeViewAngle(angle) === 'front') return MINHANH_TOPDOWN[safeStyle];
   const entry = FACE_LANDMARKS_BY_LOOK[charId];
   if (entry && entry[safeStyle]) return entry[safeStyle];
   if (safeStyle === 'anime2d') return DEFAULT_ANIME_LANDMARKS;
@@ -341,9 +348,10 @@ export function getFaceLandmarksForLook(
 
 export function getBlemishUVsForLook(
   charId: string,
-  style: CharacterStyle
+  style: CharacterStyle,
+  angle: CharacterViewAngle = 'left'
 ): readonly UVPoint[] {
-  return getFaceLandmarksForLook(charId, style).blemishes;
+  return getFaceLandmarksForLook(charId, style, angle).blemishes;
 }
 
 /**

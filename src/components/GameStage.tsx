@@ -79,26 +79,9 @@ interface GameStageProps {
   isLocked?: boolean;
 }
 
-const CAMERA_TARGETS: Record<
-  CameraPresetId,
-  { pos: THREE.Vector3; target: THREE.Vector3 }
-> = {
-  front: {
-    pos: new THREE.Vector3(0, 1.38, 5.65),
-    target: new THREE.Vector3(0, -0.28, -0.05),
-  },
-  angle: {
-    pos: new THREE.Vector3(1.5, 1.28, 5.35),
-    target: new THREE.Vector3(0, -0.24, -0.05),
-  },
-  closeup: {
-    pos: new THREE.Vector3(0, 1.02, 3.25),
-    target: new THREE.Vector3(0, 0.08, -0.02),
-  },
-  room: {
-    pos: new THREE.Vector3(0, 1.85, 7.2),
-    target: new THREE.Vector3(0, -0.42, 0.05),
-  },
+const CAMERA_TARGETS: Record<CameraPresetId, { pos: THREE.Vector3; target: THREE.Vector3 }> = {
+  front: { pos: new THREE.Vector3(0, 0.55, 4.15), target: new THREE.Vector3(0, -0.12, -0.05) },
+  angle: { pos: new THREE.Vector3(1.25, 1.05, 3.85), target: new THREE.Vector3(0, -0.12, -0.05) },
 };
 
 // Reusable math helpers outside render loop (zero GC)
@@ -562,6 +545,7 @@ export const GameStage: React.FC<GameStageProps> = ({
   const handleSelectCamera = (preset: CameraPresetId) => {
     audioEngine.playChime('click');
     setCameraPreset(preset);
+    rigRef.current?.setCameraAngle(preset === 'front' ? 'front' : 'left');
     const goal = CAMERA_TARGETS[preset];
     _camGoalPos.copy(goal.pos);
     _camGoalTarget.copy(goal.target);
@@ -649,7 +633,7 @@ export const GameStage: React.FC<GameStageProps> = ({
     controls.dampingFactor = 0.07;
     controls.enablePan = false;
     controls.minDistance = 2.6;
-    controls.maxDistance = 7.6;
+    controls.maxDistance = 4.6;
     controls.minPolarAngle = Math.PI * 0.28;
     controls.maxPolarAngle = Math.PI * 0.52;
     controls.minAzimuthAngle = -Math.PI * 0.14;

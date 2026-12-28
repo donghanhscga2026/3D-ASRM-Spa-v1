@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CharacterData, MoodId, ToolId } from '../types/game';
+import { CharacterData, CharacterViewAngle, MoodId, ToolId } from '../types/game';
 import { getBlemishUVsForLook, getFaceLandmarksForLook } from '../lib/faceLandmarks';
 import { BlemishSpot } from './spaSceneBuilder';
 import {
@@ -16,6 +16,7 @@ export interface Anime2DCharacterRig {
   hitMesh: THREE.Mesh;
   blemishes: BlemishSpot[];
   setCharacter: (char: CharacterData, onLoaded?: () => void) => void;
+  setCameraAngle: (angle: CharacterViewAngle) => void;
   setEquipped: (head: string | null) => void;
   setMoodVisual: (mood: MoodId, glowFactor: number) => void;
   paintStroke: (uv: THREE.Vector2 | undefined, tool: ToolId) => void;
@@ -108,6 +109,8 @@ export function buildAnime2DCharacter(
   const group = new THREE.Group();
   const portraitCache = new Map<string, THREE.Texture>();
   let activeToken = 0;
+  let currentAngle: CharacterViewAngle = 'left';
+  let currentChar: CharacterData | null = null;
   let isDisposed = false;
 
   // Soft feathered RGB alpha mask — NO wooden picture frame or bezel
@@ -406,7 +409,7 @@ export function buildAnime2DCharacter(
   });
 
   const repositionForChar = (charId: string) => {
-    const lm = getFaceLandmarksForLook(charId, 'anime2d');
+    const lm = getFaceLandmarksForLook(charId, 'anime2d', currentAngle);
     cheekL.position.copy(uvToLocal(lm.cheekLeft[0], lm.cheekLeft[1], 0.025));
     cheekR.position.copy(uvToLocal(lm.cheekRight[0], lm.cheekRight[1], 0.025));
     lm.blemishes.forEach(([u, v], idx) => {
@@ -536,14 +539,16 @@ export function buildAnime2DCharacter(
   };
 
   const setCharacter = (char: CharacterData, onLoaded?: () => void) => {
+    currentChar = char;
+    const portraitUrl = currentAngle === 'front' && char.topdownAnimePortraitUrl ? char.topdownAnimePortraitUrl : char.animePortraitUrl;
     repositionForChar(char.id);
     const token = ++activeToken;
     portraitMat.color.set(char.animePortraitTint || '#ffffff');
-    const sceneAlpha = isFullSpaSceneUrl(char.animePortraitUrl) ? fullSceneAlpha : softAlpha;
+    const sceneAlpha = (isFullSpaSceneUrl(portraitUrl) || portraitUrl.includes('_topdown_b544')) ? fullSceneAlpha : softAlpha;
     portraitMat.alphaMap = sceneAlpha; paintMat.alphaMap = sceneAlpha; moodVeilMat.alphaMap = sceneAlpha;
-    group.scale.setScalar(isFullSpaSceneUrl(char.animePortraitUrl) ? 1.34 : 1);
+    group.scale.setScalar((isFullSpaSceneUrl(portraitUrl) || portraitUrl.includes('_topdown_b544')) ? 1.34 : 1);
 
-    const cached = portraitCache.get(char.animePortraitUrl);
+    const cached = portraitCache.get(portraitUrl);
     if (cached) {
       portraitMat.map = cached;
       portraitMat.opacity = 1;
@@ -552,13 +557,13 @@ export function buildAnime2DCharacter(
       return;
     }
 
-    loadSafePortraitTexture(char.animePortraitUrl, 4, (tex) => {
+    loadSafePortraitTexture(portraitUrl, 4, (tex) => {
       if (isDisposed) {
         tex?.dispose();
         return;
       }
       if (tex) {
-        portraitCache.set(char.animePortraitUrl, tex);
+        portraitCache.set(portraitUrl, tex);
         if (token === activeToken) {
           portraitMat.map = tex;
           portraitMat.opacity = 1;
@@ -649,6 +654,10 @@ export function buildAnime2DCharacter(
     clearSkincareLayer();
   };
 
+  const setCameraAngle = (angle: CharacterViewAngle) => {
+    currentAngle = angle === 'front' ? 'front' : 'left';
+    if (currentChar) setCharacter(currentChar);
+  };
   const dispose = () => {
     isDisposed = true;
     portraitCache.forEach((tex) => tex.dispose());
@@ -671,6 +680,7 @@ export function buildAnime2DCharacter(
     hitMesh: portraitMesh,
     blemishes,
     setCharacter,
+    setCameraAngle,
     setEquipped,
     setMoodVisual,
     paintStroke,

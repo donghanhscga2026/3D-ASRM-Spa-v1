@@ -291,16 +291,16 @@ test('P0-5 multiplayer finalize snapshot, honest DNF, idempotency, and UID-scope
   assert.notEqual(scopedTxKey('uid_a'), scopedTxKey(null));
 });
 
-test('B5B character styles keep 3 safe styles & 4 angles with random look helper', () => {
+test('B5B character styles keep 3 safe styles & 2 closeup angles with random look helper', () => {
   assert.equal(CHARACTER_STYLE_LIST.length, 3);
-  assert.equal(CHARACTER_VIEW_ANGLES.length, 4);
+  assert.equal(CHARACTER_VIEW_ANGLES.length, 2);
   const look = pickRandomCharacterLook(['mai', 'minhanh']);
   assert.ok(CHARACTER_STYLE_LIST.includes(look.charStyle));
   assert.ok(CHARACTER_VIEW_ANGLES.some((a) => a.id === look.viewAngle));
 });
 
 test('B5.3.1 version, per-character safety metadata, snapshot name filter, and no auto testConnection', () => {
-  assert.equal(BUILD_VERSION, 'B5.4.3-2026.12.29');
+  assert.equal(BUILD_VERSION, 'B5.4.4-2026.12.29');
   assert.equal(CHARACTERS.length, 10);
   for (const ch of CHARACTERS) {
     assert.ok(ch.ageBand && ch.ageBand.length > 0, `${ch.id} missing ageBand`);
@@ -369,7 +369,7 @@ test('B5.3.3 safe nickname persistence, rejoin state restore, gloss challenge co
   assert.equal(restored!.displayName, 'Mây Nhỏ');
   assert.equal(restored!.charId, 'linh');
   assert.equal(restored!.charStyle, 'realistic');
-  assert.equal(restored!.viewAngle, 'right');
+  assert.equal(restored!.viewAngle, 'left');
   assert.equal(restored!.progress, 54);
   assert.equal(restored!.score, 1197);
   assert.equal(restored!.challengeCount, 3);
@@ -396,10 +396,10 @@ test('B5.3.3 safe nickname persistence, rejoin state restore, gloss challenge co
   assert.equal(wicanStub.isMissingDoc, true);
   assert.equal(wicanStub.displayName, 'Mây Nhỏ');
   assert.equal(wicanStub.charStyle, 'realistic');
-  assert.equal(wicanStub.viewAngle, 'right');
+  assert.equal(wicanStub.viewAngle, 'left');
 });
 
-test('B5.3.3 Addendum 2: all 3 styles x 4 angles map safely, public avatars never expose Google photos or letter badges, 0-pt rows hidden', () => {
+test('B5.3.3 Addendum 2: all 3 styles x 2 closeup angles map safely, public avatars never expose Google photos or letter badges, 0-pt rows hidden', () => {
   for (const ch of CHARACTERS) {
     for (const style of CHARACTER_STYLE_LIST) {
       const normalizedStyle = normalizeCharacterStyle(style);
@@ -732,7 +732,7 @@ test('B5.3.5 true latest flush after 100%: pop/skill raises score X -> Y and cha
   assert.equal(flushCalls, 1);
 });
 
-test('B5.3.6 landmark mapping: all 10 characters × 3 styles × 4 angles stay strictly inside face bounds and bed viewport', () => {
+test('B5.3.6 landmark mapping: all 10 characters × 3 styles × 2 closeup angles stay strictly inside face bounds and bed viewport', () => {
   assert.equal(CHARACTERS.length, 10);
   for (const ch of CHARACTERS) {
     for (const style of CHARACTER_STYLE_LIST) {
@@ -872,7 +872,7 @@ test('B5.3.7 solo reclining spa composition and corrected default landmarks', ()
   assert.ok(spaSrc.includes('headGroup.rotation.x = -0.38'), 'portrait must recline back onto pillow');
   assert.ok(spaSrc.includes('mattress.scale.set(2.45, 0.28, 1.85)'), 'mattress must extend horizontally toward viewer');
   assert.ok(!spaSrc.includes('new THREE.BoxGeometry(4.65, 3.6, 0.72)'), 'vertical mattress picture-frame backing must be gone');
-  assert.ok(stageSrc.includes('pos: new THREE.Vector3(0, 1.38, 5.65)'), 'front camera must look down at reclining bed');
+  assert.ok(stageSrc.includes('pos: new THREE.Vector3(0, 0.55, 4.15)'), 'front camera must look down at reclining bed');
   assert.ok(alphaSrc.includes('organicHeadShoulderMask'), 'alpha must use organic head/shoulder silhouette');
   const pixar = getBlemishUVsForLook('minhanh', 'pixar3d');
   const anime = getBlemishUVsForLook('minhanh', 'anime2d');
@@ -927,4 +927,12 @@ test('B5.4.2 style labels are Nguoi that Anime Nhat Pixar 3D', () => {
   assert.ok(styles.includes("label: 'Người thật'"));
   assert.ok(styles.includes("label: 'Anime Nhật'"));
   assert.ok(styles.includes("label: 'Pixar 3D'"));
+});
+
+
+test('B5.4.4 only two closeup angles', () => {
+  assert.deepEqual(CHARACTER_VIEW_ANGLES.map(a=>a.label), ['Cận cảnh thẳng đứng','Cận cảnh nghiêng']);
+  const data = fs.readFileSync('src/data/gameData.ts','utf8');
+  assert.ok(!data.includes("label: 'Toàn cảnh'"));
+  assert.ok(data.includes("label: 'Thẳng đứng'") && data.includes("label: 'Nghiêng'"));
 });

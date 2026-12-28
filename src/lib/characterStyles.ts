@@ -47,17 +47,15 @@ export const CHARACTER_STYLE_META: Record<CharacterStyle, CharacterStyleMeta> = 
 };
 
 export const CHARACTER_VIEW_ANGLES: CharacterAngleMeta[] = [
-  { id: 'front', label: 'Chính diện', shortLabel: 'Trước' },
-  { id: 'left', label: 'Nghiêng trái', shortLabel: 'Trái' },
-  { id: 'right', label: 'Nghiêng phải', shortLabel: 'Phải' },
-  { id: 'closeup', label: 'Cận cảnh', shortLabel: 'Cận' },
+  { id: 'front', label: 'Cận cảnh thẳng đứng', shortLabel: 'Thẳng đứng' },
+  { id: 'left', label: 'Cận cảnh nghiêng', shortLabel: 'Nghiêng' },
 ];
 
 export const CHARACTER_VIEW_ANGLE_MAP: Record<CharacterViewAngle, CharacterAngleMeta> = {
   front: CHARACTER_VIEW_ANGLES[0],
   left: CHARACTER_VIEW_ANGLES[1],
-  right: CHARACTER_VIEW_ANGLES[2],
-  closeup: CHARACTER_VIEW_ANGLES[3],
+  right: CHARACTER_VIEW_ANGLES[1],
+  closeup: CHARACTER_VIEW_ANGLES[0],
 };
 
 export function normalizeCharacterStyle(raw: unknown): CharacterStyle {
@@ -67,7 +65,7 @@ export function normalizeCharacterStyle(raw: unknown): CharacterStyle {
 }
 
 export function normalizeViewAngle(raw: unknown): CharacterViewAngle {
-  if (raw === 'left' || raw === 'right' || raw === 'closeup') return raw;
+  if (raw === 'left' || raw === 'right') return 'left';
   return 'front';
 }
 
@@ -166,7 +164,7 @@ export function pickRandomCharacterLook(
   }
 ): { charId: string; charStyle: CharacterStyle; viewAngle: CharacterViewAngle } {
   const pool = availableCharIds.length > 0 ? availableCharIds : ['mai', 'minhanh'];
-  const angles: CharacterViewAngle[] = ['front', 'left', 'right', 'closeup'];
+  const angles: CharacterViewAngle[] = ['front', 'left'];
   const takenSet = new Set(
     (options?.takenCombos || []).map(
       (t) => `${t.charId}|${normalizeCharacterStyle(t.charStyle)}|${normalizeViewAngle(t.viewAngle)}`
@@ -224,13 +222,15 @@ export function pickDeterministicCharId(seed: string, validIds: string[]): strin
  * Resolves the bundled safe illustration portrait URL for a character and style.
  */
 export function resolveCharacterPortraitUrl(
-  ch: { portraitUrl: string; animePortraitUrl: string; pixarPortraitUrl: string },
-  style: unknown
+  ch: { portraitUrl: string; animePortraitUrl: string; pixarPortraitUrl: string; topdownPortraitUrl?: string; topdownAnimePortraitUrl?: string; topdownPixarPortraitUrl?: string },
+  style: unknown,
+  angle: unknown = 'left'
 ): string {
   const safeStyle = normalizeCharacterStyle(style);
-  if (safeStyle === 'anime2d') return ch.animePortraitUrl || ch.portraitUrl;
-  if (safeStyle === 'pixar3d') return ch.pixarPortraitUrl || ch.portraitUrl;
-  return ch.portraitUrl;
+  const topdown = normalizeViewAngle(angle) === 'front';
+  if (safeStyle === 'anime2d') return (topdown && ch.topdownAnimePortraitUrl) || ch.animePortraitUrl || ch.portraitUrl;
+  if (safeStyle === 'pixar3d') return (topdown && ch.topdownPixarPortraitUrl) || ch.pixarPortraitUrl || ch.portraitUrl;
+  return (topdown && ch.topdownPortraitUrl) || ch.portraitUrl;
 }
 
 /**

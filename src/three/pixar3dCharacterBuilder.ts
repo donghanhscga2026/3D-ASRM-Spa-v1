@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CharacterData, MoodId, ToolId } from '../types/game';
+import { CharacterData, CharacterViewAngle, MoodId, ToolId } from '../types/game';
 import { getBlemishUVsForLook, getFaceLandmarksForLook } from '../lib/faceLandmarks';
 import { BlemishSpot } from './spaSceneBuilder';
 import {
@@ -16,6 +16,7 @@ export interface Pixar3DCharacterRig {
   hitMesh: THREE.Mesh;
   blemishes: BlemishSpot[];
   setCharacter: (char: CharacterData, onLoaded?: () => void) => void;
+  setCameraAngle: (angle: CharacterViewAngle) => void;
   setEquipped: (head: string | null) => void;
   setMoodVisual: (mood: MoodId, glowFactor: number) => void;
   paintStroke: (uv: THREE.Vector2 | undefined, tool: ToolId) => void;
@@ -114,6 +115,8 @@ export function buildPixar3DCharacter(
   const group = new THREE.Group();
   const portraitCache = new Map<string, THREE.Texture>();
   let activeToken = 0;
+  let currentAngle: CharacterViewAngle = 'left';
+  let currentChar: CharacterData | null = null;
   let isDisposed = false;
 
   // Soft feathered RGB alpha mask — NO wooden picture frame or bezel
@@ -432,7 +435,7 @@ export function buildPixar3DCharacter(
   });
 
   const repositionForChar = (charId: string) => {
-    const lm = getFaceLandmarksForLook(charId, 'pixar3d');
+    const lm = getFaceLandmarksForLook(charId, 'pixar3d', currentAngle);
     cheekL.position.copy(uvToLocal(lm.cheekLeft[0], lm.cheekLeft[1], 0.025));
     cheekR.position.copy(uvToLocal(lm.cheekRight[0], lm.cheekRight[1], 0.025));
     lm.blemishes.forEach(([u, v], idx) => {
@@ -563,14 +566,16 @@ export function buildPixar3DCharacter(
   };
 
   const setCharacter = (char: CharacterData, onLoaded?: () => void) => {
+    currentChar = char;
+    const portraitUrl = currentAngle === 'front' && char.topdownPixarPortraitUrl ? char.topdownPixarPortraitUrl : char.pixarPortraitUrl;
     repositionForChar(char.id);
     const token = ++activeToken;
     portraitMat.color.set(char.pixarPortraitTint || '#ffffff');
-    const sceneAlpha = isFullSpaSceneUrl(char.pixarPortraitUrl) ? fullSceneAlpha : softAlpha;
+    const sceneAlpha = (isFullSpaSceneUrl(portraitUrl) || portraitUrl.includes('_topdown_b544')) ? fullSceneAlpha : softAlpha;
     portraitMat.alphaMap = sceneAlpha; paintMat.alphaMap = sceneAlpha; moodVeilMat.alphaMap = sceneAlpha;
-    group.scale.setScalar(isFullSpaSceneUrl(char.pixarPortraitUrl) ? 1.34 : 1);
+    group.scale.setScalar((isFullSpaSceneUrl(portraitUrl) || portraitUrl.includes('_topdown_b544')) ? 1.34 : 1);
 
-    const cached = portraitCache.get(char.pixarPortraitUrl);
+    const cached = portraitCache.get(portraitUrl);
     if (cached) {
       portraitMat.map = cached;
       portraitMat.opacity = 1;
@@ -579,13 +584,13 @@ export function buildPixar3DCharacter(
       return;
     }
 
-    loadSafePortraitTexture(char.pixarPortraitUrl, maxAnisotropy, (tex) => {
+    loadSafePortraitTexture(portraitUrl, maxAnisotropy, (tex) => {
       if (isDisposed) {
         tex?.dispose();
         return;
       }
       if (tex) {
-        portraitCache.set(char.pixarPortraitUrl, tex);
+        portraitCache.set(portraitUrl, tex);
         if (token === activeToken) {
           portraitMat.map = tex;
           portraitMat.opacity = 1;
@@ -676,6 +681,10 @@ export function buildPixar3DCharacter(
     clearSkincareLayer();
   };
 
+  const setCameraAngle = (angle: CharacterViewAngle) => {
+    currentAngle = angle === 'front' ? 'front' : 'left';
+    if (currentChar) setCharacter(currentChar);
+  };
   const dispose = () => {
     isDisposed = true;
     portraitCache.forEach((tex) => tex.dispose());
@@ -698,6 +707,7 @@ export function buildPixar3DCharacter(
     hitMesh: portraitMesh,
     blemishes,
     setCharacter,
+    setCameraAngle,
     setEquipped,
     setMoodVisual,
     paintStroke,

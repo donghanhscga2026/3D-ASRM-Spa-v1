@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CharacterData, CharacterStyle, LightingPreset, MoodId, ToolId } from '../types/game';
+import { CharacterData, CharacterStyle, CharacterViewAngle, LightingPreset, MoodId, ToolId } from '../types/game';
 import { ProceduralTextureSet } from './proceduralTextures';
 import { getBlemishUVsForLook, getFaceLandmarksForLook } from '../lib/faceLandmarks';
 import { buildAnime2DCharacter } from './anime2dCharacterBuilder';
@@ -37,6 +37,7 @@ export interface SpaSceneRig {
   setCharacterStyle: (style: CharacterStyle) => void;
   setMoodVisual: (mood: MoodId, glowFactor: number) => void;
   setCharacter: (char: CharacterData, onLoaded?: () => void) => void;
+  setCameraAngle: (angle: CharacterViewAngle) => void;
   setEquipped: (head: string | null, decor: string[]) => void;
   setLightingColors: (preset: LightingPreset) => void;
   paintStroke: (uv: THREE.Vector2 | undefined, tool: ToolId) => void;
@@ -153,6 +154,8 @@ export function buildSpaScene(
   root.add(envGroup);
   const portraitCache = new Map<string, THREE.Texture>();
   let activePortraitToken = 0;
+  let currentAngle: CharacterViewAngle = 'left';
+  let currentChar: CharacterData | null = null;
   let isDisposed = false;
 
   // ================= 1. COZY 3D SPA ROOM, BED, PILLOW & BLANKET =================
@@ -841,7 +844,7 @@ export function buildSpaScene(
   });
 
   const repositionForChar = (charId: string) => {
-    const lm = getFaceLandmarksForLook(charId, 'realistic');
+    const lm = getFaceLandmarksForLook(charId, 'realistic', currentAngle);
     cheekL.position.copy(uvToLocal(lm.cheekLeft[0], lm.cheekLeft[1], 0.022));
     cheekR.position.copy(uvToLocal(lm.cheekRight[0], lm.cheekRight[1], 0.022));
     lm.blemishes.forEach(([u, v], idx) => {
@@ -1006,12 +1009,14 @@ export function buildSpaScene(
   };
 
   const setCharacter = (char: CharacterData, onLoaded?: () => void) => {
+    currentChar = char;
+    const portraitUrl = currentAngle === 'front' && char.topdownPortraitUrl ? char.topdownPortraitUrl : char.portraitUrl;
     repositionForChar(char.id);
     animeRig.setCharacter(char, currentStyle === 'anime2d' ? onLoaded : undefined);
     pixarRig.setCharacter(char, currentStyle === 'pixar3d' ? onLoaded : undefined);
     const token = ++activePortraitToken;
     portraitMat.color.set(char.portraitTint || '#ffffff');
-    const fullScene = isFullSpaSceneUrl(char.portraitUrl);
+    const fullScene = isFullSpaSceneUrl(portraitUrl);
     envGroup.visible = !fullScene;
     headGroup.rotation.x = fullScene ? 0 : -0.38;
     headGroup.position.set(0, fullScene ? -0.72 : 0.22, -0.18);
@@ -1019,7 +1024,7 @@ export function buildSpaScene(
     portraitMat.alphaMap = sceneAlpha; paintMat.alphaMap = sceneAlpha; moodVeilMat.alphaMap = sceneAlpha;
     realisticGroup.scale.setScalar(fullScene ? 1.34 : 1);
 
-    const cached = portraitCache.get(char.portraitUrl);
+    const cached = portraitCache.get(portraitUrl);
     if (cached) {
       portraitMat.map = cached;
       portraitMat.opacity = 1;
@@ -1028,13 +1033,13 @@ export function buildSpaScene(
       return;
     }
 
-    loadSafePortraitTexture(char.portraitUrl, maxAnisotropy, (tex) => {
+    loadSafePortraitTexture(portraitUrl, maxAnisotropy, (tex) => {
       if (isDisposed) {
         tex?.dispose();
         return;
       }
       if (tex) {
-        portraitCache.set(char.portraitUrl, tex);
+        portraitCache.set(portraitUrl, tex);
         if (token === activePortraitToken) {
           portraitMat.map = tex;
           portraitMat.opacity = 1;
@@ -1174,6 +1179,12 @@ export function buildSpaScene(
     return blemishes;
   };
 
+  const setCameraAngle = (angle: CharacterViewAngle) => {
+    currentAngle = angle === 'front' ? 'front' : 'left';
+    animeRig.setCameraAngle(currentAngle);
+    pixarRig.setCameraAngle(currentAngle);
+    if (currentChar) setCharacter(currentChar);
+  };
   const dispose = () => {
     isDisposed = true;
     portraitCache.forEach((tex) => tex.dispose());
@@ -1211,6 +1222,7 @@ export function buildSpaScene(
     setCharacterStyle,
     setMoodVisual,
     setCharacter,
+    setCameraAngle,
     setEquipped,
     setLightingColors,
     paintStroke,
