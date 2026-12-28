@@ -18,6 +18,7 @@ import {
   AlertCircle,
   Coins,
   Sparkles,
+  Shuffle,
 } from 'lucide-react';
 import { CHARACTERS, MOOD_PRESETS, SKILLS, TOOLS, TOOL_MAP } from '../data/gameData';
 import {
@@ -47,6 +48,7 @@ import {
   subscribeRoom,
   syncMemberProgress,
   triggerRematch,
+  updateMemberCharacter,
   updateMemberDisplayName,
 } from '../lib/multiplayerService';
 import {
@@ -62,8 +64,20 @@ import {
 } from '../lib/multiplayerRewards';
 import { audioEngine } from '../lib/audioEngine';
 import { copyTextFallback } from '../lib/beforeAfterImage';
+import { BUILD_LABEL, BUILD_VERSION, hasBuildMismatch } from '../lib/buildInfo';
+import {
+  CHARACTER_STYLE_LIST,
+  CHARACTER_STYLE_META,
+  CHARACTER_VIEW_ANGLES,
+  getAngleShortLabel,
+  getStyleShortLabel,
+  normalizeCharacterStyle,
+  normalizeViewAngle,
+  pickRandomCharacterLook,
+} from '../lib/characterStyles';
 import {
   CharacterStyle,
+  CharacterViewAngle,
   FinalMatchResults,
   FinalResultMember,
   GameState,
@@ -100,6 +114,9 @@ interface MultiplayerScreenProps {
     photoUrl: string;
   }>;
   onUpdateDisplayName: (displayName: string) => void;
+  onSelectChar?: (charId: string) => void;
+  onChangeStyle?: (style: CharacterStyle) => void;
+  onChangeViewAngle?: (angle: CharacterViewAngle) => void;
   onRequestAuth: () => void;
   onFinishMultiplayer: (params: {
     roomCode: string;
@@ -153,6 +170,9 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   onDismissSignInInvite,
   onEnsureGuestSession,
   onUpdateDisplayName,
+  onSelectChar,
+  onChangeStyle,
+  onChangeViewAngle,
   onRequestAuth,
   onFinishMultiplayer,
   onNavigate,
@@ -227,6 +247,10 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   const [roomClosedBeforeFinalize, setRoomClosedBeforeFinalize] = useState(false);
   const [finalizingStatus, setFinalizingStatus] = useState<string | null>(null);
   const [pendingFinalizeNames, setPendingFinalizeNames] = useState<string[]>([]);
+  const [readyBusy, setReadyBusy] = useState(false);
+  const [startingMatch, setStartingMatch] = useState(false);
+  const [lobbyError, setLobbyError] = useState<string | null>(null);
+  const [lookBusy, setLookBusy] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const strokingRef = useRef(false);
@@ -645,12 +669,25 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         setRewardLoading(false);
         setRematchNotice(null);
         setRematchBusy(false);
+        setLobbyError(null);
         rematchTriggeredKeyRef.current = null;
+        if (existingFrozen && room.rematchCount > existingFrozen.rematchCount && roomCode && userUid) {
+          void setMemberReady(roomCode, userUid, room.hostId === userUid).catch(() => {});
+        }
       }
       return;
     }
 
     if (room.status === 'playing' && roomCode && userUid && prevMatchKeyRef.current !== matchKey) {
+      // LATE-JOIN GUARD: never write or initialize member doc for a late joiner not in participantIds!
+      const isLateJoiner =
+        Array.isArray(room.participantIds) &&
+        room.participantIds.length > 0 &&
+        !room.participantIds.includes(userUid);
+      if (isLateJoiner) {
+        prevMatchKeyRef.current = matchKey;
+        return;
+      }
       prevMatchKeyRef.current = matchKey;
       frozenResultsRef.current = null;
       setFrozenResults(null);
@@ -778,6 +815,12 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     if (!room || room.status !== 'finished' || !roomCode || !userUid) return;
     const matchKey = makeMatchKey(room.roomCode, room.startedAtMs);
     if (frozenResultsRef.current?.matchKey === matchKey) return;
+
+    const isLateJoiner =
+      Array.isArray(room.participantIds) &&
+      room.participantIds.length > 0 &&
+      !room.participantIds.includes(userUid);
+    if (isLateJoiner) return;
 
     if (
       room.finalResults &&
@@ -955,10 +998,30 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     [frozenResults, userUid]
   );
 
+  // Detect late-join spectator (never allowed to score, earn Coin, or affect leaderboard)
+  const isLateJoinSpectator = Boolean(
+    userUid &&
+      ((room &&
+        room.status !== 'lobby' &&
+        Array.isArray(room.participantIds) &&
+        room.participantIds.length > 0 &&
+        !room.participantIds.includes(userUid)) ||
+        (frozenResults && !frozenResults.rankedMembers.some((m) => m.memberId === userUid)))
+  );
+
+  // Detect different build versions among players in the same room
+  const buildMismatchVersion = useMemo(() => {
+    if (room?.buildVersion && hasBuildMismatch(room.buildVersion)) {
+      return room.buildVersion;
+    }
+    const peerMismatch = humanMembers.find((m) => hasBuildMismatch(m.buildVersion));
+    return peerMismatch?.buildVersion || null;
+  }, [room?.buildVersion, humanMembers]);
+
   // Settle rewards STRICTLY from canonical frozenResults (ONE formula, ONE idempotent credit per player/match!)
   const applyMatchReward = useCallback(
     async (canonical: FinalMatchResults) => {
-      if (!userUid) return;
+      if (!userUid || isLateJoinSpectator) return;
       const myEntry = canonical.rankedMembers.find((m) => m.memberId === userUid);
       if (!myEntry) {
         setRewardLoading(false);
@@ -974,7 +1037,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
           newLevel: state.level,
           newExp: state.exp,
           alreadyApplied: false,
-          error: 'Không tìm thấy dữ liệu của bạn trong bảng kết quả đã chốt.',
+          error: 'Bạn không nằm trong danh sách người chơi gốc của ván này nên không nhận thưởng.',
         });
         return;
       }
@@ -999,15 +1062,15 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         audioEngine.playChime(myEntry.rank === 1 ? 'levelup' : 'complete');
       }
     },
-    [userUid, onFinishMultiplayer, state.coins, state.level, state.exp]
+    [userUid, isLateJoinSpectator, onFinishMultiplayer, state.coins, state.level, state.exp]
   );
 
   useEffect(() => {
-    if (!frozenResults || !userUid) return;
+    if (!frozenResults || !userUid || isLateJoinSpectator) return;
     if (rewardedMatchKeyRef.current === frozenResults.matchKey) return;
     rewardedMatchKeyRef.current = frozenResults.matchKey;
     void applyMatchReward(frozenResults);
-  }, [frozenResults, userUid, applyMatchReward]);
+  }, [frozenResults, userUid, isLateJoinSpectator, applyMatchReward]);
 
   // Automatic Rematch transition when ALL remaining connected human players vote 'yes'
   const activeMembersForRematch = useMemo(
@@ -1088,13 +1151,39 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         cleanName,
         session.photoUrl || userPhotoUrl || '',
         state.selectedChar,
-        state.characterStyle
+        normalizeCharacterStyle(state.characterStyle),
+        normalizeViewAngle(state.viewAngle)
       );
       setRoomCode(code);
     } catch (err) {
       setErrorMsg(formatRealError(err, 'Chưa thể tạo phòng online.'));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleApplyLook = async (
+    nextCharId: string,
+    nextStyle: CharacterStyle,
+    nextAngle: CharacterViewAngle
+  ) => {
+    const safeStyle = normalizeCharacterStyle(nextStyle);
+    const safeAngle = normalizeViewAngle(nextAngle);
+    const safeCharId = CHARACTERS.some((c) => c.id === nextCharId) ? nextCharId : state.selectedChar;
+    audioEngine.playChime('click');
+    onSelectChar?.(safeCharId);
+    onChangeStyle?.(safeStyle);
+    onChangeViewAngle?.(safeAngle);
+    if (roomCode && userUid && room?.status === 'lobby') {
+      setLookBusy(true);
+      setLobbyError(null);
+      try {
+        await updateMemberCharacter(roomCode, userUid, safeCharId, safeStyle, safeAngle);
+      } catch (err) {
+        setLobbyError(formatRealError(err, 'Chưa đồng bộ được nhân vật & phong cách.'));
+      } finally {
+        setLookBusy(false);
+      }
     }
   };
 
@@ -1125,7 +1214,8 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         cleanName,
         session.photoUrl || userPhotoUrl || '',
         state.selectedChar,
-        state.characterStyle
+        normalizeCharacterStyle(state.characterStyle),
+        normalizeViewAngle(state.viewAngle)
       );
       setRoomCode(joined.roomCode);
     } catch (err) {
@@ -1351,6 +1441,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     if (
       !room ||
       room.status !== 'playing' ||
+      isLateJoinSpectator ||
       matchEndedRef.current ||
       frozenResultsRef.current ||
       myProgress >= 100
@@ -1507,6 +1598,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     if (
       !room ||
       room.status !== 'playing' ||
+      isLateJoinSpectator ||
       matchEndedRef.current ||
       frozenResultsRef.current ||
       clearedSpots.includes(idx)
@@ -1598,7 +1690,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   };
 
   const handleUseSkill = async (skillId: SkillCardId) => {
-    if (!room || room.status !== 'playing' || matchEndedRef.current || !roomCode || !userUid) return;
+    if (!room || room.status !== 'playing' || isLateJoinSpectator || matchEndedRef.current || !roomCode || !userUid) return;
     if (skillCooldowns[skillId] > 0) return;
     const def = SKILLS.find((s) => s.id === skillId)!;
     // Online matches are 100% fair: bought/traded items never grant cooldown or power advantage.
@@ -1757,6 +1849,98 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
             )}
           </div>
 
+          {/* Entry Style / Character / Angle Picker */}
+          {(() => {
+            const entryAngle = normalizeViewAngle(state.viewAngle);
+            const entryStyle = normalizeCharacterStyle(state.characterStyle);
+            const entryChar =
+              CHARACTERS.find((c) => c.id === state.selectedChar) || CHARACTERS[0];
+            const unlockedPool = CHARACTERS.filter((c) => state.unlockedChars.includes(c.id));
+            return (
+              <div className="mb-4 rounded-2xl border border-pink-200 bg-pink-50/60 p-3.5 space-y-2.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-3 min-w-0">
+                  <div className="h-14 w-14 rounded-2xl overflow-hidden border-2 border-white shadow-sm shrink-0">
+                    <CharacterAvatar character={entryChar} style={entryStyle} angle={entryAngle} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-extrabold text-violet-950 truncate">
+                      {entryChar.name} · {getStyleShortLabel(entryStyle)} · {getAngleShortLabel(entryAngle)}
+                    </div>
+                    <div className="text-[10px] text-slate-600 leading-snug">
+                      Minh họa hư cấu an toàn · không phải ảnh người thật · không xếp hạng ngoại hình
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const pick = pickRandomCharacterLook(state.unlockedChars, {
+                        currentCharId: state.selectedChar,
+                        currentStyle: entryStyle,
+                        currentAngle: entryAngle,
+                      });
+                      void handleApplyLook(pick.charId, pick.charStyle, pick.viewAngle);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] font-bold text-amber-900 hover:bg-amber-100 cursor-pointer shrink-0"
+                  >
+                    <Shuffle className="h-3.5 w-3.5" />
+                    Ngẫu nhiên
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {CHARACTER_STYLE_LIST.map((stId) => (
+                    <button
+                      key={stId}
+                      type="button"
+                      onClick={() => void handleApplyLook(state.selectedChar, stId, entryAngle)}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-bold cursor-pointer border whitespace-nowrap ${
+                        entryStyle === stId
+                          ? 'bg-violet-600 text-white border-violet-600'
+                          : 'bg-white text-violet-900 border-purple-200 hover:bg-purple-50'
+                      }`}
+                    >
+                      {CHARACTER_STYLE_META[stId].label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] font-bold text-slate-600">Góc nhìn:</span>
+                  {CHARACTER_VIEW_ANGLES.map((ang) => (
+                    <button
+                      key={ang.id}
+                      type="button"
+                      onClick={() => void handleApplyLook(state.selectedChar, entryStyle, ang.id)}
+                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold cursor-pointer border whitespace-nowrap ${
+                        entryAngle === ang.id
+                          ? 'bg-pink-500 text-white border-pink-500'
+                          : 'bg-white text-slate-700 border-purple-200 hover:bg-purple-50'
+                      }`}
+                    >
+                      {ang.label}
+                    </button>
+                  ))}
+                  {unlockedPool.length > 1 && (
+                    <select
+                      aria-label="Chọn nhân vật"
+                      value={entryChar.id}
+                      onChange={(e) =>
+                        void handleApplyLook(e.target.value, entryStyle, entryAngle)
+                      }
+                      className="rounded-full border border-purple-200 bg-white px-2.5 py-0.5 text-[10px] font-bold text-violet-950 focus:outline-none"
+                    >
+                      {unlockedPool.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
           {inviteNotice && (
             <div className="mb-3 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2 text-xs font-bold text-emerald-900">
               {inviteNotice}
@@ -1807,7 +1991,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
             </form>
           </div>
 
-          <div className="flex justify-center">
+          <div className="flex flex-col items-center gap-2">
             <button
               type="button"
               onClick={() => onNavigate('home')}
@@ -1816,6 +2000,9 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
               <ArrowLeft className="h-4 w-4" />
               Quay lại Trang chủ
             </button>
+            <span className="rounded-md bg-purple-50 border border-purple-200 px-2.5 py-0.5 font-mono text-[11px] font-bold text-violet-800">
+              {BUILD_LABEL}
+            </span>
           </div>
         </div>
       </section>
@@ -1849,15 +2036,36 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   // ================= VIEW 2: LOBBY =================
   if (room && room.status === 'lobby' && !frozenResults) {
     const connectedMembers = members.filter((m) => !m.isBot && isMemberConnected(m));
-    const canStart = isHost && connectedMembers.length >= 2;
+    const unreadyMembers = connectedMembers.filter(
+      (m) => m.memberId !== room.hostId && !m.ready
+    );
+    const allConnectedReady = connectedMembers.length >= 2 && unreadyMembers.length === 0;
+    const canStart = isHost && allConnectedReady && !startingMatch;
 
     return (
-      <section className="animate-screen-reveal relative z-10 flex-1 overflow-y-auto px-4 py-5 md:px-10 flex flex-col items-center">
-        <div className="w-full max-w-[920px] rounded-3xl bg-white/95 border border-white p-5 md:p-7 shadow-[0_14px_38px_rgba(76,29,149,0.12)]">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-4 pb-4 border-b border-purple-100">
-            <div>
-              <div className="text-xs font-bold text-slate-500">
-                Phòng chờ (Lobby) · Trực tuyến {connectedMembers.length}/4 · Giường trống để trống (không BOT)
+      <section className="animate-screen-reveal relative z-10 flex-1 w-full max-w-full min-w-0 overflow-y-auto overflow-x-clip px-3.5 py-4 md:px-8 flex flex-col items-center">
+        <div className="w-full max-w-[920px] min-w-0 rounded-3xl bg-white/95 border border-white p-4 md:p-6 shadow-[0_14px_38px_rgba(76,29,149,0.12)]">
+          {buildMismatchVersion && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border-2 border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-900">
+              <span>
+                Phát hiện lệch phiên bản ({BUILD_VERSION} ≠ {buildMismatchVersion})! Vui lòng tải lại trang để mọi người chạy cùng bản mới nhất.
+              </span>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="rounded-full bg-rose-600 px-3 py-1 text-[11px] font-bold text-white cursor-pointer"
+              >
+                Tải lại trang
+              </button>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-3 pb-3 border-b border-purple-100">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-500">
+                <span>Phòng chờ (Lobby) · Trực tuyến {connectedMembers.length}/4 · Giường trống để trống (không BOT)</span>
+                <span className="rounded-md bg-purple-50 border border-purple-200 px-2 py-0.5 font-mono text-[10px] font-bold text-violet-800">
+                  {BUILD_LABEL}
+                </span>
               </div>
               <div className="flex flex-wrap items-center gap-2 mt-1">
                 <span className="text-2xl font-black tracking-widest text-violet-950">
@@ -1946,10 +2154,17 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                   }`}
                 >
                   <div className={`h-16 w-16 rounded-2xl overflow-hidden border-2 border-white shadow-sm mb-2 ${!online ? 'grayscale' : ''}`}>
-                    <CharacterAvatar character={ch} style={m.charStyle as CharacterStyle} />
+                    <CharacterAvatar
+                      character={ch}
+                      style={normalizeCharacterStyle(m.charStyle)}
+                      angle={normalizeViewAngle(m.viewAngle)}
+                    />
                   </div>
                   <div className="text-xs font-extrabold text-violet-950 flex items-center gap-1">
                     <span className="truncate max-w-[120px]">{m.displayName}</span>
+                  </div>
+                  <div className="mt-0.5 text-[10px] font-semibold text-slate-600 truncate max-w-full">
+                    {ch.name} · {getStyleShortLabel(m.charStyle)} · {getAngleShortLabel(m.viewAngle)}
                   </div>
                   <div className="mt-1 flex flex-wrap justify-center gap-1 text-[10px] font-bold">
                     {m.memberId === room.hostId && (
@@ -1977,34 +2192,160 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
             })}
           </div>
 
+          {/* Per-Player Synced Style / Character / Angle Picker in Lobby */}
+          {(() => {
+            const myLobbyStyle = normalizeCharacterStyle(myMember?.charStyle ?? state.characterStyle);
+            const myLobbyAngle = normalizeViewAngle(myMember?.viewAngle ?? state.viewAngle);
+            const myLobbyCharId = myMember?.charId || state.selectedChar;
+            const unlockedPool = CHARACTERS.filter((c) => state.unlockedChars.includes(c.id));
+            const otherCombos = humanMembers
+              .filter((m) => m.memberId !== userUid)
+              .map((m) => ({
+                charId: m.charId,
+                charStyle: m.charStyle,
+                viewAngle: m.viewAngle,
+              }));
+            return (
+              <div className="mb-4 rounded-2xl border border-purple-200 bg-purple-50/50 p-3 space-y-2 min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[11px] font-extrabold text-violet-950">
+                    Chọn phong cách &amp; góc nhìn của bạn (đồng bộ cho cả phòng)
+                  </div>
+                  <button
+                    type="button"
+                    disabled={lookBusy}
+                    onClick={() => {
+                      const pick = pickRandomCharacterLook(state.unlockedChars, {
+                        currentCharId: myLobbyCharId,
+                        currentStyle: myLobbyStyle,
+                        currentAngle: myLobbyAngle,
+                        takenCombos: otherCombos,
+                      });
+                      void handleApplyLook(pick.charId, pick.charStyle, pick.viewAngle);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100 cursor-pointer disabled:opacity-60"
+                  >
+                    <Shuffle className="h-3.5 w-3.5" />
+                    Ngẫu nhiên (khác bạn bè)
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {CHARACTER_STYLE_LIST.map((stId) => (
+                    <button
+                      key={stId}
+                      type="button"
+                      disabled={lookBusy}
+                      onClick={() => void handleApplyLook(myLobbyCharId, stId, myLobbyAngle)}
+                      className={`rounded-full border px-2.5 py-1 text-[11px] font-bold cursor-pointer whitespace-nowrap disabled:opacity-60 ${
+                        myLobbyStyle === stId
+                          ? 'bg-violet-600 text-white border-violet-600'
+                          : 'bg-white text-violet-900 border-purple-200 hover:bg-purple-50'
+                      }`}
+                    >
+                      {CHARACTER_STYLE_META[stId].label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10px] font-bold text-slate-600">Góc:</span>
+                  {CHARACTER_VIEW_ANGLES.map((ang) => (
+                    <button
+                      key={ang.id}
+                      type="button"
+                      disabled={lookBusy}
+                      onClick={() => void handleApplyLook(myLobbyCharId, myLobbyStyle, ang.id)}
+                      className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold cursor-pointer whitespace-nowrap disabled:opacity-60 ${
+                        myLobbyAngle === ang.id
+                          ? 'bg-pink-500 text-white border-pink-500'
+                          : 'bg-white text-slate-700 border-purple-200 hover:bg-purple-50'
+                      }`}
+                    >
+                      {ang.label}
+                    </button>
+                  ))}
+                  <select
+                    aria-label="Chọn nhân vật trong phòng chờ"
+                    disabled={lookBusy}
+                    value={myLobbyCharId}
+                    onChange={(e) =>
+                      void handleApplyLook(e.target.value, myLobbyStyle, myLobbyAngle)
+                    }
+                    className="rounded-full border border-purple-200 bg-white px-2.5 py-0.5 text-[10px] font-bold text-violet-950 focus:outline-none"
+                  >
+                    {unlockedPool.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <p className="text-[10px] text-slate-500">
+                  Minh họa hư cấu an toàn · không phải ảnh người thật · không xếp hạng ngoại hình hay độ tuổi.
+                </p>
+              </div>
+            );
+          })()}
+
+          {lobbyError && (
+            <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-800 text-center">
+              {lobbyError}
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-center gap-3">
             {!isHost && myMember && userUid && (
               <button
                 type="button"
-                onClick={() => setMemberReady(room.roomCode, userUid, !myMember.ready)}
-                className={`rounded-full px-7 py-2.5 text-sm font-bold cursor-pointer ${
+                disabled={readyBusy}
+                onClick={() => {
+                  setReadyBusy(true);
+                  setLobbyError(null);
+                  void setMemberReady(room.roomCode, userUid, !myMember.ready)
+                    .catch((err) => {
+                      setLobbyError(formatRealError(err, 'Chưa cập nhật được trạng thái sẵn sàng.'));
+                    })
+                    .finally(() => setReadyBusy(false));
+                }}
+                className={`rounded-full px-7 py-2.5 text-sm font-bold cursor-pointer disabled:opacity-60 ${
                   myMember.ready
                     ? 'bg-slate-200 text-slate-700'
                     : 'bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-md'
                 }`}
               >
-                {myMember.ready ? 'Hủy sẵn sàng' : 'Sẵn sàng'}
+                {readyBusy ? 'Đang cập nhật...' : myMember.ready ? 'Hủy sẵn sàng' : 'Sẵn sàng'}
               </button>
             )}
             {isHost && (
-              <div className="flex flex-col items-center gap-1.5">
+              <div className="flex flex-col items-center gap-1.5 text-center">
                 <button
                   type="button"
                   disabled={!canStart}
-                  onClick={() => startMatch(room.roomCode, connectedMembers, 75)}
+                  onClick={() => {
+                    if (!userUid) return;
+                    setStartingMatch(true);
+                    setLobbyError(null);
+                    void startMatch(room.roomCode, userUid, 75)
+                      .catch((err) => {
+                        setLobbyError(formatRealError(err, 'Chưa thể bắt đầu trận đấu.'));
+                      })
+                      .finally(() => setStartingMatch(false));
+                  }}
                   className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-pink-500 to-violet-500 px-8 py-3 text-sm font-bold text-white shadow-lg hover:-translate-y-0.5 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:translate-y-0"
                 >
                   <Play className="h-4 w-4 fill-current" />
-                  Bắt đầu trận đấu ({connectedMembers.length}/4)
+                  {startingMatch ? 'Đang kiểm tra & bắt đầu...' : `Bắt đầu trận đấu (${connectedMembers.length}/4)`}
                 </button>
-                {connectedMembers.length < 2 && (
+                {connectedMembers.length < 2 ? (
                   <span className="text-[11px] font-semibold text-amber-800">
                     Cần tối thiểu 2 người đang trực tuyến để bắt đầu (giường thiếu để trống, không tự thêm BOT)
+                  </span>
+                ) : unreadyMembers.length > 0 ? (
+                  <span className="text-[11px] font-semibold text-amber-800">
+                    Đang chờ sẵn sàng: {unreadyMembers.map((m) => m.displayName).join(', ')}
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-semibold text-emerald-700">
+                    ✓ Tất cả người chơi đã sẵn sàng trên máy chủ!
                   </span>
                 )}
               </div>
@@ -2021,7 +2362,14 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   const isResultsVisible = Boolean(frozenResults || room?.status === 'finished');
   const isPlayingLive = Boolean(room?.status === 'playing' && !frozenResults);
 
-  const myChar = CHARACTERS.find((c) => c.id === state.selectedChar) || CHARACTERS[0];
+  const myBedCharId = myFinalEntry?.charId || myMember?.charId || state.selectedChar;
+  const myChar = CHARACTERS.find((c) => c.id === myBedCharId) || CHARACTERS[0];
+  const myBedStyle = normalizeCharacterStyle(
+    myFinalEntry?.charStyle ?? myMember?.charStyle ?? state.characterStyle
+  );
+  const myBedAngle = normalizeViewAngle(
+    myFinalEntry?.viewAngle ?? myMember?.viewAngle ?? state.viewAngle
+  );
   const isSlowed = slowedUntilMs > Date.now();
   const myRematchVote = myMember?.rematchVote || 'none';
   const canRematch =
@@ -2032,32 +2380,71 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     .filter((m) => m.rematchVote !== 'yes')
     .map((m) => m.displayName);
 
+  // LATE-JOIN GUARD VIEW (if a player somehow entered after match started without matching participantIds)
+  if (isLateJoinSpectator) {
+    return (
+      <section className="animate-screen-reveal relative z-10 flex-1 w-full max-w-full min-w-0 overflow-y-auto overflow-x-clip px-4 py-6 flex flex-col items-center justify-center">
+        <div className="w-full max-w-md rounded-3xl bg-white p-6 text-center shadow-2xl border border-amber-200 space-y-4">
+          <AlertCircle className="h-10 w-10 text-amber-500 mx-auto" />
+          <h3 className="text-xl font-black text-violet-950">
+            Trận đấu đang diễn ra — Bạn vào sau khi bắt đầu
+          </h3>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Để đảm bảo công bằng, người vào giữa trận sẽ <strong>không</strong> nhận điểm, Coin hay ghi lên Bảng vinh danh ván này. Hãy rời phòng hoặc chờ ván đấu lại tiếp theo nhé!
+          </p>
+          <button
+            type="button"
+            onClick={() => void handleLeave()}
+            className="rounded-full bg-gradient-to-r from-pink-500 to-violet-500 px-6 py-2.5 text-sm font-bold text-white shadow-md cursor-pointer"
+          >
+            Quay lại chọn phòng
+          </button>
+        </div>
+      </section>
+    );
+  }
+
   return (
-    <section className="relative z-10 flex-1 overflow-y-auto px-3 py-3 md:px-6 flex flex-col gap-3">
+    <section className="relative z-10 flex-1 w-full max-w-full min-w-0 overflow-y-auto overflow-x-clip px-2.5 py-2 md:px-4 md:py-2.5 flex flex-col gap-2">
       {/* Effect toast */}
       {effectToast && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 rounded-full bg-violet-950 px-4 py-1.5 text-xs font-bold text-white shadow-lg">
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 max-w-[92vw] text-center rounded-full bg-violet-950 px-4 py-1.5 text-xs font-bold text-white shadow-lg">
           {effectToast}
         </div>
       )}
 
+      {buildMismatchVersion && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-300 bg-rose-50 px-3 py-1.5 text-[11px] font-bold text-rose-900">
+          <span>
+            Lệch phiên bản ({BUILD_VERSION} ≠ {buildMismatchVersion}) — tải lại trang để tránh sai lệch kết quả!
+          </span>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="rounded-full bg-rose-600 px-2.5 py-0.5 text-[10px] font-bold text-white cursor-pointer"
+          >
+            Tải lại
+          </button>
+        </div>
+      )}
+
       {/* Top Match Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-white/95 border border-purple-100 px-4 py-2 shadow-sm">
-        <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold text-violet-950">
-          <span className="rounded-full bg-pink-100 px-2.5 py-0.5 text-pink-800">
+      <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2 rounded-2xl bg-white/95 border border-purple-100 px-3 py-1.5 shadow-sm">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs font-extrabold text-violet-950">
+          <span className="rounded-full bg-pink-100 px-2.5 py-0.5 text-pink-800 whitespace-nowrap">
             Phòng {activeRoomCode}
           </span>
           <button
             type="button"
             onClick={() => void handleCopyInviteLink(activeRoomCode)}
-            className="inline-flex items-center gap-1 rounded-full bg-sky-100 border border-sky-200 px-2.5 py-0.5 text-[11px] font-bold text-sky-900 hover:bg-sky-200 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-full bg-sky-100 border border-sky-200 px-2 py-0.5 text-[11px] font-bold text-sky-900 hover:bg-sky-200 cursor-pointer whitespace-nowrap"
           >
             {copiedLink ? <Check className="h-3 w-3" /> : <Link2 className="h-3 w-3" />}
-            {copiedLink ? 'Đã chép link!' : 'Sao chép link mời'}
+            {copiedLink ? 'Đã chép link!' : 'Link mời'}
           </button>
-          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-amber-900 tabular-nums">
-            <Target className="h-3.5 w-3.5" />
-            {activeChallenge.title}{' '}
+          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] text-amber-900 tabular-nums max-w-full truncate">
+            <Target className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{activeChallenge.title}</span>{' '}
             {(myFinalEntry ? myFinalEntry.challengeDone : challengeDone)
               ? '✓ Xong'
               : `(${Math.min(
@@ -2070,7 +2457,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                 )}/${activeChallenge.targetCount})`}
           </span>
         </div>
-        <div className="flex items-center gap-3 text-xs font-black tabular-nums">
+        <div className="flex items-center gap-2 text-xs font-black tabular-nums shrink-0">
           <span className={`${timeLeft <= 15 && isPlayingLive ? 'text-rose-600 animate-pulse' : 'text-violet-900'}`}>
             ⏱ {isResultsVisible ? '0s' : `${timeLeft}s`}
           </span>
@@ -2084,34 +2471,36 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         </div>
       </div>
 
-      {/* Main 2-column Arena */}
-      <div className="grid grid-cols-1 lg:grid-cols-[1.35fr_0.65fr] gap-3 flex-1">
+      {/* Main 2-column Arena — min-w-0 & flexible grid prevents clipping or horizontal scroll */}
+      <div className="grid w-full min-w-0 grid-cols-1 lg:grid-cols-[minmax(0,1.22fr)_minmax(280px,0.78fr)] gap-2.5 flex-1 min-h-0">
         {/* MY INTERACTIVE SPA BED */}
-        <div className="rounded-3xl bg-white/95 border-2 border-pink-300 p-3 md:p-4 flex flex-col gap-2.5 shadow-sm">
-          <div className="flex items-center justify-between text-xs font-bold">
-            <span className="text-violet-950 flex items-center gap-1.5">
-              Giường của bạn · {myDisplayName} ({myChar.name})
+        <div className="min-w-0 overflow-hidden rounded-3xl bg-white/95 border-2 border-pink-300 p-2.5 md:p-3 flex flex-col gap-2 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-1 text-xs font-bold min-w-0">
+            <span className="text-violet-950 flex items-center gap-1.5 min-w-0 truncate">
+              <span className="truncate">
+                Giường của bạn · {myDisplayName} ({myChar.name} · {getStyleShortLabel(myBedStyle)} · {getAngleShortLabel(myBedAngle)})
+              </span>
               {isSlowed && (
-                <span className="inline-flex items-center gap-0.5 rounded-full bg-sky-200 px-2 py-0.5 text-[10px] text-sky-900">
+                <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-sky-200 px-2 py-0.5 text-[10px] text-sky-900">
                   <Snowflake className="h-3 w-3" /> Làn gió mát
                 </span>
               )}
             </span>
-            <span className="text-pink-700 tabular-nums">
+            <span className="text-pink-700 tabular-nums shrink-0 whitespace-nowrap">
               {myScore.toLocaleString('vi-VN')} điểm · {Math.round(myProgress)}% (×{myCombo})
             </span>
           </div>
 
-          <div className="h-2.5 w-full overflow-hidden rounded-full bg-purple-100">
+          <div className="h-2 w-full overflow-hidden rounded-full bg-purple-100 shrink-0">
             <div
               className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-pink-400 to-amber-300 transition-[width] duration-150"
               style={{ width: `${Math.min(100, myProgress)}%` }}
             />
           </div>
 
-          {/* Interactive Character Surface */}
+          {/* Interactive Character Surface — scales cleanly to fit one desktop screen */}
           <div
-            className={`relative mx-auto w-full max-w-[360px] aspect-square overflow-hidden rounded-3xl border-2 shadow-inner select-none touch-none ${
+            className={`relative mx-auto w-full max-w-[min(320px,39dvh)] lg:max-w-[min(340px,43dvh)] aspect-square overflow-hidden rounded-3xl border-2 shadow-inner select-none touch-none ${
               isSlowed ? 'border-sky-400 ring-4 ring-sky-200' : 'border-pink-200'
             }`}
             onPointerDown={(e) => {
@@ -2125,7 +2514,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
             onPointerLeave={() => (strokingRef.current = false)}
             onPointerCancel={() => (strokingRef.current = false)}
           >
-            <CharacterAvatar character={myChar} style={state.characterStyle} />
+            <CharacterAvatar character={myChar} style={myBedStyle} angle={myBedAngle} />
             <canvas
               ref={canvasRef}
               width={360}
@@ -2153,14 +2542,14 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
             </div>
           </div>
 
-          {/* Tools Row */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          {/* Tools Row — wraps cleanly with NO horizontal scrollbar */}
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
             {TOOLS.map((t) => (
               <button
                 key={t.id}
                 type="button"
                 onClick={() => setActiveTool(t.id)}
-                className={`inline-flex items-center gap-1 rounded-xl border-2 px-2.5 py-1.5 text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`inline-flex items-center gap-1 rounded-xl border-2 px-2 py-1 text-[11px] font-bold whitespace-nowrap cursor-pointer ${
                   activeTool === t.id
                     ? 'bg-pink-50 border-pink-400 text-pink-900'
                     : 'bg-purple-50/70 border-transparent text-violet-900 hover:bg-purple-100'
@@ -2173,7 +2562,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
           </div>
 
           {/* 4 Skills with Cooldowns */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 min-w-0">
             {SKILLS.map((sk) => {
               const cd = skillCooldowns[sk.id];
               return (
@@ -2220,45 +2609,44 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
           </div>
         </div>
 
-        {/* LIVE ALL 4 BEDS + RANKING */}
-        <div className="flex flex-col gap-2.5">
-          <div className="rounded-3xl bg-white/95 border border-purple-100 p-3.5 shadow-sm flex-1">
-            <div className="text-xs font-extrabold text-violet-950 mb-1 flex items-center justify-between gap-1.5">
-              <span className="flex items-center gap-1.5">
-                <Trophy className="h-4 w-4 text-amber-500" />
-                Cả 4 giường đấu trực tiếp
+        {/* LIVE ALL 4 BEDS + RANKING (min-w-0 prevents right-edge clipping!) */}
+        <div className="flex flex-col gap-2 min-w-0 overflow-hidden">
+          <div className="rounded-3xl bg-white/95 border border-purple-100 p-3 shadow-sm flex-1 min-w-0 overflow-hidden">
+            <div className="text-xs font-extrabold text-violet-950 mb-1 flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+              <span className="flex items-center gap-1.5 min-w-0">
+                <Trophy className="h-4 w-4 text-amber-500 shrink-0" />
+                <span className="truncate">Cả 4 giường đấu trực tiếp</span>
               </span>
-              <span className="text-[10px] font-bold text-slate-500 tabular-nums">
+              <span className="text-[10px] font-bold text-slate-500 tabular-nums shrink-0">
                 {humanMembers.filter((m) => isMemberConnected(m)).length}/4 trực tuyến
               </span>
             </div>
-            <p className="text-[10px] font-semibold text-violet-700 bg-purple-50/80 border border-purple-100 rounded-lg px-2 py-1 mb-2.5">
+            <p className="text-[10px] font-semibold text-violet-700 bg-purple-50/80 border border-purple-100 rounded-lg px-2 py-1 mb-2 leading-snug">
               {RANKING_RULE_TEXT}
             </p>
-            <div className="space-y-2.5">
+            <div className="space-y-2 min-w-0">
               {Array.from({ length: 4 }).map((_, slotIdx) => {
                 const m = rankedMembers[slotIdx];
                 if (!m) {
                   return (
                     <div
                       key={`empty_${slotIdx}`}
-                      className="rounded-2xl border-2 border-dashed border-purple-200/90 bg-purple-50/40 p-3 flex items-center gap-2.5 text-purple-400"
+                      className="rounded-2xl border-2 border-dashed border-purple-200/90 bg-purple-50/40 p-2.5 flex items-center gap-2 text-purple-400 min-w-0"
                     >
                       <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-purple-100 text-[11px] font-black text-purple-400 tabular-nums">
                         {slotIdx + 1}
                       </span>
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-dashed border-purple-200 bg-white/70">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-dashed border-purple-200 bg-white/70">
                         <Users className="h-4 w-4 text-purple-300" />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="text-xs font-bold text-purple-500">
-                          Giường {slotIdx + 1} · Giường trống
+                        <div className="text-xs font-bold text-purple-500 truncate">
+                          Giường {slotIdx + 1} · Trống
                         </div>
-                        <div className="text-[10px] text-purple-400">
+                        <div className="text-[10px] text-purple-400 truncate">
                           Không có người chơi / bot
                         </div>
                       </div>
-                      <span className="text-[11px] font-bold text-purple-300">Trống</span>
                     </div>
                   );
                 }
@@ -2270,43 +2658,50 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                 return (
                   <div
                     key={m.memberId}
-                    className={`rounded-2xl border p-2.5 ${
+                    className={`rounded-2xl border p-2 min-w-0 ${
                       isMe ? 'bg-pink-50 border-pink-300' : 'bg-purple-50/40 border-purple-100'
                     }`}
                   >
-                    <div className="flex items-center gap-2.5 mb-1.5">
+                    <div className="flex items-center gap-2 mb-1 min-w-0">
                       <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-violet-600 text-[11px] font-black text-white tabular-nums">
                         {slotIdx + 1}
                       </span>
-                      <div className="h-10 w-10 rounded-xl overflow-hidden border border-white shrink-0">
-                        <CharacterAvatar character={ch} style={m.charStyle as CharacterStyle} />
+                      <div className="h-9 w-9 rounded-xl overflow-hidden border border-white shrink-0">
+                        <CharacterAvatar
+                          character={ch}
+                          style={normalizeCharacterStyle(m.charStyle)}
+                          angle={normalizeViewAngle(m.viewAngle)}
+                        />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="text-xs font-extrabold text-violet-950 truncate flex items-center gap-1">
-                          <span>{m.displayName}</span>
+                        <div className="text-xs font-extrabold text-violet-950 truncate flex items-center gap-1 min-w-0">
+                          <span className="truncate">{m.displayName}</span>
                           {stale && (
-                            <span className="inline-flex items-center gap-0.5 text-[9px] text-rose-600" title="Mất kết nối">
+                            <span className="inline-flex shrink-0 items-center gap-0.5 text-[9px] text-rose-600" title="Mất kết nối">
                               <WifiOff className="h-3 w-3" />
                             </span>
                           )}
                         </div>
-                        <div className="text-[10px] text-slate-600 tabular-nums font-semibold">
+                        <div className="text-[10px] text-slate-600 tabular-nums font-semibold truncate">
                           {m.syncedForMatch ? (
                             <>
-                              {mpEmoji} · {TOOL_MAP[m.activeTool]?.icon || '🫧'} ·{' '}
+                              {mpEmoji} {TOOL_MAP[m.activeTool]?.icon || '🫧'}{' '}
                               <strong className="text-violet-900">
                                 {m.score.toLocaleString('vi-VN')}đ
                               </strong>
+                              <span className="ml-1 text-[9px] text-slate-500">
+                                ({getStyleShortLabel(m.charStyle)})
+                              </span>
                               {m.challengeDone && (
                                 <span className="ml-1 text-emerald-700 font-bold">✓ TT</span>
                               )}
                             </>
                           ) : (
-                            <span className="text-slate-400">Đang đồng bộ dữ liệu...</span>
+                            <span className="text-slate-400">Đang đồng bộ...</span>
                           )}
                         </div>
                       </div>
-                      <span className="text-xs font-black text-pink-700 tabular-nums">
+                      <span className="text-xs font-black text-pink-700 tabular-nums shrink-0 whitespace-nowrap pl-1">
                         {m.syncedForMatch ? `${Math.round(m.progress)}%` : '—'}
                       </span>
                     </div>
@@ -2324,24 +2719,29 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         </div>
       </div>
 
-      {/* Match Results Modal (ALWAYS driven strictly by complete frozen Firestore finalResults!) */}
+      {/* Match Results Modal — 2-column compact layout on md+ so ranking, rewards, Before/After & buttons fit ONE screen! */}
       {isResultsVisible && (
-        <div className="fixed inset-0 z-[95] flex items-center justify-center bg-violet-950/60 backdrop-blur-sm p-3 sm:p-4">
-          <div className="w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-3xl bg-white p-5 sm:p-6 shadow-2xl border border-purple-100 text-center">
-            <Trophy className="h-10 w-10 text-amber-500 mx-auto mb-2" />
-            <h3 className="text-2xl font-black text-violet-950 mb-1">
-              {frozenResults && myFinalEntry
-                ? 'Chúc mừng buổi chơi thật vui!'
-                : 'Đang chốt kết quả…'}
-            </h3>
+        <div className="fixed inset-0 z-[95] flex items-center justify-center bg-violet-950/60 backdrop-blur-sm p-2.5 sm:p-4">
+          <div className="w-full max-w-[820px] max-h-[94dvh] overflow-y-auto overflow-x-clip rounded-3xl bg-white p-4 sm:p-5 shadow-2xl border border-purple-100 text-center">
+            <div className="flex flex-wrap items-center justify-center gap-2 mb-1">
+              <Trophy className="h-7 w-7 text-amber-500 shrink-0" />
+              <h3 className="text-xl sm:text-2xl font-black text-violet-950">
+                {frozenResults && myFinalEntry
+                  ? 'Chúc mừng buổi chơi thật vui!'
+                  : 'Đang chốt kết quả…'}
+              </h3>
+            </div>
             {frozenResults && myFinalEntry && (
-              <p className="text-xs font-bold text-emerald-700 mb-2">
+              <p className="text-xs font-bold text-emerald-700 mb-1">
                 {getPositiveRankPraise(myFinalEntry.rank)}
               </p>
             )}
-            <p className="text-[11px] font-semibold text-violet-700 bg-purple-50 border border-purple-100 rounded-xl px-3 py-1.5 mb-3">
-              {RANKING_RULE_TEXT}
+            <p className="text-[11px] font-semibold text-violet-700 bg-purple-50 border border-purple-100 rounded-xl px-3 py-1 mb-3">
+              {RANKING_RULE_TEXT} · <span className="font-mono">{BUILD_LABEL}</span>
             </p>
+
+            <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] gap-3 items-start text-left">
+              <div className="min-w-0 flex flex-col gap-2.5">
 
             {/* Reward Breakdown Card — EXACTLY ONE breakdown read strictly from frozen finalResults entry! */}
             <div className="mb-3 rounded-2xl border border-amber-200 bg-gradient-to-br from-amber-50 to-pink-50 p-3.5 text-left">
@@ -2443,7 +2843,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
 
             {/* Dismissible Sign-in Invite on Results Modal for Guests ONLY */}
             {isGuestView && showSignInInvite && onGoogleSignIn && onDismissSignInInvite && (
-              <div className="mb-3">
+              <div>
                 <SignInInviteCard
                   compact
                   title="Chơi khách không lưu lên Bảng vinh danh"
@@ -2456,23 +2856,8 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
               </div>
             )}
 
-            {/* Privacy-safe Before / After Card (reads canonical frozen score & %, NO PII!) */}
-            {frozenResults && myFinalEntry && (
-              <div className="mb-3">
-                <BeforeAfterCard
-                  compact
-                  character={myChar}
-                  characterStyle={state.characterStyle}
-                  modeLabel="Buổi chơi cùng bạn"
-                  score={myFinalEntry.score}
-                  progressPct={myFinalEntry.progress}
-                  lesson={todayLesson}
-                />
-              </div>
-            )}
-
             {/* Ranked Players List — ONLY from complete canonical Firestore finalResults (NO live fallback!) */}
-            <div className="space-y-2 mb-4 text-left">
+            <div className="space-y-1.5 text-left min-w-0">
               {frozenResults && myFinalEntry ? (
                 frozenResults.rankedMembers.map((m) => {
                   const isMe = m.memberId === userUid;
@@ -2486,25 +2871,35 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                           !(isHostRow && hostDisconnected)
                       );
                   const vote = liveMember?.rematchVote || 'none';
+                  const rChar = CHARACTERS.find((c) => c.id === m.charId) || CHARACTERS[0];
+                  const rStyle = normalizeCharacterStyle(m.charStyle);
+                  const rAngle = normalizeViewAngle(m.viewAngle);
                   return (
                     <div
                       key={m.memberId}
-                      className={`rounded-xl px-3.5 py-2 text-xs font-bold ${
+                      className={`rounded-xl px-2.5 py-1.5 text-xs font-bold min-w-0 flex items-center gap-2 ${
                         isMe
                           ? 'bg-pink-50 border border-pink-300 text-violet-950'
                           : 'bg-purple-50/50 text-slate-700'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate">
+                      <div className="h-9 w-9 rounded-lg overflow-hidden border border-white shrink-0">
+                        <CharacterAvatar character={rChar} style={rStyle} angle={rAngle} />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 min-w-0">
+                        <span className="truncate min-w-0">
                           #{m.rank} · {m.displayName}{' '}
+                          <span className="text-[10px] font-semibold text-slate-500">
+                            ({getStyleShortLabel(rStyle)})
+                          </span>{' '}
                           {isHostRow && (
                             <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-900">
                               Chủ phòng
                             </span>
                           )}
                         </span>
-                        <span className="tabular-nums text-amber-800 shrink-0">
+                        <span className="tabular-nums text-amber-800 shrink-0 whitespace-nowrap">
                           {m.score.toLocaleString('vi-VN')}đ · {m.progress}% · +{m.totalCoins} Coin
                         </span>
                       </div>
@@ -2523,18 +2918,19 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                         <span>
                           {!online ? (
                             <span className="text-rose-600">
-                              {isHostRow ? 'Chủ phòng đã rời phòng' : 'Đã rời / Mất kết nối'}
+                              {isHostRow ? 'Chủ phòng đã rời' : 'Đã rời'}
                             </span>
                           ) : vote === 'yes' ? (
-                            <span className="text-emerald-700">✓ Đã đồng ý chơi lại</span>
+                            <span className="text-emerald-700">✓ Đấu lại</span>
                           ) : vote === 'no' ? (
-                            <span className="text-rose-600">✗ Đã rời / không chơi lại</span>
+                            <span className="text-rose-600">✗ Đã rời</span>
                           ) : hostDisconnected ? (
-                            <span className="text-slate-500">Đang xem kết quả</span>
+                            <span className="text-slate-500">Đang xem</span>
                           ) : (
-                            <span className="text-slate-500">Đang chờ chọn đấu lại...</span>
+                            <span className="text-slate-500">Chờ chọn...</span>
                           )}
                         </span>
+                      </div>
                       </div>
                     </div>
                   );
@@ -2548,32 +2944,32 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
 
             {/* Rematch / Leave Notices */}
             {hostDisconnected && (
-              <div className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-950">
-                Chủ phòng đã rời phòng — kết quả của bạn vẫn được giữ nguyên. Không thể đấu lại trong phòng này.
+              <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-950">
+                Chủ phòng đã rời phòng — kết quả vẫn được giữ nguyên. Không thể đấu lại trong phòng này.
               </div>
             )}
             {!hostDisconnected && !canRematch && (
-              <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900">
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900">
                 Chỉ còn 1 người trong phòng — không thể đấu lại. Hãy rời phòng hoặc tạo phòng mới.
               </div>
             )}
             {rematchNotice && (
-              <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900">
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900">
                 {rematchNotice}
               </div>
             )}
             {canRematch && myRematchVote === 'yes' && waitingForNames.length > 0 && (
-              <div className="mb-3 text-[11px] font-semibold text-violet-700">
+              <div className="text-[11px] font-semibold text-violet-700">
                 Đã sẵn sàng đấu lại! Đang chờ: {waitingForNames.join(', ')}...
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2 pt-0.5">
               <button
                 type="button"
                 disabled={!canRematch || rematchBusy || myRematchVote === 'yes'}
                 onClick={() => void handleVoteRematch()}
-                className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-pink-500 to-violet-500 px-5 py-2.5 text-xs font-bold text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-pink-500 to-violet-500 px-5 py-2 text-xs font-bold text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <RotateCcw className="h-4 w-4" />
                 {myRematchVote === 'yes' ? 'Đã chọn Đấu lại' : 'Đấu lại'}
@@ -2581,10 +2977,32 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
               <button
                 type="button"
                 onClick={() => void handleLeave(true)}
-                className="rounded-full border border-purple-200 bg-white px-5 py-2.5 text-xs font-bold text-violet-900 cursor-pointer hover:bg-purple-50"
+                className="rounded-full border border-purple-200 bg-white px-5 py-2 text-xs font-bold text-violet-900 cursor-pointer hover:bg-purple-50"
               >
                 {canRematch ? 'Từ chối / Rời phòng' : 'Rời phòng'}
               </button>
+            </div>
+              </div>
+
+              {/* Right column: compact privacy-safe Before / After Card */}
+              <div className="min-w-0">
+                {frozenResults && myFinalEntry ? (
+                  <BeforeAfterCard
+                    compact
+                    character={CHARACTERS.find((c) => c.id === myFinalEntry.charId) || myChar}
+                    characterStyle={normalizeCharacterStyle(myFinalEntry.charStyle)}
+                    viewAngle={normalizeViewAngle(myFinalEntry.viewAngle)}
+                    modeLabel="Buổi chơi cùng bạn"
+                    score={myFinalEntry.score}
+                    progressPct={myFinalEntry.progress}
+                    lesson={todayLesson}
+                  />
+                ) : (
+                  <div className="rounded-2xl border border-dashed border-purple-200 bg-purple-50/40 p-5 text-center text-xs font-semibold text-violet-700">
+                    Thẻ Trước / Sau sẽ hiện ngay sau khi kết quả chung được chốt xong.
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>

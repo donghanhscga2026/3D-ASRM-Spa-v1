@@ -9,7 +9,7 @@ interface RulesScreenProps {
 
 export const RulesScreen: React.FC<RulesScreenProps> = ({ onNavigate }) => {
   return (
-    <section className="animate-screen-reveal relative z-10 flex-1 overflow-y-auto px-4 py-8 md:px-10 flex flex-col items-center justify-center">
+    <section className="animate-screen-reveal relative z-10 flex-1 w-full max-w-full min-w-0 overflow-y-auto overflow-x-clip px-3.5 py-6 md:px-8 flex flex-col items-center justify-center">
       <div className="w-full max-w-[880px]">
         <div className="text-center mb-7">
           <h2

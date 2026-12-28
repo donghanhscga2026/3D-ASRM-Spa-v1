@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { ACHIEVEMENTS } from '../data/gameData';
 import { COIN_DISCLAIMER, filterSafeDisplayName, SAFE_SUGGESTED_NAMES } from '../data/education';
+import { BUILD_LABEL } from '../lib/buildInfo';
 import { MappedAuthError, UpgradeConflictNotice } from '../lib/authHelpers';
 import { CoinTransaction, GameState } from '../types/game';
 import { expNeededFor } from '../lib/storage';
@@ -523,6 +524,11 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                   </button>
                 </div>
               )}
+
+              <div className="flex items-center justify-between rounded-xl border border-purple-100 bg-purple-50/50 px-3 py-2 text-[11px] font-semibold text-slate-600">
+                <span>Mã phiên bản hiện tại</span>
+                <span className="font-mono font-bold text-violet-800">{BUILD_LABEL}</span>
+              </div>
 
               {/* Change Password (Email/Password permanent accounts only) */}
               {isPermanentAccount && hasPasswordProvider && (

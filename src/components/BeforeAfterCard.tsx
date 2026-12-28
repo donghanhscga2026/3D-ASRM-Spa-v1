@@ -6,12 +6,19 @@ import {
   shareBeforeAfterCard,
   triggerBlobDownload,
 } from '../lib/beforeAfterImage';
-import { CharacterData, CharacterStyle } from '../types/game';
+import { CharacterData, CharacterStyle, CharacterViewAngle } from '../types/game';
+import {
+  getAngleShortLabel,
+  getStyleShortLabel,
+  normalizeCharacterStyle,
+  normalizeViewAngle,
+} from '../lib/characterStyles';
 import { CharacterAvatar } from './CharacterAvatar';
 
 interface BeforeAfterCardProps {
   character: CharacterData;
   characterStyle: CharacterStyle;
+  viewAngle?: CharacterViewAngle;
   modeLabel: string;
   score: number;
   progressPct?: number;
@@ -35,6 +42,7 @@ function resolvePortraitSrc(ch: CharacterData, style: CharacterStyle): string {
 export const BeforeAfterCard: React.FC<BeforeAfterCardProps> = ({
   character,
   characterStyle,
+  viewAngle = 'front',
   modeLabel,
   score,
   progressPct,
@@ -48,12 +56,16 @@ export const BeforeAfterCard: React.FC<BeforeAfterCardProps> = ({
   const [busyAction, setBusyAction] = useState<'download' | 'share' | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const portraitSrc = resolvePortraitSrc(character, characterStyle);
+  const safeStyle = normalizeCharacterStyle(characterStyle);
+  const safeAngle = normalizeViewAngle(viewAngle);
+  const portraitSrc = resolvePortraitSrc(character, safeStyle);
   const effectiveBefore = beforeSnapshot || portraitSrc;
   const effectiveAfter = afterSnapshot || portraitSrc;
 
   const buildInput = () => ({
     characterName: character.name,
+    styleLabel: `${getStyleShortLabel(safeStyle)} (${getAngleShortLabel(safeAngle)})`,
+    viewAngle: safeAngle,
     modeLabel,
     score,
     progressPct,
@@ -93,11 +105,14 @@ export const BeforeAfterCard: React.FC<BeforeAfterCardProps> = ({
 
   return (
     <div className="rounded-2xl border border-pink-200 bg-gradient-to-br from-pink-50/70 via-white to-sky-50/70 p-3.5 text-left">
-      <div className="flex items-center justify-between gap-2 mb-2">
-        <span className="text-xs font-extrabold text-violet-950">
-          Thẻ Trước / Sau · {character.name}
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <span className="text-xs font-extrabold text-violet-950 truncate">
+          Trước / Sau · {character.name}{' '}
+          <span className="font-semibold text-pink-700">
+            ({getStyleShortLabel(safeStyle)} · {getAngleShortLabel(safeAngle)})
+          </span>
         </span>
-        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-800 shrink-0">
           <ShieldCheck className="h-3 w-3" />
           Không thông tin cá nhân
         </span>
@@ -150,7 +165,7 @@ export const BeforeAfterCard: React.FC<BeforeAfterCardProps> = ({
         <div className="grid grid-cols-2 gap-2.5 mb-2.5">
           <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 aspect-[4/3]">
             <div className="h-full w-full opacity-80 grayscale-[0.28] contrast-95">
-              <CharacterAvatar character={character} style={characterStyle} />
+              <CharacterAvatar character={character} style={safeStyle} angle={safeAngle} />
             </div>
             <span className="absolute top-1.5 left-1.5 rounded-full bg-slate-900/70 px-2 py-0.5 text-[10px] font-bold text-white">
               Trước
@@ -158,7 +173,7 @@ export const BeforeAfterCard: React.FC<BeforeAfterCardProps> = ({
           </div>
           <div className="relative overflow-hidden rounded-2xl border-2 border-pink-300 bg-pink-50 aspect-[4/3] shadow-sm">
             <div className="h-full w-full brightness-105 saturate-110">
-              <CharacterAvatar character={character} style={characterStyle} />
+              <CharacterAvatar character={character} style={safeStyle} angle={safeAngle} />
             </div>
             <span className="absolute top-1.5 left-1.5 rounded-full bg-pink-600/90 px-2 py-0.5 text-[10px] font-bold text-white">
               Sau

@@ -35,6 +35,8 @@ export type HairStyle = 'soft' | 'bob' | 'side' | 'wave' | 'twin';
 
 export type CharacterStyle = 'realistic' | 'anime2d' | 'pixar3d';
 
+export type CharacterViewAngle = 'front' | 'left' | 'right' | 'closeup';
+
 export type LightingPresetId = 'dawn' | 'sunset' | 'lavender';
 
 export type CameraPresetId = 'front' | 'angle' | 'closeup' | 'room';
@@ -222,6 +224,7 @@ export interface GameState {
   unlockedChars: string[];
   selectedChar: string;
   characterStyle: CharacterStyle;
+  viewAngle?: CharacterViewAngle;
   ownedItems: string[];
   equipped: {
     head: string | null;
@@ -305,6 +308,7 @@ export interface FinalResultMember {
   avatarUrl: string;
   charId: string;
   charStyle: CharacterStyle;
+  viewAngle?: CharacterViewAngle;
   score: number;
   progress: number;
   combo: number;
@@ -346,6 +350,8 @@ export interface RoomDoc {
   hostLeftAtMs?: number;
   closeAfterMs?: number;
   allLeftAtMs?: number;
+  participantIds?: string[];
+  buildVersion?: string;
   finalResults?: FinalMatchResults | null;
 }
 
@@ -355,8 +361,10 @@ export interface RoomMember {
   avatarUrl: string;
   charId: string;
   charStyle: CharacterStyle;
+  viewAngle?: CharacterViewAngle;
   isBot: boolean;
   ready: boolean;
+  buildVersion?: string;
   matchKey?: string;
   progress: number;
   score: number;

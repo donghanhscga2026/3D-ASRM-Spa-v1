@@ -13,6 +13,7 @@ import {
 } from 'firebase/firestore';
 import {
   CharacterStyle,
+  CharacterViewAngle,
   CoinTransaction,
   DailyLearningState,
   GameState,
@@ -21,6 +22,7 @@ import {
 } from '../types/game';
 import { DEFAULT_STATE, getCurrentWeekKey, getTodayKey } from './storage';
 import { normalizeDailyLearning } from './dailyLearning';
+import { normalizeCharacterStyle, normalizeViewAngle } from './characterStyles';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { MutationResult, clampInt, sanitizeTxDocId } from './saveMutations';
 
@@ -41,6 +43,7 @@ export interface PlayerSaveDoc {
   unlockedChars: string[];
   selectedChar: string;
   characterStyle: CharacterStyle;
+  viewAngle?: CharacterViewAngle;
   ownedItems: string[];
   equippedHead: string;
   equippedDecor: string[];
@@ -88,10 +91,8 @@ function stateToPayload(uid: string, state: GameState, includeCreatedAt: boolean
     weeklyKey: (state.weeklyKey || getCurrentWeekKey()).slice(0, 16),
     unlockedChars: sanitizeStringList(state.unlockedChars, 30),
     selectedChar: sanitizeId(state.selectedChar, 'mai'),
-    characterStyle:
-      state.characterStyle === 'anime2d' || state.characterStyle === 'pixar3d'
-        ? state.characterStyle
-        : 'realistic',
+    characterStyle: normalizeCharacterStyle(state.characterStyle),
+    viewAngle: normalizeViewAngle(state.viewAngle),
     ownedItems: sanitizeStringList(state.ownedItems, 40),
     equippedHead: state.equipped.head ? sanitizeId(state.equipped.head, '') : '',
     equippedDecor: sanitizeStringList(state.equipped.decor, 20),
@@ -165,12 +166,8 @@ export function docToGameState(data: Record<string, unknown>): GameState {
       : DEFAULT_STATE.unlockedChars,
     selectedChar:
       typeof data.selectedChar === 'string' ? data.selectedChar : DEFAULT_STATE.selectedChar,
-    characterStyle:
-      rawStyle === 'anime2d'
-        ? 'anime2d'
-        : rawStyle === 'pixar3d' || rawStyle === 'voxel'
-          ? 'pixar3d'
-          : 'realistic',
+    characterStyle: normalizeCharacterStyle(rawStyle),
+    viewAngle: normalizeViewAngle(data.viewAngle),
     ownedItems: Array.isArray(data.ownedItems)
       ? (data.ownedItems as string[])
       : DEFAULT_STATE.ownedItems,
@@ -419,6 +416,7 @@ export async function updateCloudPreferences(
     displayName?: string;
     selectedChar?: string;
     characterStyle?: CharacterStyle;
+    viewAngle?: CharacterViewAngle;
     lighting?: LightingPresetId;
     achievements?: string[];
   }
@@ -434,10 +432,10 @@ export async function updateCloudPreferences(
     patch.selectedChar = sanitizeId(prefs.selectedChar, 'mai');
   }
   if (prefs.characterStyle !== undefined) {
-    patch.characterStyle =
-      prefs.characterStyle === 'anime2d' || prefs.characterStyle === 'pixar3d'
-        ? prefs.characterStyle
-        : 'realistic';
+    patch.characterStyle = normalizeCharacterStyle(prefs.characterStyle);
+  }
+  if (prefs.viewAngle !== undefined) {
+    patch.viewAngle = normalizeViewAngle(prefs.viewAngle);
   }
   if (prefs.lighting !== undefined) {
     patch.lighting =

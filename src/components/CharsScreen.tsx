@@ -10,14 +10,28 @@ import {
   Gift,
   Star,
   Target,
+  Shuffle,
 } from 'lucide-react';
 import { CHARACTERS, SHOP_ITEM_MAP } from '../data/gameData';
 import {
   getCharacterUnlockProgress,
   getNextLockedCharacter,
 } from '../data/characterUnlock';
+import {
+  CHARACTER_STYLE_LIST,
+  CHARACTER_STYLE_META,
+  CHARACTER_VIEW_ANGLES,
+  normalizeViewAngle,
+  pickRandomCharacterLook,
+} from '../lib/characterStyles';
 import { audioEngine } from '../lib/audioEngine';
-import { CharacterData, CharacterStyle, GameState, ScreenId } from '../types/game';
+import {
+  CharacterData,
+  CharacterStyle,
+  CharacterViewAngle,
+  GameState,
+  ScreenId,
+} from '../types/game';
 import { CharacterAvatar } from './CharacterAvatar';
 
 interface CharsScreenProps {
@@ -25,6 +39,7 @@ interface CharsScreenProps {
   onSelectChar: (id: string) => void;
   onUnlockChar: (id: string) => void;
   onChangeStyle: (style: CharacterStyle) => void;
+  onChangeViewAngle?: (angle: CharacterViewAngle) => void;
   onStartGame: () => void;
   onNavigate: (screen: ScreenId) => void;
 }
@@ -40,10 +55,12 @@ export const CharsScreen: React.FC<CharsScreenProps> = ({
   onSelectChar,
   onUnlockChar,
   onChangeStyle,
+  onChangeViewAngle,
   onStartGame,
   onNavigate,
 }) => {
   const [inspectId, setInspectId] = useState<string>(state.selectedChar);
+  const currentAngle = normalizeViewAngle(state.viewAngle);
   const inspectedChar =
     CHARACTERS.find((c) => c.id === inspectId) ||
     CHARACTERS.find((c) => c.id === state.selectedChar) ||
@@ -68,7 +85,7 @@ export const CharsScreen: React.FC<CharsScreenProps> = ({
   };
 
   return (
-    <section className="animate-screen-reveal relative z-10 flex-1 overflow-y-auto px-4 py-6 md:px-8 flex flex-col items-center">
+    <section className="animate-screen-reveal relative z-10 flex-1 w-full max-w-full min-w-0 overflow-y-auto overflow-x-clip px-3.5 py-5 md:px-8 flex flex-col items-center">
       <div className="w-full max-w-[1060px]">
         <div className="text-center mb-4">
           <h2
@@ -83,38 +100,68 @@ export const CharsScreen: React.FC<CharsScreenProps> = ({
 
           {/* Character Style Toggle (3 Wholesome Illustrated Styles) */}
           <div className="inline-flex flex-wrap items-center justify-center gap-1 rounded-full bg-white/90 border border-purple-200/80 p-1 shadow-sm">
-            <button
-              type="button"
-              onClick={() => onChangeStyle('realistic')}
-              className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                state.characterStyle === 'realistic'
-                  ? 'bg-gradient-to-r from-pink-500 to-violet-500 text-white shadow-sm'
-                  : 'text-slate-600 hover:text-violet-900'
-              }`}
-            >
-              Minh họa truyện tranh
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeStyle('anime2d')}
-              className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                state.characterStyle === 'anime2d'
+            {CHARACTER_STYLE_LIST.map((stId) => {
+              const meta = CHARACTER_STYLE_META[stId];
+              const active = state.characterStyle === stId;
+              const activeCls =
+                stId === 'anime2d'
                   ? 'bg-gradient-to-r from-rose-400 to-fuchsia-500 text-white shadow-sm'
-                  : 'text-slate-600 hover:text-violet-900'
-              }`}
-            >
-              Hoạt hình 2D Nhật
-            </button>
+                  : stId === 'pixar3d'
+                    ? 'bg-gradient-to-r from-sky-500 to-indigo-500 text-white shadow-sm'
+                    : 'bg-gradient-to-r from-pink-500 to-violet-500 text-white shadow-sm';
+              return (
+                <button
+                  key={stId}
+                  type="button"
+                  onClick={() => onChangeStyle(stId)}
+                  className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                    active ? activeCls : 'text-slate-600 hover:text-violet-900'
+                  }`}
+                >
+                  {meta.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <p className="mt-1.5 text-[11px] text-slate-500 max-w-2xl mx-auto">
+            {CHARACTER_STYLE_META[state.characterStyle]?.desc} · Không xếp hạng hay thưởng theo ngoại hình hay độ tuổi.
+          </p>
+
+          {/* Viewing Angle Picker + Random Variety Button */}
+          <div className="mt-2.5 flex flex-wrap items-center justify-center gap-1.5">
+            <span className="text-[11px] font-bold text-violet-800 mr-0.5">Góc nhìn:</span>
+            {CHARACTER_VIEW_ANGLES.map((ang) => (
+              <button
+                key={ang.id}
+                type="button"
+                onClick={() => onChangeViewAngle?.(ang.id)}
+                className={`rounded-full border px-3 py-1 text-[11px] font-bold cursor-pointer whitespace-nowrap transition-colors ${
+                  currentAngle === ang.id
+                    ? 'border-violet-500 bg-violet-600 text-white'
+                    : 'border-purple-200 bg-white text-violet-900 hover:bg-purple-50'
+                }`}
+              >
+                {ang.label}
+              </button>
+            ))}
             <button
               type="button"
-              onClick={() => onChangeStyle('pixar3d')}
-              className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
-                state.characterStyle === 'pixar3d'
-                  ? 'bg-gradient-to-r from-sky-500 to-indigo-500 text-white shadow-sm'
-                  : 'text-slate-600 hover:text-violet-900'
-              }`}
+              onClick={() => {
+                const pick = pickRandomCharacterLook(state.unlockedChars, {
+                  currentCharId: state.selectedChar,
+                  currentStyle: state.characterStyle,
+                  currentAngle,
+                });
+                onChangeStyle(pick.charStyle);
+                onChangeViewAngle?.(pick.viewAngle);
+                onSelectChar(pick.charId);
+                setInspectId(pick.charId);
+              }}
+              className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100 cursor-pointer whitespace-nowrap"
             >
-              Hoạt hình 3D Pixar
+              <Shuffle className="h-3.5 w-3.5" />
+              Chọn ngẫu nhiên
             </button>
           </div>
         </div>
@@ -124,7 +171,11 @@ export const CharsScreen: React.FC<CharsScreenProps> = ({
           <div className="mb-4 rounded-2xl bg-gradient-to-r from-amber-50 via-rose-50 to-violet-50 border border-amber-200/90 px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-sm">
             <div className="flex items-center gap-3 min-w-0">
               <div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl border-2 border-white shadow-sm">
-                <CharacterAvatar character={nextLocked.char} style={state.characterStyle} />
+                <CharacterAvatar
+                  character={nextLocked.char}
+                  style={state.characterStyle}
+                  angle={currentAngle}
+                />
               </div>
               <div className="min-w-0">
                 <div className="text-[11px] font-bold uppercase tracking-wide text-amber-800 flex items-center gap-1">
@@ -135,7 +186,7 @@ export const CharsScreen: React.FC<CharsScreenProps> = ({
                   {nextLocked.char.name} — {nextLocked.progress.label}
                 </div>
                 <div className="mt-1.5 flex items-center gap-2">
-                  <div className="h-2 w-40 sm:w-56 overflow-hidden rounded-full bg-white/90 border border-amber-200">
+                  <div className="h-2 w-full max-w-[224px] overflow-hidden rounded-full bg-white/90 border border-amber-200">
                     <div
                       className="h-full rounded-full bg-gradient-to-r from-amber-400 to-pink-500 transition-all"
                       style={{
@@ -234,7 +285,7 @@ export const CharsScreen: React.FC<CharsScreenProps> = ({
                     state.characterStyle === 'realistic' ? 'rounded-2xl' : 'rounded-2xl'
                   } ${!unlocked && !prog.met ? 'grayscale-[0.45] brightness-95' : ''}`}
                 >
-                  <CharacterAvatar character={char} style={state.characterStyle} />
+                  <CharacterAvatar character={char} style={state.characterStyle} angle={currentAngle} />
                 </div>
 
                 <div className="text-[13px] font-extrabold text-violet-950 tracking-wide">
@@ -286,7 +337,7 @@ export const CharsScreen: React.FC<CharsScreenProps> = ({
           <div className="flex flex-col md:flex-row gap-5 items-start">
             <div className="flex flex-col items-center shrink-0 mx-auto md:mx-0">
               <div className="h-28 w-28 md:h-32 md:w-32 overflow-hidden rounded-3xl border-4 border-pink-100 shadow-md mb-2.5">
-                <CharacterAvatar character={inspectedChar} style={state.characterStyle} />
+                <CharacterAvatar character={inspectedChar} style={state.characterStyle} angle={currentAngle} />
               </div>
               <button
                 type="button"

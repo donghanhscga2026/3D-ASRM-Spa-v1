@@ -65,6 +65,7 @@ import {
 } from './lib/storage';
 import {
   CharacterStyle,
+  CharacterViewAngle,
   CoinTransaction,
   DailyMissionId,
   GameState,
@@ -448,14 +449,26 @@ export default function App() {
         });
       }
       const labels: Record<CharacterStyle, string> = {
-        realistic: 'Đã chuyển sang Minh họa truyện tranh!',
-        anime2d: 'Đã chuyển sang Công chúa Anime 2D Nhật Bản!',
+        realistic: 'Đã chuyển sang Minh họa tả thực (hư cấu)!',
+        anime2d: 'Đã chuyển sang Hoạt hình 2D Nhật Bản!',
         pixar3d: 'Đã chuyển sang Hoạt hình 3D Pixar!',
       };
       showToast(labels[style]);
     },
     [showToast]
   );
+
+  const handleChangeViewAngle = useCallback((angle: CharacterViewAngle) => {
+    audioEngine.playChime('click');
+    setState((prev) => ({
+      ...prev,
+      viewAngle: angle,
+    }));
+    const activeUser = userRef.current;
+    if (activeUser) {
+      void updateCloudPreferences(activeUser.uid, { viewAngle: angle });
+    }
+  }, []);
 
   const syncSignedInLeaderboard = useCallback(
     async (targetUser: User | null, save: GameState, nameOverride?: string) => {
@@ -1692,8 +1705,8 @@ export default function App() {
     : null;
 
   return (
-    <div className="min-h-screen w-full flex items-center justify-center p-0 sm:p-3 md:p-4">
-      <div className="relative flex w-full max-w-[1260px] h-[100dvh] sm:h-[min(760px,calc(100dvh-24px))] flex-col overflow-hidden sm:rounded-[28px] bg-gradient-to-br from-[#fdf2f8] via-[#f5f3ff] to-[#e0f2fe] sm:border-2 border-white/85 sm:shadow-[0_28px_80px_rgba(0,0,0,0.55)]">
+    <div className="min-h-[100dvh] w-full max-w-[100vw] overflow-x-clip flex items-center justify-center p-0 sm:p-3 md:p-4">
+      <div className="relative flex w-full max-w-[1260px] min-w-0 h-[100dvh] sm:h-[min(760px,calc(100dvh-24px))] flex-col overflow-hidden sm:rounded-[28px] bg-gradient-to-br from-[#fdf2f8] via-[#f5f3ff] to-[#e0f2fe] sm:border-2 border-white/85 sm:shadow-[0_28px_80px_rgba(0,0,0,0.55)]">
         {screen !== 'game' && screen !== 'multiplayer' && <AmbientOrbs />}
 
         {/* Toast Notification */}
@@ -1761,6 +1774,7 @@ export default function App() {
             onSelectChar={handleSelectChar}
             onUnlockChar={handleUnlockChar}
             onChangeStyle={handleChangeCharacterStyle}
+            onChangeViewAngle={handleChangeViewAngle}
             onStartGame={handleStartGame}
             onNavigate={handleNavigate}
           />
@@ -1822,6 +1836,9 @@ export default function App() {
             onDismissSignInInvite={handleDismissSignInInvite}
             onEnsureGuestSession={ensureGuestSession}
             onUpdateDisplayName={handleUpdateDisplayName}
+            onSelectChar={handleSelectChar}
+            onChangeStyle={handleChangeCharacterStyle}
+            onChangeViewAngle={handleChangeViewAngle}
             onRequestAuth={() => handleOpenEmailAuth('login')}
             onFinishMultiplayer={handleFinishMultiplayer}
             onNavigate={handleNavigate}

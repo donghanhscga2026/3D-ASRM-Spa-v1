@@ -1,7 +1,10 @@
 import { DailyLesson } from '../data/education';
+import { CharacterViewAngle } from '../types/game';
 
 export interface BeforeAfterExportInput {
   characterName: string;
+  styleLabel?: string;
+  viewAngle?: CharacterViewAngle;
   modeLabel: string;
   score: number;
   progressPct?: number;
@@ -49,7 +52,8 @@ function drawCoverImage(
   y: number,
   w: number,
   h: number,
-  filter?: string
+  filter?: string,
+  viewAngle: CharacterViewAngle = 'front'
 ) {
   ctx.save();
   drawRoundedRect(ctx, x, y, w, h, 24);
@@ -57,21 +61,23 @@ function drawCoverImage(
   if (filter && 'filter' in ctx) {
     ctx.filter = filter;
   }
+  const zoom =
+    viewAngle === 'closeup' ? 1.24 : viewAngle === 'left' || viewAngle === 'right' ? 1.16 : 1.08;
   const imgRatio = img.width / Math.max(1, img.height);
   const boxRatio = w / Math.max(1, h);
   let dw = w;
   let dh = h;
-  let dx = x;
-  let dy = y;
   if (imgRatio > boxRatio) {
-    dh = h;
-    dw = h * imgRatio;
-    dx = x - (dw - w) / 2;
+    dh = h * zoom;
+    dw = dh * imgRatio;
   } else {
-    dw = w;
-    dh = w / imgRatio;
-    dy = y - (dh - h) * 0.28;
+    dw = w * zoom;
+    dh = dw / imgRatio;
   }
+  const biasX = viewAngle === 'left' ? 0.25 : viewAngle === 'right' ? 0.75 : 0.5;
+  const biasY = viewAngle === 'closeup' ? 0.2 : 0.28;
+  const dx = x - (dw - w) * biasX;
+  const dy = y - (dh - h) * biasY;
   ctx.drawImage(img, dx, dy, dw, dh);
   ctx.restore();
 }
@@ -156,7 +162,8 @@ export async function generateBeforeAfterCardBlob(
 
   ctx.fillStyle = '#64748b';
   ctx.font = '600 22px system-ui, -apple-system, sans-serif';
-  ctx.fillText(`${input.modeLabel} · ${input.characterName}`, width / 2, 190);
+  const styleSuffix = input.styleLabel ? ` · ${input.styleLabel}` : '';
+  ctx.fillText(`${input.modeLabel} · ${input.characterName}${styleSuffix}`, width / 2, 190);
 
   // Before / After image boxes
   const boxW = 368;
@@ -191,7 +198,8 @@ export async function generateBeforeAfterCardBlob(
         imgY,
         boxW,
         boxH,
-        bx === leftX ? 'saturate(0.72) contrast(0.92)' : 'saturate(1.08) brightness(1.03)'
+        bx === leftX ? 'saturate(0.72) contrast(0.92)' : 'saturate(1.08) brightness(1.03)',
+        input.viewAngle || 'front'
       );
     } else {
       ctx.fillStyle = '#94a3b8';

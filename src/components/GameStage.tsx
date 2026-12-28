@@ -998,7 +998,7 @@ export const GameStage: React.FC<GameStageProps> = ({
   const isDarkTheme = state.lighting === 'lavender';
 
   return (
-    <section className="relative z-10 flex-1 overflow-hidden bg-[#f7e7ef]">
+    <section className="relative z-10 flex-1 w-full max-w-full min-w-0 overflow-hidden bg-[#f7e7ef]">
       {/* Isolated WebGL Mount Container */}
       <div
         ref={mountRef}
@@ -1353,7 +1353,7 @@ export const GameStage: React.FC<GameStageProps> = ({
                 <div className="flex items-center gap-1 overflow-x-auto">
                   {(
                     [
-                      { id: 'realistic', label: 'Minh họa' },
+                      { id: 'realistic', label: 'Tả thực' },
                       { id: 'anime2d', label: '2D Nhật' },
                       { id: 'pixar3d', label: '3D Pixar' },
                     ] as const
@@ -1414,6 +1414,7 @@ export const GameStage: React.FC<GameStageProps> = ({
         <GlowUpModal
           character={character}
           characterStyle={state.characterStyle}
+          viewAngle={state.viewAngle || 'front'}
           reward={reward}
           playerLevel={state.level}
           beforeSnapshot={beforeSnap}

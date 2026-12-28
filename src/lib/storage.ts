@@ -1,5 +1,6 @@
 import { CoinTransaction, GameState } from '../types/game';
 import { createDefaultDailyLearning, normalizeDailyLearning } from './dailyLearning';
+import { normalizeViewAngle } from './characterStyles';
 
 const SAVE_KEY = 'asmr_spa_save_v6';
 const TX_KEY = 'asmr_spa_tx_local_v1';
@@ -35,6 +36,7 @@ export const DEFAULT_STATE: GameState = {
   unlockedChars: ['mai', 'minhanh'],
   selectedChar: 'mai',
   characterStyle: 'realistic',
+  viewAngle: 'front',
   ownedItems: [],
   equipped: {
     head: null,
@@ -103,6 +105,7 @@ export function loadState(): GameState {
           : parsed.characterStyle === 'pixar3d' || (parsed.characterStyle as string) === 'voxel'
             ? 'pixar3d'
             : 'realistic',
+      viewAngle: normalizeViewAngle(parsed.viewAngle),
       ownedItems: Array.isArray(parsed.ownedItems) ? parsed.ownedItems : base.ownedItems,
       equipped: {
         head: parsed.equipped?.head ?? null,

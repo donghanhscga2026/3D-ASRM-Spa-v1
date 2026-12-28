@@ -1,44 +1,44 @@
 import React, { useState } from 'react';
-import { CharacterData, CharacterStyle } from '../types/game';
+import { CharacterData, CharacterStyle, CharacterViewAngle } from '../types/game';
+import {
+  getAngleLabel,
+  getAvatarImageClass,
+  getStyleLabel,
+  normalizeCharacterStyle,
+  normalizeViewAngle,
+} from '../lib/characterStyles';
 
 interface CharacterAvatarProps {
   character: CharacterData;
   style?: CharacterStyle;
+  angle?: CharacterViewAngle;
 }
 
 export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
   character,
   style = 'realistic',
+  angle = 'front',
 }) => {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const safeStyle = normalizeCharacterStyle(style);
+  const safeAngle = normalizeViewAngle(angle);
 
   const targetUrl =
-    style === 'anime2d'
+    safeStyle === 'anime2d'
       ? character.animePortraitUrl
-      : style === 'pixar3d'
+      : safeStyle === 'pixar3d'
         ? character.pixarPortraitUrl
         : character.portraitUrl;
 
   const targetFilter =
-    style === 'anime2d'
+    safeStyle === 'anime2d'
       ? character.animePortraitCssFilter
-      : style === 'pixar3d'
+      : safeStyle === 'pixar3d'
         ? character.pixarPortraitCssFilter
         : character.portraitCssFilter;
 
-  const imgClass =
-    style === 'anime2d'
-      ? 'h-full w-full object-cover object-[50%_40%] scale-[1.12]'
-      : style === 'pixar3d'
-        ? 'h-full w-full object-cover object-[50%_40%] scale-[1.12]'
-        : 'h-full w-full object-cover object-center scale-[1.06]';
-
-  const altText =
-    style === 'anime2d'
-      ? `${character.animeRoleLabel} ${character.name}`
-      : style === 'pixar3d'
-        ? `Hoạt hình 3D Pixar ${character.name}`
-        : `Minh họa truyện tranh ${character.name}`;
+  const imgClass = getAvatarImageClass(safeStyle, safeAngle);
+  const altText = `${getStyleLabel(safeStyle)} · ${character.name} (${getAngleLabel(safeAngle)})`;
 
   if (failedUrl === targetUrl) {
     return (

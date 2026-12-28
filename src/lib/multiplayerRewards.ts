@@ -1,4 +1,5 @@
 import { FinalMatchResults, FinalResultMember, RoomDoc, RoomMember } from '../types/game';
+import { normalizeCharacterStyle, normalizeViewAngle } from './characterStyles';
 
 export const RANKING_RULE_TEXT =
   'Xếp hạng theo Điểm — % hoàn thành chỉ dùng khi bằng điểm';
@@ -170,7 +171,8 @@ export function buildFinalResultsSnapshot(
       displayName: (m.displayName || 'Người chơi').slice(0, 28),
       avatarUrl: (m.avatarUrl || '').slice(0, 260),
       charId: m.charId || 'mai',
-      charStyle: m.charStyle,
+      charStyle: normalizeCharacterStyle(m.charStyle),
+      viewAngle: normalizeViewAngle(m.viewAngle),
       score,
       progress,
       combo,

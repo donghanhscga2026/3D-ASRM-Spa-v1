@@ -10,7 +10,6 @@ import {
   DAILY_MISSION_CONFIGS,
   normalizeDailyLearning,
 } from './dailyLearning';
-import { computeMatchRewardBreakdown } from './multiplayerRewards';
 import { expNeededFor, getCurrentWeekKey, getTodayKey } from './storage';
 
 export interface MutationResult {
@@ -487,48 +486,44 @@ export function computeMultiplayerRewardMutation(
     rank: number;
     score: number;
     challengeDone: boolean;
-    challengeBonusCoins?: number;
-    rankCoins?: number;
-    challengeCoins?: number;
-    totalCoins?: number;
-    expGained?: number;
+    rankCoins: number;
+    challengeCoins: number;
+    totalCoins: number;
+    expGained: number;
     weekKey?: string;
   }
 ): MutationResult {
-  const hasFrozenReward =
-    typeof params.rankCoins === 'number' &&
-    Number.isFinite(params.rankCoins) &&
-    typeof params.challengeCoins === 'number' &&
-    Number.isFinite(params.challengeCoins) &&
-    typeof params.totalCoins === 'number' &&
-    Number.isFinite(params.totalCoins) &&
-    typeof params.expGained === 'number' &&
-    Number.isFinite(params.expGained);
+  // STRICT SINGLE SOURCE OF TRUTH: refuse to recompute rewards from any fallback table!
+  if (
+    typeof params.rankCoins !== 'number' ||
+    !Number.isFinite(params.rankCoins) ||
+    typeof params.challengeCoins !== 'number' ||
+    !Number.isFinite(params.challengeCoins) ||
+    typeof params.totalCoins !== 'number' ||
+    !Number.isFinite(params.totalCoins) ||
+    typeof params.expGained !== 'number' ||
+    !Number.isFinite(params.expGained)
+  ) {
+    throw new Error('Thiếu dữ liệu thưởng đã chốt từ máy chủ.');
+  }
 
-  const rw = hasFrozenReward
-    ? (() => {
-        const safeRank = clampInt(params.rank, 1, 4);
-        const safeDone = Boolean(params.challengeDone);
-        const safeRankCoins = clampInt(params.rankCoins!, 0, 100000);
-        const safeChallengeCoins = safeDone
-          ? clampInt(params.challengeCoins!, 0, 100000)
-          : 0;
-        const safeTotal = safeRankCoins + safeChallengeCoins;
-        const safeExp = clampInt(params.expGained!, 0, 100000);
-        return {
-          rank: safeRank,
-          rankCoins: safeRankCoins,
-          challengeCoins: safeChallengeCoins,
-          challengeDone: safeDone,
-          totalCoins: safeTotal,
-          expGained: safeExp,
-        };
-      })()
-    : computeMatchRewardBreakdown(
-        params.rank,
-        params.challengeDone,
-        params.challengeBonusCoins ?? 0
-      );
+  const safeRank = clampInt(params.rank, 1, 4);
+  const safeDone = Boolean(params.challengeDone);
+  const safeRankCoins = clampInt(params.rankCoins, 0, 100000);
+  const safeChallengeCoins = safeDone ? clampInt(params.challengeCoins, 0, 100000) : 0;
+  const safeTotal = safeRankCoins + safeChallengeCoins;
+  if (Math.round(params.totalCoins) !== safeTotal) {
+    throw new Error('Tổng Coin trận đấu không khớp dữ liệu đã chốt.');
+  }
+  const safeExp = clampInt(params.expGained, 0, 100000);
+  const rw = {
+    rank: safeRank,
+    rankCoins: safeRankCoins,
+    challengeCoins: safeChallengeCoins,
+    challengeDone: safeDone,
+    totalCoins: safeTotal,
+    expGained: safeExp,
+  };
   const cleanScore = clampInt(params.score, 0, 1000000);
   const balanceBefore = clampInt(server.coins, 0, 10000000);
 

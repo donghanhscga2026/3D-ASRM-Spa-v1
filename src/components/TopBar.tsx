@@ -51,8 +51,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   const showMobileNav = activeScreen !== 'game' && activeScreen !== 'multiplayer';
 
   return (
-    <div className="relative z-30 bg-white/88 backdrop-blur-md border-b border-purple-100/80">
-      <header className="flex items-center justify-between gap-2 md:gap-4 px-3.5 py-2.5 md:px-6 md:py-3">
+    <div className="relative z-30 w-full max-w-full min-w-0 overflow-x-clip bg-white/88 backdrop-blur-md border-b border-purple-100/80">
+      <header className="flex w-full min-w-0 items-center justify-between gap-2 md:gap-4 px-3 py-2 md:px-6 md:py-2.5">
         {/* Brand */}
         <button
           type="button"

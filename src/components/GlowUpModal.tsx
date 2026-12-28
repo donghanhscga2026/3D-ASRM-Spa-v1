@@ -1,12 +1,13 @@
 import React, { useMemo } from 'react';
 import { RotateCcw, Sparkles, Star } from 'lucide-react';
 import { getTodayLesson } from '../data/education';
-import { CharacterData, CharacterStyle, SessionReward } from '../types/game';
+import { CharacterData, CharacterStyle, CharacterViewAngle, SessionReward } from '../types/game';
 import { BeforeAfterCard } from './BeforeAfterCard';
 
 interface GlowUpModalProps {
   character: CharacterData;
   characterStyle?: CharacterStyle;
+  viewAngle?: CharacterViewAngle;
   reward: SessionReward;
   playerLevel: number;
   beforeSnapshot: string | null;
@@ -18,6 +19,7 @@ interface GlowUpModalProps {
 export const GlowUpModal: React.FC<GlowUpModalProps> = ({
   character,
   characterStyle = 'realistic',
+  viewAngle = 'front',
   reward,
   playerLevel,
   beforeSnapshot,
@@ -59,6 +61,7 @@ export const GlowUpModal: React.FC<GlowUpModalProps> = ({
           <BeforeAfterCard
             character={character}
             characterStyle={characterStyle}
+            viewAngle={viewAngle}
             modeLabel="Spa thư giãn"
             score={reward.tingles}
             stars={reward.stars}
