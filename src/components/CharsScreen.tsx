@@ -42,6 +42,7 @@ interface CharsScreenProps {
   onUnlockChar: (id: string) => void;
   onChangeStyle: (style: CharacterStyle) => void;
   onChangeViewAngle?: (angle: CharacterViewAngle) => void;
+  onApplyLook?: (charId: string, style: CharacterStyle, angle: CharacterViewAngle) => void;
   onStartGame: () => void;
   onNavigate: (screen: ScreenId) => void;
 }
@@ -58,6 +59,7 @@ export const CharsScreen: React.FC<CharsScreenProps> = ({
   onUnlockChar,
   onChangeStyle,
   onChangeViewAngle,
+  onApplyLook,
   onStartGame,
   onNavigate,
 }) => {
@@ -167,9 +169,13 @@ export const CharsScreen: React.FC<CharsScreenProps> = ({
                   currentStyle: state.characterStyle,
                   currentAngle,
                 });
-                onChangeStyle(pick.charStyle);
-                onChangeViewAngle?.(pick.viewAngle);
-                onSelectChar(pick.charId);
+                if (onApplyLook) {
+                  onApplyLook(pick.charId, pick.charStyle, pick.viewAngle);
+                } else {
+                  onChangeStyle(pick.charStyle);
+                  onChangeViewAngle?.(pick.viewAngle);
+                  onSelectChar(pick.charId);
+                }
                 setInspectId(pick.charId);
               }}
               className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100 cursor-pointer whitespace-nowrap"

@@ -101,7 +101,9 @@ import {
   SkillCardId,
   ToolId,
 } from '../types/game';
+import { getMultiplayerBlemishUVs, projectLandmarkToBedPercent } from '../lib/faceLandmarks';
 import { CharacterAvatar } from './CharacterAvatar';
+import { SpaBedScene } from './SpaBedScene';
 import { SignInInviteCard } from './SignInInviteCard';
 import { BeforeAfterCard } from './BeforeAfterCard';
 
@@ -128,6 +130,7 @@ interface MultiplayerScreenProps {
   onSelectChar?: (charId: string) => void;
   onChangeStyle?: (style: CharacterStyle) => void;
   onChangeViewAngle?: (angle: CharacterViewAngle) => void;
+  onApplyLook?: (charId: string, style: CharacterStyle, angle: CharacterViewAngle) => void;
   onRequestAuth: () => void;
   onFinishMultiplayer: (params: {
     roomCode: string;
@@ -145,14 +148,7 @@ interface MultiplayerScreenProps {
   onNavigate: (screen: ScreenId) => void;
 }
 
-const BLEMISH_POSITIONS: { x: number; y: number }[] = [
-  { x: 34, y: 28 },
-  { x: 64, y: 29 },
-  { x: 28, y: 52 },
-  { x: 72, y: 52 },
-  { x: 36, y: 63 },
-  { x: 64, y: 63 },
-];
+const MULTIPLAYER_BLEMISH_COUNT = 6;
 
 const HEARTBEAT_INTERVAL_MS = 12000;
 const STALE_LOBBY_MS = 30000;
@@ -186,6 +182,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   onSelectChar,
   onChangeStyle,
   onChangeViewAngle,
+  onApplyLook,
   onRequestAuth,
   onFinishMultiplayer,
   onNavigate,
@@ -911,7 +908,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       }).then(({ restored, member }) => {
         if (prevMatchKeyRef.current !== matchKey) return;
         const rejoin = restored
-          ? extractRejoinMemberState(member, matchKey, BLEMISH_POSITIONS.length)
+          ? extractRejoinMemberState(member, matchKey, MULTIPLAYER_BLEMISH_COUNT)
           : null;
         if (rejoin) {
           const restoredSpots = Array.from({ length: rejoin.spotsCleared }, (_, i) => i);
@@ -1511,9 +1508,13 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     const safeAngle = normalizeViewAngle(nextAngle);
     const safeCharId = CHARACTERS.some((c) => c.id === nextCharId) ? nextCharId : state.selectedChar;
     audioEngine.playChime('click');
-    onSelectChar?.(safeCharId);
-    onChangeStyle?.(safeStyle);
-    onChangeViewAngle?.(safeAngle);
+    if (onApplyLook) {
+      onApplyLook(safeCharId, safeStyle, safeAngle);
+    } else {
+      onSelectChar?.(safeCharId);
+      onChangeStyle?.(safeStyle);
+      onChangeViewAngle?.(safeAngle);
+    }
     if (roomCode && userUid && room?.status === 'lobby') {
       setLookBusy(true);
       setLobbyError(null);
@@ -2114,7 +2115,9 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     if (skillId === 'speed' || skillId === 'combo' || skillId === 'precision') {
       setActiveBuffs((prev) => ({ ...prev, [skillId]: now + def.durationSec * 1000 }));
       if (skillId === 'precision') {
-        const nextUncleared = BLEMISH_POSITIONS.findIndex((_, idx) => !clearedSpots.includes(idx));
+        const nextUncleared = Array.from({ length: MULTIPLAYER_BLEMISH_COUNT }).findIndex(
+          (_, idx) => !clearedSpots.includes(idx)
+        );
         if (nextUncleared >= 0) handlePopBlemish(nextUncleared);
       }
       setEffectToast(`${def.icon} Kích hoạt ${def.name} (${def.durationSec}s)!`);
@@ -2600,12 +2603,15 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                         : 'bg-white border-purple-100'
                   }`}
                 >
-                  <div className={`h-16 w-16 rounded-2xl overflow-hidden border-2 border-white shadow-sm mb-2 ${!online ? 'grayscale' : ''}`}>
-                    <CharacterAvatar
-                      character={ch}
-                      style={normalizeCharacterStyle(m.charStyle)}
-                      angle={normalizeViewAngle(m.viewAngle)}
-                    />
+                  <div className={`w-full mb-2 ${!online ? 'grayscale opacity-80' : ''}`}>
+                    <SpaBedScene variant="lobby">
+                      <CharacterAvatar
+                        character={ch}
+                        style={normalizeCharacterStyle(m.charStyle)}
+                        angle={normalizeViewAngle(m.viewAngle)}
+                        softEdge
+                      />
+                    </SpaBedScene>
                   </div>
                   <div className="text-xs font-extrabold text-violet-950 flex items-center gap-1">
                     <span className="truncate max-w-[120px]">{m.displayName}</span>
@@ -3137,58 +3143,66 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
           </div>
         </aside>
 
-        {/* ================= CENTER UNOBSTRUCTED CHARACTER BED ================= */}
+        {/* ================= CENTER UNOBSTRUCTED CHARACTER SPA BED ================= */}
         <div className="multi-area-center p-1">
-          <div
-            className={`relative h-full max-h-full max-w-full aspect-square overflow-hidden rounded-3xl border-2 shadow-inner select-none touch-none ${
-              isSlowed ? 'border-sky-400 ring-4 ring-sky-200' : 'border-pink-300 bg-white'
-            }`}
-            onPointerDown={(e) => {
-              if (isArenaInputLocked) return;
-              strokingRef.current = true;
-              applyBedStroke(e.clientX, e.clientY);
-            }}
-            onPointerMove={(e) => {
-              if (isArenaInputLocked) {
-                strokingRef.current = false;
-                return;
-              }
-              if (strokingRef.current) applyBedStroke(e.clientX, e.clientY);
-            }}
-            onPointerUp={() => (strokingRef.current = false)}
-            onPointerLeave={() => (strokingRef.current = false)}
-            onPointerCancel={() => (strokingRef.current = false)}
-          >
-            <CharacterAvatar character={myChar} style={myBedStyle} angle={myBedAngle} size="full" />
-            <canvas
-              ref={canvasRef}
-              width={360}
-              height={360}
-              className="absolute inset-0 h-full w-full pointer-events-none"
-            />
-            {BLEMISH_POSITIONS.map((pt, idx) =>
-              clearedSpots.includes(idx) ? null : (
-                <button
-                  key={idx}
-                  type="button"
-                  disabled={isArenaInputLocked}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handlePopBlemish(idx);
-                  }}
-                  aria-label="Gắp mụn"
-                  style={{ left: `${pt.x}%`, top: `${pt.y}%` }}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 h-10 w-10 flex items-center justify-center rounded-full cursor-pointer group disabled:pointer-events-none disabled:opacity-45"
-                >
-                  <span className="h-5 w-5 rounded-full bg-rose-400/90 border-2 border-white shadow-sm group-hover:scale-125 transition-transform" />
-                </button>
-              )
-            )}
-            <div className="pointer-events-none absolute top-1.5 left-1.5 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-bold text-violet-950 shadow-sm">
-              {MOOD_PRESETS.find((mp) => mp.id === myMood)?.emoji || '😌'}
-              {isSlowed ? ' ✨' : ''}
+          <SpaBedScene variant="arena" highlight={isSlowed}>
+            <div
+              className="relative h-full w-full select-none touch-none"
+              onPointerDown={(e) => {
+                if (isArenaInputLocked) return;
+                strokingRef.current = true;
+                applyBedStroke(e.clientX, e.clientY);
+              }}
+              onPointerMove={(e) => {
+                if (isArenaInputLocked) {
+                  strokingRef.current = false;
+                  return;
+                }
+                if (strokingRef.current) applyBedStroke(e.clientX, e.clientY);
+              }}
+              onPointerUp={() => (strokingRef.current = false)}
+              onPointerLeave={() => (strokingRef.current = false)}
+              onPointerCancel={() => (strokingRef.current = false)}
+            >
+              <CharacterAvatar
+                character={myChar}
+                style={myBedStyle}
+                angle={myBedAngle}
+                size="full"
+                softEdge
+              />
+              <canvas
+                ref={canvasRef}
+                width={360}
+                height={360}
+                className="absolute inset-0 h-full w-full pointer-events-none"
+              />
+              {getMultiplayerBlemishUVs(myChar.id, myBedStyle).map((uv, idx) => {
+                if (clearedSpots.includes(idx)) return null;
+                const pt = projectLandmarkToBedPercent(uv, myBedStyle, myBedAngle);
+                return (
+                  <button
+                    key={`${myChar.id}_${myBedStyle}_${myBedAngle}_${idx}`}
+                    type="button"
+                    disabled={isArenaInputLocked}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handlePopBlemish(idx);
+                    }}
+                    aria-label="Gắp mụn"
+                    style={{ left: `${pt.x}%`, top: `${pt.y}%` }}
+                    className="absolute -translate-x-1/2 -translate-y-1/2 h-10 w-10 flex items-center justify-center rounded-full cursor-pointer group disabled:pointer-events-none disabled:opacity-45"
+                  >
+                    <span className="h-4.5 w-4.5 rounded-full bg-rose-400/90 border-2 border-white shadow-sm group-hover:scale-125 transition-transform" />
+                  </button>
+                );
+              })}
+              <div className="pointer-events-none absolute top-1.5 left-1.5 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-bold text-violet-950 shadow-sm">
+                {MOOD_PRESETS.find((mp) => mp.id === myMood)?.emoji || '😌'}
+                {isSlowed ? ' ✨' : ''}
+              </div>
             </div>
-          </div>
+          </SpaBedScene>
         </div>
 
         {/* ================= RIGHT VERTICAL COLUMN (Landscape) / BOTTOM 1/3 DOCK (Portrait) ================= */}

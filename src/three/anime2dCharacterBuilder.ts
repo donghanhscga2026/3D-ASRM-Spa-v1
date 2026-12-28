@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CharacterData, MoodId, ToolId } from '../types/game';
+import { getBlemishUVsForLook, getFaceLandmarksForLook } from '../lib/faceLandmarks';
 import { BlemishSpot } from './spaSceneBuilder';
 
 export interface Anime2DCharacterRig {
@@ -17,9 +18,8 @@ export interface Anime2DCharacterRig {
   dispose: () => void;
 }
 
-const PORTRAIT_SIZE = 3.85;
+const PORTRAIT_SIZE = 3.65;
 const PAINT_RES = 512;
-const EXPR_RES = 512;
 
 /**
  * Curved 3D relief matching the centered Japanese 2D Anime Princess portraits.
@@ -58,32 +58,61 @@ function uvToLocal(u: number, v: number, zOffset = 0): THREE.Vector3 {
   );
 }
 
-function createRoundedAlphaTexture(): THREE.CanvasTexture {
+/**
+ * Soft organic feathered alpha mask so the character melts seamlessly into
+ * the 3D spa pillow behind and soft blanket in front — no rectangular frame look.
+ */
+function createFeatheredPortraitAlpha(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 512;
   c.height = 512;
   const ctx = c.getContext('2d')!;
   ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, 512, 512);
-  const p = 10;
-  const r = 64;
-  ctx.save();
-  ctx.shadowColor = '#ffffff';
-  ctx.shadowBlur = 12;
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.moveTo(p + r, p);
-  ctx.lineTo(512 - p - r, p);
-  ctx.quadraticCurveTo(512 - p, p, 512 - p, p + r);
-  ctx.lineTo(512 - p, 512 - p - r);
-  ctx.quadraticCurveTo(512 - p, 512 - p, 512 - p - r, 512 - p);
-  ctx.lineTo(p + r, 512 - p);
-  ctx.quadraticCurveTo(p, 512 - p, p, 512 - p - r);
-  ctx.lineTo(p, p + r);
-  ctx.quadraticCurveTo(p, p, p + r, p);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
+
+  // Soft pillow-shaped oval core (100% opaque across all face landmarks)
+  const g = ctx.createRadialGradient(256, 240, 128, 256, 256, 242);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.76, 'rgba(255,255,255,1)');
+  g.addColorStop(0.92, 'rgba(255,255,255,0.6)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Gentle extra shoulder width down into the draped blanket
+  const bodyG = ctx.createRadialGradient(256, 390, 90, 256, 405, 220);
+  bodyG.addColorStop(0, 'rgba(255,255,255,0.95)');
+  bodyG.addColorStop(0.78, 'rgba(255,255,255,0.65)');
+  bodyG.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = bodyG;
+  ctx.fillRect(0, 240, 512, 272);
+
+  // Clean outer fade on all 4 edges so zero hard border ever shows
+  ctx.globalCompositeOperation = 'destination-in';
+  const fadeTop = ctx.createLinearGradient(0, 0, 0, 62);
+  fadeTop.addColorStop(0, 'rgba(0,0,0,0)');
+  fadeTop.addColorStop(1, 'rgba(0,0,0,1)');
+  ctx.fillStyle = fadeTop;
+  ctx.fillRect(0, 0, 512, 62);
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 62, 512, 450);
+
+  const fadeL = ctx.createLinearGradient(0, 0, 48, 0);
+  fadeL.addColorStop(0, 'rgba(0,0,0,0)');
+  fadeL.addColorStop(1, 'rgba(0,0,0,1)');
+  ctx.fillStyle = fadeL;
+  ctx.fillRect(0, 0, 48, 512);
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(48, 0, 464, 512);
+
+  const fadeR = ctx.createLinearGradient(464, 0, 512, 0);
+  fadeR.addColorStop(0, 'rgba(0,0,0,1)');
+  fadeR.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = fadeR;
+  ctx.fillRect(464, 0, 48, 512);
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, 464, 512);
+
   const tex = new THREE.CanvasTexture(c);
   tex.needsUpdate = true;
   return tex;
@@ -123,205 +152,22 @@ function createZzzTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function drawHeart(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  size: number,
-  fill: string
-) {
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.fillStyle = fill;
-  ctx.beginPath();
-  ctx.moveTo(0, size * 0.42);
-  ctx.bezierCurveTo(-size * 0.85, -size * 0.1, -size * 0.72, -size * 0.88, 0, -size * 0.35);
-  ctx.bezierCurveTo(size * 0.72, -size * 0.88, size * 0.85, -size * 0.1, 0, size * 0.42);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-}
-
-/**
- * Draws crisp cel-shaded Japanese 2D Anime Princess facial expressions directly
- * aligned over the portrait eyes (~UV 0.365/0.635, 0.54 -> px 187/325, 236;
- * mouth ~UV 0.50, 0.405 -> px 256, 305 on 512x512).
- */
-function renderAnimeExpression(
-  ctx: CanvasRenderingContext2D,
-  mood: MoodId,
-  skinHex: string,
-  blinking: boolean,
-  time: number
-) {
-  ctx.clearRect(0, 0, EXPR_RES, EXPR_RES);
-  const eyeY = 236;
-  const eyeXs = [189, 323];
-
-  const drawAnimeLidPatch = (cx: number, cy: number, rx: number, ry: number) => {
-    ctx.save();
-    const g = ctx.createRadialGradient(cx, cy, rx * 0.3, cx, cy, rx * 1.15);
-    g.addColorStop(0, skinHex);
-    g.addColorStop(0.78, skinHex);
-    g.addColorStop(1, 'rgba(255, 235, 228, 0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  };
-
-  if (mood === 'idle' && blinking) {
-    eyeXs.forEach((ex) => {
-      drawAnimeLidPatch(ex, eyeY, 44, 30);
-      ctx.strokeStyle = '#3a222d';
-      ctx.lineWidth = 5.5;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(ex - 28, eyeY + 2);
-      ctx.quadraticCurveTo(ex, eyeY + 14, ex + 28, eyeY + 2);
-      ctx.stroke();
-    });
-    return;
-  }
-
-  if (mood === 'happy') {
-    eyeXs.forEach((ex) => {
-      drawAnimeLidPatch(ex, eyeY, 44, 30);
-      ctx.strokeStyle = '#3a222d';
-      ctx.lineWidth = 6;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(ex - 26, eyeY + 8);
-      ctx.quadraticCurveTo(ex, eyeY - 14, ex + 26, eyeY + 8);
-      ctx.stroke();
-    });
-    // Cute diagonal manga blush hatches
-    ctx.strokeStyle = 'rgba(244, 63, 94, 0.65)';
-    ctx.lineWidth = 2.8;
-    [152, 332].forEach((bx) => {
-      for (let i = 0; i < 3; i++) {
-        ctx.beginPath();
-        ctx.moveTo(bx + i * 8, 286);
-        ctx.lineTo(bx + i * 8 + 4, 272);
-        ctx.stroke();
-      }
-    });
-  } else if (mood === 'love') {
-    const pulse = 1 + Math.sin(time * 5.2) * 0.1;
-    eyeXs.forEach((ex) => {
-      drawHeart(ctx, ex, eyeY, 19 * pulse, '#f43f5e');
-      ctx.fillStyle = 'rgba(255,255,255,0.92)';
-      ctx.beginPath();
-      ctx.arc(ex - 5, eyeY - 5, 3.5, 0, Math.PI * 2);
-      ctx.fill();
-    });
-  } else if (mood === 'sleepy') {
-    eyeXs.forEach((ex) => {
-      drawAnimeLidPatch(ex, eyeY, 44, 30);
-      ctx.strokeStyle = '#402633';
-      ctx.lineWidth = 5.5;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(ex - 28, eyeY + 2);
-      ctx.quadraticCurveTo(ex, eyeY + 14, ex + 28, eyeY + 2);
-      ctx.stroke();
-    });
-  } else if (mood === 'tickle') {
-    ctx.strokeStyle = '#3a222d';
-    ctx.lineWidth = 6;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-
-    drawAnimeLidPatch(189, eyeY, 44, 30);
-    ctx.beginPath();
-    ctx.moveTo(166, eyeY - 11);
-    ctx.lineTo(202, eyeY + 1);
-    ctx.lineTo(166, eyeY + 13);
-    ctx.stroke();
-
-    drawAnimeLidPatch(323, eyeY, 44, 30);
-    ctx.beginPath();
-    ctx.moveTo(346, eyeY - 11);
-    ctx.lineTo(310, eyeY + 1);
-    ctx.lineTo(346, eyeY + 13);
-    ctx.stroke();
-
-    ctx.fillStyle = '#f472b6';
-    ctx.beginPath();
-    ctx.ellipse(256, 304, 15, 10, 0, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (mood === 'surprised') {
-    eyeXs.forEach((ex) => {
-      ctx.fillStyle = 'rgba(255,255,255,0.94)';
-      ctx.beginPath();
-      ctx.arc(ex - 8, eyeY - 9, 6.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(ex + 8, eyeY + 7, 3.6, 0, Math.PI * 2);
-      ctx.fill();
-    });
-    ctx.fillStyle = '#e8688c';
-    ctx.beginPath();
-    ctx.ellipse(256, 306, 12, 14, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#fecdd3';
-    ctx.beginPath();
-    ctx.ellipse(256, 309, 6.5, 4.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (mood === 'sad') {
-    eyeXs.forEach((ex) => {
-      ctx.strokeStyle = 'rgba(186, 230, 253, 0.94)';
-      ctx.lineWidth = 4.5;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.arc(ex, eyeY + 4, 21, Math.PI * 0.14, Math.PI * 0.86);
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,0.95)';
-      ctx.beginPath();
-      ctx.arc(ex - 9, eyeY + 12, 3.8, 0, Math.PI * 2);
-      ctx.fill();
-    });
-    ctx.strokeStyle = '#c45b79';
-    ctx.lineWidth = 4.2;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(238, 310);
-    ctx.quadraticCurveTo(256, 297, 274, 310);
-    ctx.stroke();
-  }
-}
-
 export function buildAnime2DCharacter(
-  woodMat: THREE.MeshStandardMaterial
+  _woodMat: THREE.MeshStandardMaterial
 ): Anime2DCharacterRig {
   const group = new THREE.Group();
   const textureLoader = new THREE.TextureLoader();
   const portraitCache = new Map<string, THREE.Texture>();
   let activeToken = 0;
 
-  // Frame
-  const backingFrame = new THREE.Mesh(
-    new THREE.BoxGeometry(PORTRAIT_SIZE + 0.18, PORTRAIT_SIZE + 0.18, 0.14),
-    woodMat
-  );
-  backingFrame.position.set(0, 0, -0.09);
-  group.add(backingFrame);
+  // Soft feathered alpha mask — NO wooden picture frame or bezel
+  const softAlpha = createFeatheredPortraitAlpha();
 
-  const bezel = new THREE.Mesh(
-    new THREE.BoxGeometry(PORTRAIT_SIZE + 0.05, PORTRAIT_SIZE + 0.05, 0.08),
-    new THREE.MeshStandardMaterial({ color: 0xfff8fc, roughness: 0.85, envMapIntensity: 0.1 })
-  );
-  bezel.position.set(0, 0, -0.045);
-  group.add(bezel);
-
-  const roundedAlpha = createRoundedAlphaTexture();
-
-  // Main Curved 2D Anime Princess Portrait
+  // Main Curved 2D Anime Portrait nestled directly on the 3D spa pillow
   const portraitGeo = buildCurvedGeometry(PORTRAIT_SIZE, 48, 0);
   const portraitMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    alphaMap: roundedAlpha,
+    alphaMap: softAlpha,
     transparent: true,
     roughness: 0.92,
     metalness: 0.0,
@@ -329,23 +175,6 @@ export function buildAnime2DCharacter(
   });
   const portraitMesh = new THREE.Mesh(portraitGeo, portraitMat);
   group.add(portraitMesh);
-
-  // Dynamic Animated Expression Layer
-  const exprCanvas = document.createElement('canvas');
-  exprCanvas.width = EXPR_RES;
-  exprCanvas.height = EXPR_RES;
-  const exprCtx = exprCanvas.getContext('2d')!;
-  const exprTex = new THREE.CanvasTexture(exprCanvas);
-  exprTex.colorSpace = THREE.SRGBColorSpace;
-  const exprGeo = buildCurvedGeometry(PORTRAIT_SIZE, 40, 0.009);
-  const exprMat = new THREE.MeshBasicMaterial({
-    map: exprTex,
-    alphaMap: roundedAlpha,
-    transparent: true,
-    opacity: 1,
-    depthWrite: false,
-  });
-  group.add(new THREE.Mesh(exprGeo, exprMat));
 
   // Interactive Skincare Painting Layer (foam/mask/mist/blush/gloss)
   const paintCanvas = document.createElement('canvas');
@@ -357,7 +186,7 @@ export function buildAnime2DCharacter(
   const paintGeo = buildCurvedGeometry(PORTRAIT_SIZE, 48, 0.017);
   const paintMat = new THREE.MeshStandardMaterial({
     map: paintTex,
-    alphaMap: roundedAlpha,
+    alphaMap: softAlpha,
     transparent: true,
     opacity: 0.96,
     roughness: 0.45,
@@ -367,7 +196,7 @@ export function buildAnime2DCharacter(
   });
   group.add(new THREE.Mesh(paintGeo, paintMat));
 
-  // Rosy Cheek Glow
+  // Rosy Cheek Glow (repositioned accurately per character in setCharacter)
   const cheekGlowTex = createSoftGlowTexture(251, 113, 133);
   const cheekGlowMat = new THREE.MeshBasicMaterial({
     map: cheekGlowTex,
@@ -375,16 +204,17 @@ export function buildAnime2DCharacter(
     opacity: 0.08,
     depthWrite: false,
   });
-  const cheekL = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.44), cheekGlowMat);
-  cheekL.position.copy(uvToLocal(0.365, 0.485, 0.025));
-  const cheekR = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.44), cheekGlowMat);
-  cheekR.position.copy(uvToLocal(0.635, 0.485, 0.025));
+  const initLandmarks = getFaceLandmarksForLook('mai', 'anime2d');
+  const cheekL = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.4), cheekGlowMat);
+  cheekL.position.copy(uvToLocal(initLandmarks.cheekLeft[0], initLandmarks.cheekLeft[1], 0.025));
+  const cheekR = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.4), cheekGlowMat);
+  cheekR.position.copy(uvToLocal(initLandmarks.cheekRight[0], initLandmarks.cheekRight[1], 0.025));
   group.add(cheekL, cheekR);
 
-  // Mood Tint Veil
+  // Soft Mood Tint Veil (non-occluding ambient tint around character aura)
   const moodVeilMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
-    alphaMap: roundedAlpha,
+    alphaMap: softAlpha,
     transparent: true,
     opacity: 0,
     depthWrite: false,
@@ -445,31 +275,27 @@ export function buildAnime2DCharacter(
   sleepyGroup.visible = false;
   group.add(sleepyGroup);
 
-  const surprisedRingMat = new THREE.MeshBasicMaterial({
+  // Gentle aqua dew shimmer near temples for 'surprised' (no ring crossing the face)
+  const dewSparkleGroup = new THREE.Group();
+  const dewSparkleMat = new THREE.MeshBasicMaterial({
     color: 0x7dd3fc,
     transparent: true,
-    opacity: 0,
-    side: THREE.DoubleSide,
-    depthWrite: false,
+    opacity: 0.9,
   });
-  const surprisedRing = new THREE.Mesh(new THREE.RingGeometry(0.98, 1.06, 48), surprisedRingMat);
-  surprisedRing.position.set(0, 0.2, 0.35);
-  surprisedRing.visible = false;
-  group.add(surprisedRing);
-
-  const tearMat = new THREE.MeshPhysicalMaterial({
-    color: 0x7dd3fc,
-    roughness: 0.06,
-    clearcoat: 1.0,
-    transparent: true,
-    opacity: 0.92,
+  const dewSparkleGeo = new THREE.OctahedronGeometry(0.068, 0);
+  const dewSparkleCoords: [number, number, number][] = [
+    [-1.12, 0.72, 0.24],
+    [1.12, 0.72, 0.24],
+    [-0.95, 1.06, 0.22],
+    [0.95, 1.06, 0.22],
+  ];
+  dewSparkleCoords.forEach(([x, y, z]) => {
+    const sp = new THREE.Mesh(dewSparkleGeo, dewSparkleMat);
+    sp.position.set(x, y, z);
+    dewSparkleGroup.add(sp);
   });
-  const tearDrop = new THREE.Mesh(new THREE.SphereGeometry(0.04, 14, 12), tearMat);
-  tearDrop.scale.set(0.76, 1.4, 0.76);
-  const tearStart = uvToLocal(0.37, 0.515, 0.05);
-  tearDrop.position.copy(tearStart);
-  tearDrop.visible = false;
-  group.add(tearDrop);
+  dewSparkleGroup.visible = false;
+  group.add(dewSparkleGroup);
 
   const sparkleGroup = new THREE.Group();
   const sparkleMat = new THREE.MeshBasicMaterial({
@@ -596,18 +422,9 @@ export function buildAnime2DCharacter(
   group.add(accCrown);
   accGroups['acc_crown'] = accCrown;
 
-  // 8 Clickable 3D Blemishes mapped to anime cheeks/forehead/chin
-  const blemishUVs: [number, number][] = [
-    [0.42, 0.69],
-    [0.57, 0.7],
-    [0.355, 0.49],
-    [0.405, 0.435],
-    [0.645, 0.49],
-    [0.595, 0.435],
-    [0.482, 0.47],
-    [0.51, 0.36],
-  ];
-  const blemishes: BlemishSpot[] = blemishUVs.map(([u, v], id) => {
+  // 8 Clickable 3D Blemishes positioned dynamically from exact per-character landmarks
+  const initBlemishes = getBlemishUVsForLook('mai', 'anime2d');
+  const blemishes: BlemishSpot[] = initBlemishes.map(([u, v], id) => {
     const mat = new THREE.MeshStandardMaterial({
       color: id % 2 === 0 ? 0xd9807c : 0xb57c6c,
       roughness: 0.56,
@@ -615,7 +432,7 @@ export function buildAnime2DCharacter(
       transparent: true,
       opacity: 0.9,
     });
-    const baseScale = id === 6 ? 0.028 : 0.034 + (id % 3) * 0.005;
+    const baseScale = id === 6 ? 0.026 : 0.032 + (id % 3) * 0.004;
     const mesh = new THREE.Mesh(new THREE.SphereGeometry(baseScale, 12, 10), mat);
     mesh.scale.set(1.0, 1.0, 0.46);
     mesh.position.copy(uvToLocal(u, v, 0.024));
@@ -623,6 +440,17 @@ export function buildAnime2DCharacter(
     group.add(mesh);
     return { id, mesh, baseScale, cleared: false, clearAnim: 0 };
   });
+
+  const repositionForChar = (charId: string) => {
+    const lm = getFaceLandmarksForLook(charId, 'anime2d');
+    cheekL.position.copy(uvToLocal(lm.cheekLeft[0], lm.cheekLeft[1], 0.025));
+    cheekR.position.copy(uvToLocal(lm.cheekRight[0], lm.cheekRight[1], 0.025));
+    lm.blemishes.forEach(([u, v], idx) => {
+      if (blemishes[idx]) {
+        blemishes[idx].mesh.position.copy(uvToLocal(u, v, 0.024));
+      }
+    });
+  };
 
   const paintStroke = (uv: THREE.Vector2 | undefined, tool: ToolId) => {
     if (!uv) return;
@@ -706,19 +534,14 @@ export function buildAnime2DCharacter(
 
   let currentMood: MoodId = 'idle';
   let currentGlow = 0;
-  let currentSkinHex = '#fde7df';
-  let lastExprRedraw = -1;
 
   const setMoodVisual = (mood: MoodId, glowFactor: number) => {
     currentMood = mood;
     currentGlow = glowFactor;
-    renderAnimeExpression(exprCtx, mood, currentSkinHex, false, performance.now() / 1000);
-    exprTex.needsUpdate = true;
 
     loveHeartsGroup.visible = mood === 'love';
     sleepyGroup.visible = mood === 'sleepy';
-    surprisedRing.visible = mood === 'surprised';
-    tearDrop.visible = mood === 'sad';
+    dewSparkleGroup.visible = mood === 'surprised';
     sparkleGroup.visible = mood === 'happy' || mood === 'tickle';
 
     if (mood === 'sleepy') {
@@ -726,10 +549,10 @@ export function buildAnime2DCharacter(
       moodVeilMat.opacity = 0.12;
     } else if (mood === 'sad') {
       moodVeilMat.color.setHex(0x93c5fd);
-      moodVeilMat.opacity = 0.15;
+      moodVeilMat.opacity = 0.12;
     } else if (mood === 'love') {
       moodVeilMat.color.setHex(0xfbcfe8);
-      moodVeilMat.opacity = 0.1;
+      moodVeilMat.opacity = 0.09;
     } else if (mood === 'happy') {
       moodVeilMat.color.setHex(0xfef3c7);
       moodVeilMat.opacity = 0.06;
@@ -743,13 +566,13 @@ export function buildAnime2DCharacter(
         : mood === 'tickle'
           ? 0.2
           : mood === 'sad'
-            ? 0.04
+            ? 0.05
             : 0.08;
-    cheekGlowMat.opacity = Math.min(0.46, baseBlush + glowFactor * 0.22);
+    cheekGlowMat.opacity = Math.min(0.44, baseBlush + glowFactor * 0.2);
   };
 
   const setCharacter = (char: CharacterData) => {
-    currentSkinHex = char.skin0 || '#fde8e2';
+    repositionForChar(char.id);
     const token = ++activeToken;
     portraitMat.color.set(char.animePortraitTint || '#ffffff');
 
@@ -757,8 +580,6 @@ export function buildAnime2DCharacter(
     if (cached) {
       portraitMat.map = cached;
       portraitMat.needsUpdate = true;
-      renderAnimeExpression(exprCtx, currentMood, currentSkinHex, false, performance.now() / 1000);
-      exprTex.needsUpdate = true;
       return;
     }
 
@@ -769,8 +590,6 @@ export function buildAnime2DCharacter(
       if (token === activeToken) {
         portraitMat.map = tex;
         portraitMat.needsUpdate = true;
-        renderAnimeExpression(exprCtx, currentMood, currentSkinHex, false, performance.now() / 1000);
-        exprTex.needsUpdate = true;
       }
     });
   };
@@ -792,20 +611,6 @@ export function buildAnime2DCharacter(
   };
 
   const update = (time: number) => {
-    if (currentMood === 'idle') {
-      const cycle = time % 4.0;
-      const blinking = cycle > 3.74 && cycle < 3.9;
-      if (blinking !== (lastExprRedraw === 1)) {
-        lastExprRedraw = blinking ? 1 : 0;
-        renderAnimeExpression(exprCtx, currentMood, currentSkinHex, blinking, time);
-        exprTex.needsUpdate = true;
-      }
-    } else if (currentMood === 'love' && Math.abs(time - lastExprRedraw) > 0.08) {
-      lastExprRedraw = time;
-      renderAnimeExpression(exprCtx, currentMood, currentSkinHex, false, time);
-      exprTex.needsUpdate = true;
-    }
-
     if (loveHeartsGroup.visible) {
       loveHeartsGroup.children.forEach((c, idx) => {
         const s = (idx >= 2 ? 0.74 : 0.95) * (1 + Math.sin(time * 5 + idx) * 0.08);
@@ -821,16 +626,13 @@ export function buildAnime2DCharacter(
         (sp.material as THREE.SpriteMaterial).opacity = Math.sin(phase * Math.PI) * 0.9;
       });
     }
-    if (surprisedRing.visible) {
-      const p = (time * 1.2) % 1;
-      const sc = 0.74 + p * 0.52;
-      surprisedRing.scale.set(sc, sc, 1);
-      surprisedRingMat.opacity = (1 - p) * 0.52;
-    }
-    if (tearDrop.visible) {
-      const drop = (time * 0.36) % 1;
-      tearDrop.position.y = tearStart.y - drop * 0.28;
-      tearMat.opacity = 0.92 * (1 - drop * 0.48);
+    if (dewSparkleGroup.visible) {
+      dewSparkleGroup.children.forEach((sp, idx) => {
+        const pulse = 0.65 + Math.abs(Math.sin(time * 5.2 + idx * 1.4)) * 0.65;
+        sp.scale.set(pulse * 0.85, pulse * 1.25, 0.45);
+        sp.position.y = dewSparkleCoords[idx][1] + Math.sin(time * 3.6 + idx) * 0.06;
+        sp.rotation.z = time * (idx % 2 === 0 ? 1.5 : -1.5);
+      });
     }
     if (sparkleGroup.visible) {
       sparkleGroup.children.forEach((sp, idx) => {
@@ -873,16 +675,15 @@ export function buildAnime2DCharacter(
   const dispose = () => {
     portraitCache.forEach((tex) => tex.dispose());
     portraitCache.clear();
-    roundedAlpha.dispose();
-    exprTex.dispose();
+    softAlpha.dispose();
     paintTex.dispose();
     cheekGlowTex.dispose();
     zzzTex.dispose();
     portraitGeo.dispose();
-    exprGeo.dispose();
     paintGeo.dispose();
     heartGeo.dispose();
     sparkleGeo.dispose();
+    dewSparkleGeo.dispose();
   };
 
   return {

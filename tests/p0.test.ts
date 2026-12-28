@@ -13,13 +13,21 @@ import { BUILD_VERSION } from '../src/lib/buildInfo.ts';
 import { mapAuthErrorVi, sanitizeUserError } from '../src/lib/authHelpers.ts';
 import {
   CHARACTER_STYLE_LIST,
+  CHARACTER_STYLE_META,
   CHARACTER_VIEW_ANGLES,
+  getAvatarFramingSpec,
   normalizeCharacterStyle,
   normalizeViewAngle,
   pickDeterministicCharId,
   pickRandomCharacterLook,
   resolveCharacterPortraitUrl,
 } from '../src/lib/characterStyles.ts';
+import {
+  getBlemishUVsForLook,
+  getFaceLandmarksForLook,
+  getMultiplayerBlemishUVs,
+  projectLandmarkToBedPercent,
+} from '../src/lib/faceLandmarks.ts';
 import {
   createDefaultDailyLearning,
   DAILY_MISSION_CONFIGS,
@@ -292,7 +300,7 @@ test('B5B character styles keep 3 safe styles & 4 angles with random look helper
 });
 
 test('B5.3.1 version, per-character safety metadata, snapshot name filter, and no auto testConnection', () => {
-  assert.equal(BUILD_VERSION, 'B5.3.5-2026.12.28');
+  assert.equal(BUILD_VERSION, 'B5.3.6-2026.12.28');
   assert.equal(CHARACTERS.length, 10);
   for (const ch of CHARACTERS) {
     assert.ok(ch.ageBand && ch.ageBand.length > 0, `${ch.id} missing ageBand`);
@@ -723,3 +731,86 @@ test('B5.3.5 true latest flush after 100%: pop/skill raises score X -> Y and cha
   assert.equal(secondRes.ok, true);
   assert.equal(flushCalls, 1);
 });
+
+test('B5.3.6 landmark mapping: all 10 characters × 3 styles × 4 angles stay strictly inside face bounds and bed viewport', () => {
+  assert.equal(CHARACTERS.length, 10);
+  for (const ch of CHARACTERS) {
+    for (const style of CHARACTER_STYLE_LIST) {
+      const lm = getFaceLandmarksForLook(ch.id, style);
+      const uvs = getBlemishUVsForLook(ch.id, style);
+      assert.equal(uvs.length, 8, `${ch.id}/${style} must define 8 3D landmarks`);
+      for (let i = 0; i < uvs.length; i++) {
+        const [u, v] = uvs[i];
+        assert.ok(Number.isFinite(u) && Number.isFinite(v), `${ch.id}/${style}[${i}] must be finite`);
+        assert.ok(
+          u >= lm.faceBounds.minU && u <= lm.faceBounds.maxU,
+          `${ch.id}/${style}[${i}] u=${u} outside [${lm.faceBounds.minU}, ${lm.faceBounds.maxU}]`
+        );
+        assert.ok(
+          v >= lm.faceBounds.minV && v <= lm.faceBounds.maxV,
+          `${ch.id}/${style}[${i}] v=${v} outside [${lm.faceBounds.minV}, ${lm.faceBounds.maxV}]`
+        );
+      }
+
+      // Check 2D multiplayer landmarks across all 4 view angles
+      const mpUVs = getMultiplayerBlemishUVs(ch.id, style);
+      assert.equal(mpUVs.length, 6, `${ch.id}/${style} must define 6 multiplayer landmarks`);
+      for (const angle of CHARACTER_VIEW_ANGLES.map((a) => a.id)) {
+        const spec = getAvatarFramingSpec(style, angle);
+        assert.ok(spec.scale >= 1.0 && spec.scale <= 1.5, `${style}/${angle} scale out of sane bounds`);
+        const projected = mpUVs.map((uv) => projectLandmarkToBedPercent(uv, style, angle));
+        for (const p of projected) {
+          assert.ok(Number.isFinite(p.x) && Number.isFinite(p.y));
+          assert.ok(
+            p.x >= 10 && p.x <= 90 && p.y >= 8 && p.y <= 86,
+            `${ch.id}/${style}/${angle} dot (${p.x.toFixed(1)}%, ${p.y.toFixed(1)}%) drifted off bed or behind blanket`
+          );
+        }
+        // Dots must remain distinct (no collapsing onto one spot)
+        for (let a = 0; a < projected.length; a++) {
+          for (let b = a + 1; b < projected.length; b++) {
+            const dist = Math.hypot(projected[a].x - projected[b].x, projected[a].y - projected[b].y);
+            assert.ok(dist >= 2.5, `${ch.id}/${style}/${angle} dots ${a} & ${b} overlap (dist=${dist.toFixed(2)})`);
+          }
+        }
+      }
+    }
+  }
+  // Character-specific pose differentiation check (e.g. an & chi differ from mai in realistic style)
+  assert.notDeepEqual(getBlemishUVsForLook('an', 'realistic'), getBlemishUVsForLook('mai', 'realistic'));
+  assert.notDeepEqual(getBlemishUVsForLook('chi', 'realistic'), getBlemishUVsForLook('mai', 'realistic'));
+});
+
+test('B5.3.6 visual overhaul invariants: no picture frame, no stray eye/mouth arcs, atomic look sync, realistic safety copy', () => {
+  const builders = [
+    fs.readFileSync('src/three/spaSceneBuilder.ts', 'utf8'),
+    fs.readFileSync('src/three/anime2dCharacterBuilder.ts', 'utf8'),
+    fs.readFileSync('src/three/pixar3dCharacterBuilder.ts', 'utf8'),
+  ];
+  for (const src of builders) {
+    assert.ok(!src.includes('backingFrame'), 'Wooden backingFrame must be removed from 3D builders');
+    assert.ok(!src.includes('const bezel ='), 'Inner bezel picture frame must be removed from 3D builders');
+    assert.ok(!src.includes('surprisedRing'), 'Face-crossing surprisedRing must be removed');
+    assert.ok(!src.includes('drawAnimeLidPatch'), 'Painted anime lid patches must be removed');
+    assert.ok(!src.includes('drawSkinLidPatch'), 'Painted skin lid patches must be removed');
+    assert.ok(!src.includes('renderAnimeExpression'), 'Hardcoded eye/mouth arc drawer must be removed');
+    assert.ok(!src.includes('renderPixarExpression'), 'Hardcoded eye/mouth arc drawer must be removed');
+    assert.ok(src.includes('getBlemishUVsForLook'), '3D builders must read per-character landmark map');
+  }
+
+  // Realistic safety wording check
+  assert.match(CHARACTER_STYLE_META.realistic.desc, /hư cấu/i);
+  assert.match(CHARACTER_STYLE_META.realistic.desc, /không phải ảnh người thật/i);
+
+  // Atomic look sync check across App, CharsScreen, and MultiplayerScreen
+  const appSrc = fs.readFileSync('src/App.tsx', 'utf8');
+  const charsSrc = fs.readFileSync('src/components/CharsScreen.tsx', 'utf8');
+  const mpSrc = fs.readFileSync('src/components/MultiplayerScreen.tsx', 'utf8');
+  assert.ok(appSrc.includes('const handleApplyLook ='), 'App must provide atomic handleApplyLook');
+  assert.ok(appSrc.includes('onApplyLook={handleApplyLook}'), 'App must pass onApplyLook');
+  assert.ok(charsSrc.includes('onApplyLook('), 'CharsScreen random look must use atomic onApplyLook');
+  assert.ok(mpSrc.includes('onApplyLook('), 'MultiplayerScreen must use atomic onApplyLook');
+  assert.ok(mpSrc.includes('SpaBedScene'), 'MultiplayerScreen must render SpaBedScene');
+  assert.ok(!mpSrc.includes('BLEMISH_POSITIONS'), 'Hardcoded BLEMISH_POSITIONS must be removed');
+});
+

@@ -1,0 +1,395 @@
+import { CharacterStyle, CharacterViewAngle } from '../types/game';
+import {
+  getAvatarFramingSpec,
+  normalizeCharacterStyle,
+  normalizeViewAngle,
+} from './characterStyles';
+
+export type UVPoint = readonly [number, number]; // [u, v] where u: left->right (0..1), v: bottom->top (0..1)
+
+export interface FaceBoundsUV {
+  minU: number;
+  maxU: number;
+  minV: number;
+  maxV: number;
+}
+
+export interface CharacterFaceLandmarks {
+  faceCenter: UVPoint;
+  cheekLeft: UVPoint;
+  cheekRight: UVPoint;
+  faceBounds: FaceBoundsUV;
+  /** 8 exact skincare landmark spots: [0,1] forehead, [2,3] left cheek, [4,5] right cheek, [6] nose wing, [7] chin */
+  blemishes: readonly [
+    UVPoint,
+    UVPoint,
+    UVPoint,
+    UVPoint,
+    UVPoint,
+    UVPoint,
+    UVPoint,
+    UVPoint,
+  ];
+}
+
+// Shared default spa-pillow portrait landmarks per style
+const DEFAULT_REALISTIC_LANDMARKS: CharacterFaceLandmarks = {
+  faceCenter: [0.5, 0.54],
+  cheekLeft: [0.395, 0.51],
+  cheekRight: [0.605, 0.51],
+  faceBounds: { minU: 0.34, maxU: 0.66, minV: 0.38, maxV: 0.75 },
+  blemishes: [
+    [0.445, 0.68], // forehead L
+    [0.555, 0.685], // forehead R
+    [0.39, 0.52], // cheek L outer
+    [0.43, 0.475], // cheek L lower
+    [0.61, 0.52], // cheek R outer
+    [0.57, 0.475], // cheek R lower
+    [0.482, 0.51], // nose wing
+    [0.505, 0.42], // chin
+  ],
+};
+
+const DEFAULT_PIXAR_LANDMARKS: CharacterFaceLandmarks = {
+  faceCenter: [0.5, 0.56],
+  cheekLeft: [0.39, 0.53],
+  cheekRight: [0.61, 0.53],
+  faceBounds: { minU: 0.34, maxU: 0.66, minV: 0.4, maxV: 0.76 },
+  blemishes: [
+    [0.445, 0.695], // forehead L
+    [0.555, 0.705], // forehead R
+    [0.382, 0.54], // cheek L outer
+    [0.425, 0.49], // cheek L lower
+    [0.618, 0.54], // cheek R outer
+    [0.575, 0.49], // cheek R lower
+    [0.484, 0.535], // nose wing
+    [0.506, 0.43], // chin
+  ],
+};
+
+const DEFAULT_ANIME_LANDMARKS: CharacterFaceLandmarks = {
+  faceCenter: [0.5, 0.51],
+  cheekLeft: [0.375, 0.465],
+  cheekRight: [0.625, 0.465],
+  faceBounds: { minU: 0.33, maxU: 0.67, minV: 0.36, maxV: 0.72 },
+  blemishes: [
+    [0.435, 0.645], // forehead L
+    [0.565, 0.65], // forehead R
+    [0.37, 0.465], // cheek L outer (below large anime eye)
+    [0.42, 0.43], // cheek L lower
+    [0.63, 0.465], // cheek R outer
+    [0.58, 0.43], // cheek R lower
+    [0.492, 0.475], // nose bridge tip
+    [0.504, 0.395], // chin
+  ],
+};
+
+/**
+ * Hand-mapped exact face landmarks for all 10 fictional characters × 3 illustration styles.
+ * Coordinates are in normalized image UV space (u: 0 left -> 1 right, v: 0 bottom -> 1 top)
+ * and carefully keep dots on skin cheeks/forehead/nose/chin — never over eyes, lips, glasses, or bangs.
+ */
+export const FACE_LANDMARKS_BY_LOOK: Record<
+  string,
+  Record<CharacterStyle, CharacterFaceLandmarks>
+> = {
+  mai: {
+    realistic: {
+      faceCenter: [0.5, 0.54],
+      cheekLeft: [0.395, 0.51],
+      cheekRight: [0.605, 0.51],
+      faceBounds: { minU: 0.35, maxU: 0.65, minV: 0.39, maxV: 0.72 },
+      blemishes: [
+        [0.445, 0.655],
+        [0.555, 0.66],
+        [0.39, 0.52],
+        [0.43, 0.475],
+        [0.61, 0.52],
+        [0.57, 0.475],
+        [0.482, 0.51],
+        [0.502, 0.42],
+      ],
+    },
+    pixar3d: DEFAULT_PIXAR_LANDMARKS,
+    anime2d: DEFAULT_ANIME_LANDMARKS,
+  },
+  minhanh: {
+    realistic: {
+      faceCenter: [0.5, 0.535],
+      cheekLeft: [0.395, 0.5],
+      cheekRight: [0.605, 0.5],
+      faceBounds: { minU: 0.35, maxU: 0.65, minV: 0.39, maxV: 0.72 },
+      blemishes: [
+        [0.445, 0.66],
+        [0.555, 0.665],
+        [0.392, 0.51],
+        [0.432, 0.465],
+        [0.608, 0.51],
+        [0.568, 0.465],
+        [0.482, 0.5],
+        [0.502, 0.415],
+      ],
+    },
+    pixar3d: DEFAULT_PIXAR_LANDMARKS,
+    anime2d: DEFAULT_ANIME_LANDMARKS,
+  },
+  linh: {
+    realistic: {
+      faceCenter: [0.5, 0.585],
+      cheekLeft: [0.4, 0.55],
+      cheekRight: [0.6, 0.55],
+      faceBounds: { minU: 0.36, maxU: 0.64, minV: 0.46, maxV: 0.75 },
+      blemishes: [
+        [0.45, 0.705],
+        [0.55, 0.71],
+        [0.398, 0.558],
+        [0.435, 0.518],
+        [0.602, 0.558],
+        [0.565, 0.518],
+        [0.484, 0.55],
+        [0.502, 0.49],
+      ],
+    },
+    pixar3d: DEFAULT_PIXAR_LANDMARKS,
+    anime2d: DEFAULT_ANIME_LANDMARKS,
+  },
+  // Trang wears round glasses in realistic style — cheek spots sit clearly BELOW glasses rim
+  char4: {
+    realistic: {
+      faceCenter: [0.5, 0.545],
+      cheekLeft: [0.4, 0.485],
+      cheekRight: [0.6, 0.485],
+      faceBounds: { minU: 0.35, maxU: 0.65, minV: 0.39, maxV: 0.74 },
+      blemishes: [
+        [0.45, 0.68],
+        [0.55, 0.69],
+        [0.395, 0.488],
+        [0.435, 0.455],
+        [0.605, 0.488],
+        [0.565, 0.455],
+        [0.482, 0.495],
+        [0.502, 0.42],
+      ],
+    },
+    pixar3d: DEFAULT_PIXAR_LANDMARKS,
+    anime2d: DEFAULT_ANIME_LANDMARKS,
+  },
+  vy: {
+    realistic: {
+      faceCenter: [0.5, 0.565],
+      cheekLeft: [0.388, 0.53],
+      cheekRight: [0.612, 0.53],
+      faceBounds: { minU: 0.34, maxU: 0.66, minV: 0.43, maxV: 0.73 },
+      blemishes: [
+        [0.445, 0.685],
+        [0.555, 0.69],
+        [0.385, 0.535],
+        [0.428, 0.492],
+        [0.615, 0.535],
+        [0.572, 0.492],
+        [0.484, 0.53],
+        [0.502, 0.468],
+      ],
+    },
+    pixar3d: DEFAULT_PIXAR_LANDMARKS,
+    anime2d: DEFAULT_ANIME_LANDMARKS,
+  },
+  // Ngọc has a wide open laughing mouth — chin spot stays clearly below mouth (v=0.395)
+  ngoc: {
+    realistic: {
+      faceCenter: [0.5, 0.535],
+      cheekLeft: [0.39, 0.515],
+      cheekRight: [0.61, 0.515],
+      faceBounds: { minU: 0.34, maxU: 0.66, minV: 0.37, maxV: 0.73 },
+      blemishes: [
+        [0.445, 0.68],
+        [0.555, 0.685],
+        [0.388, 0.522],
+        [0.422, 0.482],
+        [0.612, 0.522],
+        [0.578, 0.482],
+        [0.484, 0.512],
+        [0.502, 0.395],
+      ],
+    },
+    pixar3d: DEFAULT_PIXAR_LANDMARKS,
+    anime2d: DEFAULT_ANIME_LANDMARKS,
+  },
+  ha: {
+    realistic: {
+      faceCenter: [0.5, 0.555],
+      cheekLeft: [0.388, 0.52],
+      cheekRight: [0.612, 0.52],
+      faceBounds: { minU: 0.34, maxU: 0.66, minV: 0.42, maxV: 0.71 },
+      blemishes: [
+        [0.445, 0.668],
+        [0.555, 0.672],
+        [0.385, 0.525],
+        [0.428, 0.482],
+        [0.615, 0.525],
+        [0.572, 0.482],
+        [0.484, 0.52],
+        [0.502, 0.45],
+      ],
+    },
+    pixar3d: DEFAULT_PIXAR_LANDMARKS,
+    anime2d: DEFAULT_ANIME_LANDMARKS,
+  },
+  // Phương's head sits slightly lower in the realistic portrait frame
+  phuong: {
+    realistic: {
+      faceCenter: [0.5, 0.495],
+      cheekLeft: [0.388, 0.46],
+      cheekRight: [0.612, 0.46],
+      faceBounds: { minU: 0.34, maxU: 0.66, minV: 0.37, maxV: 0.7 },
+      blemishes: [
+        [0.445, 0.642],
+        [0.555, 0.65],
+        [0.386, 0.468],
+        [0.428, 0.428],
+        [0.614, 0.468],
+        [0.572, 0.428],
+        [0.484, 0.468],
+        [0.502, 0.402],
+      ],
+    },
+    pixar3d: DEFAULT_PIXAR_LANDMARKS,
+    anime2d: DEFAULT_ANIME_LANDMARKS,
+  },
+  // Chi's face sits higher above a cozy scarf (scarf edge ~v=0.54)
+  chi: {
+    realistic: {
+      faceCenter: [0.5, 0.64],
+      cheekLeft: [0.418, 0.61],
+      cheekRight: [0.582, 0.61],
+      faceBounds: { minU: 0.37, maxU: 0.63, minV: 0.545, maxV: 0.78 },
+      blemishes: [
+        [0.455, 0.735],
+        [0.545, 0.74],
+        [0.415, 0.615],
+        [0.445, 0.58],
+        [0.585, 0.615],
+        [0.555, 0.58],
+        [0.488, 0.615],
+        [0.502, 0.562],
+      ],
+    },
+    pixar3d: DEFAULT_PIXAR_LANDMARKS,
+    anime2d: DEFAULT_ANIME_LANDMARKS,
+  },
+  // An is slightly tilted/turned across all 3 styles
+  an: {
+    realistic: {
+      faceCenter: [0.445, 0.535],
+      cheekLeft: [0.355, 0.505],
+      cheekRight: [0.525, 0.478],
+      faceBounds: { minU: 0.31, maxU: 0.58, minV: 0.41, maxV: 0.75 },
+      blemishes: [
+        [0.428, 0.692],
+        [0.498, 0.715],
+        [0.355, 0.505],
+        [0.39, 0.468],
+        [0.525, 0.48],
+        [0.492, 0.455],
+        [0.432, 0.52],
+        [0.442, 0.438],
+      ],
+    },
+    pixar3d: {
+      faceCenter: [0.515, 0.62],
+      cheekLeft: [0.43, 0.582],
+      cheekRight: [0.598, 0.578],
+      faceBounds: { minU: 0.38, maxU: 0.65, minV: 0.46, maxV: 0.78 },
+      blemishes: [
+        [0.465, 0.735],
+        [0.57, 0.74],
+        [0.428, 0.588],
+        [0.46, 0.542],
+        [0.598, 0.582],
+        [0.568, 0.54],
+        [0.522, 0.598],
+        [0.532, 0.495],
+      ],
+    },
+    anime2d: {
+      faceCenter: [0.5, 0.565],
+      cheekLeft: [0.392, 0.52],
+      cheekRight: [0.608, 0.52],
+      faceBounds: { minU: 0.34, maxU: 0.66, minV: 0.42, maxV: 0.75 },
+      blemishes: [
+        [0.445, 0.705],
+        [0.555, 0.71],
+        [0.39, 0.525],
+        [0.43, 0.482],
+        [0.61, 0.525],
+        [0.57, 0.482],
+        [0.49, 0.535],
+        [0.502, 0.45],
+      ],
+    },
+  },
+};
+
+export function getFaceLandmarksForLook(
+  charId: string,
+  style: CharacterStyle
+): CharacterFaceLandmarks {
+  const safeStyle = normalizeCharacterStyle(style);
+  const entry = FACE_LANDMARKS_BY_LOOK[charId];
+  if (entry && entry[safeStyle]) return entry[safeStyle];
+  if (safeStyle === 'anime2d') return DEFAULT_ANIME_LANDMARKS;
+  if (safeStyle === 'pixar3d') return DEFAULT_PIXAR_LANDMARKS;
+  return DEFAULT_REALISTIC_LANDMARKS;
+}
+
+export function getBlemishUVsForLook(
+  charId: string,
+  style: CharacterStyle
+): readonly UVPoint[] {
+  return getFaceLandmarksForLook(charId, style).blemishes;
+}
+
+/**
+ * 6 well-spaced landmark spots for Multiplayer 2D bed (2 forehead, 2 outer cheek, 2 lower cheek/chin).
+ */
+export function getMultiplayerBlemishUVs(
+  charId: string,
+  style: CharacterStyle
+): UVPoint[] {
+  const all = getBlemishUVsForLook(charId, style);
+  return [all[0], all[1], all[2], all[4], all[3], all[5]];
+}
+
+/**
+ * Projects a normalized image UV landmark (u: 0..1 left->right, v: 0..1 bottom->top)
+ * through the EXACT same transform math used by CharacterAvatar's CSS framing spec
+ * (for a square 1:1 portrait rendered in a square 1:1 bed container).
+ * Returns top-left percentages { x, y } in 0..100 space.
+ */
+export function projectLandmarkToBedPercent(
+  uv: UVPoint,
+  style: CharacterStyle,
+  angle: CharacterViewAngle = 'front'
+): { x: number; y: number } {
+  const spec = getAvatarFramingSpec(
+    normalizeCharacterStyle(style),
+    normalizeViewAngle(angle)
+  );
+  // Pre-transform position relative to container center (0.5, 0.5)
+  const dx = uv[0] - 0.5;
+  const dy = 1 - uv[1] - 0.5;
+
+  // CSS transform order: translateX(...) rotate(...) scale(...) -> S then R then T
+  const sx = dx * spec.scale;
+  const sy = dy * spec.scale;
+
+  const rad = (spec.rotateDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const rx = sx * cos - sy * sin;
+  const ry = sx * sin + sy * cos;
+
+  const x = (0.5 + rx + spec.translateXPct / 100) * 100;
+  const y = (0.5 + ry) * 100;
+  return { x, y };
+}

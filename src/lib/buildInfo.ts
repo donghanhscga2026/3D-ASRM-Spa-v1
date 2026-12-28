@@ -1,7 +1,7 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.3.5-2026.12.28';
+export const BUILD_VERSION = 'B5.3.6-2026.12.28';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
 
 export interface BuildChangelogEntry {
@@ -12,6 +12,17 @@ export interface BuildChangelogEntry {
 }
 
 export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.3.6-2026.12.28',
+    date: '28/12/2026',
+    title: 'Bối cảnh giường spa thật, xóa nét cung trên mặt & đồng bộ nhân vật',
+    items: [
+      'Gỡ hoàn toàn khung tranh gỗ và viền hộp — cả chơi đơn 3D, giường chơi mạng, sảnh chờ và thẻ Trước / Sau đều là cảnh nhân vật nằm thư giãn trên giường spa có gối, chăn, đầu giường, rèm và bàn dụng cụ.',
+      'Xóa sạch các nét cung tròn thừa trên mắt/miệng và vòng tròn cắt ngang mặt ở cả 3 phong cách (Minh họa tả thực hư cấu, Anime 2D, 3D Pixar).',
+      'Căn lại đúng vị trí từng chấm mụn theo từng nhân vật, phong cách và góc nhìn — đổi góc cận cảnh/trái/phải chấm mụn vẫn bám khít trên da.',
+      'Cập nhật đồng thời nhân vật, phong cách và góc nhìn từ một nguồn duy nhất để thanh trên, màn vào phòng, sảnh chờ và bảng hạng không bị nhảy hay lệch kiểu.',
+    ],
+  },
   {
     version: 'B5.3.5-2026.12.28',
     date: '28/12/2026',

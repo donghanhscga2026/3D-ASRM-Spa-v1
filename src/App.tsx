@@ -489,11 +489,8 @@ export default function App() {
       };
       const nextAchievements = evaluateAchievements(nextStateSnapshot);
       const mergedState: GameState = { ...nextStateSnapshot, achievements: nextAchievements };
-      setState((prev) => ({
-        ...prev,
-        characterStyle: style,
-        achievements: nextAchievements,
-      }));
+      stateRef.current = mergedState;
+      setState(mergedState);
       const activeUser = userRef.current;
       if (activeUser) {
         void updateCloudPreferences(activeUser.uid, {
@@ -522,10 +519,8 @@ export default function App() {
   const handleChangeViewAngle = useCallback((angle: CharacterViewAngle) => {
     audioEngine.playChime('click');
     const mergedState: GameState = { ...stateRef.current, viewAngle: angle };
-    setState((prev) => ({
-      ...prev,
-      viewAngle: angle,
-    }));
+    stateRef.current = mergedState;
+    setState(mergedState);
     const activeUser = userRef.current;
     if (activeUser) {
       void updateCloudPreferences(activeUser.uid, { viewAngle: angle });
@@ -539,6 +534,48 @@ export default function App() {
       }
     }
   }, []);
+
+  /**
+   * Single atomic update for (charId, charStyle, viewAngle) so rapid changes or
+   * Random Look never fire 3 out-of-order Firestore writes that revert/cycle TopBar style.
+   */
+  const handleApplyLook = useCallback(
+    (charId: string, style: CharacterStyle, angle: CharacterViewAngle) => {
+      const char = CHARACTERS.find((c) => c.id === charId);
+      const safeCharId =
+        char && stateRef.current.unlockedChars.includes(char.id)
+          ? char.id
+          : stateRef.current.selectedChar;
+      const nextStateSnapshot: GameState = {
+        ...stateRef.current,
+        selectedChar: safeCharId,
+        characterStyle: style,
+        viewAngle: angle,
+      };
+      const nextAchievements = evaluateAchievements(nextStateSnapshot);
+      const mergedState: GameState = { ...nextStateSnapshot, achievements: nextAchievements };
+      stateRef.current = mergedState;
+      setState(mergedState);
+      const activeUser = userRef.current;
+      if (activeUser) {
+        void updateCloudPreferences(activeUser.uid, {
+          selectedChar: safeCharId,
+          characterStyle: style,
+          viewAngle: angle,
+          achievements: nextAchievements,
+        });
+        if (isOfficialFirebaseUser(activeUser)) {
+          void syncLeaderboardEntry(
+            activeUser.uid,
+            mergedState,
+            filterSafeDisplayName(mergedState.displayName || '', 'Bạn Nhỏ Spa').name,
+            ''
+          );
+        }
+      }
+    },
+    []
+  );
 
   const syncSignedInLeaderboard = useCallback(
     async (targetUser: User | null, save: GameState, nameOverride?: string) => {
@@ -1301,7 +1338,8 @@ export default function App() {
       }
       audioEngine.playChime('click');
       const mergedState: GameState = { ...stateRef.current, selectedChar: id };
-      setState((prev) => ({ ...prev, selectedChar: id }));
+      stateRef.current = mergedState;
+      setState(mergedState);
       const activeUser = userRef.current;
       if (activeUser) {
         void updateCloudPreferences(activeUser.uid, { selectedChar: id });
@@ -1921,6 +1959,7 @@ export default function App() {
             onUnlockChar={handleUnlockChar}
             onChangeStyle={handleChangeCharacterStyle}
             onChangeViewAngle={handleChangeViewAngle}
+            onApplyLook={handleApplyLook}
             onStartGame={handleStartGame}
             onNavigate={handleNavigate}
           />
@@ -1985,6 +2024,7 @@ export default function App() {
             onSelectChar={handleSelectChar}
             onChangeStyle={handleChangeCharacterStyle}
             onChangeViewAngle={handleChangeViewAngle}
+            onApplyLook={handleApplyLook}
             onRequestAuth={() => handleOpenEmailAuth('login')}
             onFinishMultiplayer={handleFinishMultiplayer}
             onNavigate={handleNavigate}

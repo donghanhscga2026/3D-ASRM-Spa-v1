@@ -2,7 +2,9 @@ import React, { useState } from 'react';
 import { CharacterData, CharacterStyle, CharacterViewAngle } from '../types/game';
 import {
   getAngleLabel,
+  getAvatarFramingSpec,
   getAvatarImageClass,
+  getAvatarTransformCss,
   getStyleLabel,
   normalizeCharacterStyle,
   normalizeViewAngle,
@@ -15,6 +17,8 @@ interface CharacterAvatarProps {
   style?: CharacterStyle;
   angle?: CharacterViewAngle;
   size?: 'thumb' | 'full';
+  /** Softens portrait edges so it nests smoothly onto a spa pillow without a boxy cutout. */
+  softEdge?: boolean;
 }
 
 export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
@@ -22,6 +26,7 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
   style = 'realistic',
   angle = 'front',
   size = 'thumb',
+  softEdge = false,
 }) => {
   const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
   const safeStyle = normalizeCharacterStyle(style);
@@ -37,6 +42,7 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
   const activeUrl = failedUrls[thumbUrl] ? fullUrl : thumbUrl;
   const targetFilter = resolveCharacterFilter(character, safeStyle);
 
+  const framing = getAvatarFramingSpec(safeStyle, safeAngle);
   const imgClass = getAvatarImageClass(safeStyle, safeAngle);
   const altText = `${getStyleLabel(safeStyle)} · ${character.name} (${getAngleLabel(safeAngle)})`;
 
@@ -54,7 +60,19 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
   }
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[#f7eef2]">
+    <div
+      className="relative h-full w-full overflow-hidden"
+      style={
+        softEdge
+          ? {
+              maskImage:
+                'radial-gradient(ellipse 84% 88% at 50% 48%, #000 72%, rgba(0,0,0,0.4) 90%, transparent 100%)',
+              WebkitMaskImage:
+                'radial-gradient(ellipse 84% 88% at 50% 48%, #000 72%, rgba(0,0,0,0.4) 90%, transparent 100%)',
+            }
+          : { backgroundColor: '#f7eef2' }
+      }
+    >
       <img
         key={`${character.id}_${safeStyle}_${safeAngle}_${activeUrl}`}
         src={activeUrl}
@@ -64,7 +82,11 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
         referrerPolicy="no-referrer"
         onError={() => setFailedUrls((prev) => (prev[activeUrl] ? prev : { ...prev, [activeUrl]: true }))}
         className={imgClass}
-        style={targetFilter ? { filter: targetFilter } : undefined}
+        style={{
+          objectPosition: `${framing.objectPosX}% ${framing.objectPosY}%`,
+          transform: getAvatarTransformCss(framing),
+          ...(targetFilter ? { filter: targetFilter } : {}),
+        }}
         draggable={false}
       />
     </div>

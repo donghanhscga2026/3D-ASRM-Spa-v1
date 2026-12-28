@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CharacterData, MoodId, ToolId } from '../types/game';
+import { getBlemishUVsForLook, getFaceLandmarksForLook } from '../lib/faceLandmarks';
 import { BlemishSpot } from './spaSceneBuilder';
 
 export interface Pixar3DCharacterRig {
@@ -17,9 +18,8 @@ export interface Pixar3DCharacterRig {
   dispose: () => void;
 }
 
-const PORTRAIT_SIZE = 3.85;
+const PORTRAIT_SIZE = 3.65;
 const PAINT_RES = 512;
-const EXPR_RES = 512;
 
 /**
  * Curved 3D relief matching the Pixar CGI spa portraits:
@@ -63,32 +63,58 @@ function uvToLocal(u: number, v: number, zOffset = 0): THREE.Vector3 {
   );
 }
 
-function createRoundedAlphaTexture(): THREE.CanvasTexture {
+/**
+ * Soft organic feathered alpha mask so the character melts seamlessly into
+ * the 3D spa pillow behind and soft blanket in front — no rectangular frame look.
+ */
+function createFeatheredPortraitAlpha(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 512;
   c.height = 512;
   const ctx = c.getContext('2d')!;
   ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, 512, 512);
-  const pad = 10;
-  const radius = 64;
-  ctx.save();
-  ctx.shadowColor = '#ffffff';
-  ctx.shadowBlur = 12;
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.moveTo(pad + radius, pad);
-  ctx.lineTo(512 - pad - radius, pad);
-  ctx.quadraticCurveTo(512 - pad, pad, 512 - pad, pad + radius);
-  ctx.lineTo(512 - pad, 512 - pad - radius);
-  ctx.quadraticCurveTo(512 - pad, 512 - pad, 512 - pad - radius, 512 - pad);
-  ctx.lineTo(pad + radius, 512 - pad);
-  ctx.quadraticCurveTo(pad, 512 - pad, pad, 512 - pad - radius);
-  ctx.lineTo(pad, pad + radius);
-  ctx.quadraticCurveTo(pad, pad, pad + radius, pad);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
+
+  const g = ctx.createRadialGradient(256, 240, 128, 256, 256, 242);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.76, 'rgba(255,255,255,1)');
+  g.addColorStop(0.92, 'rgba(255,255,255,0.6)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 512, 512);
+
+  const bodyG = ctx.createRadialGradient(256, 390, 90, 256, 405, 220);
+  bodyG.addColorStop(0, 'rgba(255,255,255,0.95)');
+  bodyG.addColorStop(0.78, 'rgba(255,255,255,0.65)');
+  bodyG.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = bodyG;
+  ctx.fillRect(0, 240, 512, 272);
+
+  ctx.globalCompositeOperation = 'destination-in';
+  const fadeTop = ctx.createLinearGradient(0, 0, 0, 62);
+  fadeTop.addColorStop(0, 'rgba(0,0,0,0)');
+  fadeTop.addColorStop(1, 'rgba(0,0,0,1)');
+  ctx.fillStyle = fadeTop;
+  ctx.fillRect(0, 0, 512, 62);
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 62, 512, 450);
+
+  const fadeL = ctx.createLinearGradient(0, 0, 48, 0);
+  fadeL.addColorStop(0, 'rgba(0,0,0,0)');
+  fadeL.addColorStop(1, 'rgba(0,0,0,1)');
+  ctx.fillStyle = fadeL;
+  ctx.fillRect(0, 0, 48, 512);
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(48, 0, 464, 512);
+
+  const fadeR = ctx.createLinearGradient(464, 0, 512, 0);
+  fadeR.addColorStop(0, 'rgba(0,0,0,1)');
+  fadeR.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = fadeR;
+  ctx.fillRect(464, 0, 48, 512);
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, 464, 512);
+
   const tex = new THREE.CanvasTexture(c);
   tex.needsUpdate = true;
   return tex;
@@ -128,208 +154,8 @@ function createZzzTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function drawHeart(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  size: number,
-  fill: string
-) {
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.fillStyle = fill;
-  ctx.beginPath();
-  ctx.moveTo(0, size * 0.42);
-  ctx.bezierCurveTo(-size * 0.85, -size * 0.1, -size * 0.72, -size * 0.88, 0, -size * 0.35);
-  ctx.bezierCurveTo(size * 0.72, -size * 0.88, size * 0.85, -size * 0.1, 0, size * 0.42);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-}
-
-/**
- * Draws soft skin-blended animated facial expressions directly aligned over
- * the rendered Pixar CGI portrait (eyes at ~UV 0.415/0.585, 0.595 -> px 212/300, 207;
- * mouth at ~UV 0.50, 0.46 -> px 256, 276 on 512x512).
- */
-function renderPixarExpression(
-  ctx: CanvasRenderingContext2D,
-  mood: MoodId,
-  skinHex: string,
-  blinking: boolean,
-  time: number
-) {
-  ctx.clearRect(0, 0, EXPR_RES, EXPR_RES);
-  const eyeY = 209;
-  const eyePositions = [211, 301];
-
-  // Helper to paint a smooth soft-feathered eyelid patch matching subsurface skin
-  const drawSkinLidPatch = (cx: number, cy: number, rx: number, ry: number) => {
-    ctx.save();
-    const g = ctx.createRadialGradient(cx, cy - 3, rx * 0.25, cx, cy, rx * 1.15);
-    g.addColorStop(0, skinHex);
-    g.addColorStop(0.76, skinHex);
-    g.addColorStop(1, 'rgba(248, 214, 198, 0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  };
-
-  if (mood === 'idle' && blinking) {
-    eyePositions.forEach((ex) => {
-      drawSkinLidPatch(ex, eyeY, 34, 24);
-      ctx.strokeStyle = '#3b241c';
-      ctx.lineWidth = 5;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(ex - 25, eyeY + 2);
-      ctx.quadraticCurveTo(ex, eyeY + 12, ex + 25, eyeY + 2);
-      ctx.stroke();
-    });
-    return;
-  }
-
-  if (mood === 'happy') {
-    // Joyful curved smiling eyes + bright blush warmth
-    eyePositions.forEach((ex) => {
-      drawSkinLidPatch(ex, eyeY, 36, 25);
-      ctx.strokeStyle = '#3a231b';
-      ctx.lineWidth = 5.5;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(ex - 24, eyeY + 6);
-      ctx.quadraticCurveTo(ex, eyeY - 12, ex + 24, eyeY + 6);
-      ctx.stroke();
-    });
-    // Subtle pink blush hatch strokes on cheeks
-    ctx.save();
-    ctx.strokeStyle = 'rgba(251, 113, 133, 0.55)';
-    ctx.lineWidth = 2.6;
-    ctx.lineCap = 'round';
-    [182, 316].forEach((bx) => {
-      for (let i = 0; i < 3; i++) {
-        ctx.beginPath();
-        ctx.moveTo(bx + i * 7, 255);
-        ctx.lineTo(bx + i * 7 + 4, 244);
-        ctx.stroke();
-      }
-    });
-    ctx.restore();
-  } else if (mood === 'love') {
-    // Luminous pink heart catchlights pulsing over eyes
-    const pulse = 1 + Math.sin(time * 5.2) * 0.1;
-    eyePositions.forEach((ex) => {
-      drawHeart(ctx, ex, eyeY - 1, 15 * pulse, '#f43f5e');
-      ctx.fillStyle = 'rgba(255,255,255,0.85)';
-      ctx.beginPath();
-      ctx.arc(ex - 4, eyeY - 5, 3, 0, Math.PI * 2);
-      ctx.fill();
-    });
-    // Soft rosy shimmer under eyes
-    [192, 320].forEach((bx) => {
-      const bg = ctx.createRadialGradient(bx, 245, 4, bx, 245, 34);
-      bg.addColorStop(0, 'rgba(244, 114, 182, 0.36)');
-      bg.addColorStop(1, 'rgba(244, 114, 182, 0)');
-      ctx.fillStyle = bg;
-      ctx.beginPath();
-      ctx.arc(bx, 245, 34, 0, Math.PI * 2);
-      ctx.fill();
-    });
-  } else if (mood === 'sleepy') {
-    // Calm softly lowered sleeping eyelids with curved serene lashes
-    eyePositions.forEach((ex) => {
-      drawSkinLidPatch(ex, eyeY, 35, 24);
-      ctx.strokeStyle = '#3f2820';
-      ctx.lineWidth = 5;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(ex - 25, eyeY + 1);
-      ctx.quadraticCurveTo(ex, eyeY + 13, ex + 25, eyeY + 1);
-      ctx.stroke();
-      // Delicate lash tips
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.moveTo(ex + 22, eyeY + 4);
-      ctx.lineTo(ex + 28, eyeY + 8);
-      ctx.moveTo(ex - 22, eyeY + 4);
-      ctx.lineTo(ex - 28, eyeY + 8);
-      ctx.stroke();
-    });
-  } else if (mood === 'tickle') {
-    // Cute playful > < squinting eyes + happy laugh Blush
-    ctx.strokeStyle = '#3a2219';
-    ctx.lineWidth = 5.5;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-
-    drawSkinLidPatch(211, eyeY, 36, 25);
-    ctx.beginPath();
-    ctx.moveTo(192, eyeY - 9);
-    ctx.lineTo(222, eyeY + 1);
-    ctx.lineTo(192, eyeY + 11);
-    ctx.stroke();
-
-    drawSkinLidPatch(301, eyeY, 36, 25);
-    ctx.beginPath();
-    ctx.moveTo(320, eyeY - 9);
-    ctx.lineTo(290, eyeY + 1);
-    ctx.lineTo(320, eyeY + 11);
-    ctx.stroke();
-
-    // Cute tilted open giggle mouth hint
-    ctx.fillStyle = '#e56f8a';
-    ctx.beginPath();
-    ctx.ellipse(256, 279, 13, 8, 0, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (mood === 'surprised') {
-    // Bright widened sparkle highlights + soft cute pink 'O' mouth
-    eyePositions.forEach((ex) => {
-      ctx.fillStyle = 'rgba(255,255,255,0.9)';
-      ctx.beginPath();
-      ctx.arc(ex - 6, eyeY - 7, 5.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(ex + 6, eyeY + 5, 3, 0, Math.PI * 2);
-      ctx.fill();
-    });
-    // Soft cute 'O' surprised lips
-    ctx.fillStyle = '#d96980';
-    ctx.beginPath();
-    ctx.ellipse(256, 281, 10, 12, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#ffb3c6';
-    ctx.beginPath();
-    ctx.ellipse(256, 284, 5.5, 4, 0, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (mood === 'sad') {
-    // Soft glistening watery bottom rim on eyes + gentle pout shadow
-    eyePositions.forEach((ex) => {
-      ctx.strokeStyle = 'rgba(186, 230, 253, 0.9)';
-      ctx.lineWidth = 4;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.arc(ex, eyeY + 1, 16, Math.PI * 0.15, Math.PI * 0.85);
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,0.92)';
-      ctx.beginPath();
-      ctx.arc(ex - 6, eyeY + 8, 3.2, 0, Math.PI * 2);
-      ctx.fill();
-    });
-    // Gentle soft downward frown curve
-    ctx.strokeStyle = '#c46478';
-    ctx.lineWidth = 4;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(240, 284);
-    ctx.quadraticCurveTo(256, 272, 272, 284);
-    ctx.stroke();
-  }
-}
-
 export function buildPixar3DCharacter(
-  woodMat: THREE.MeshStandardMaterial,
+  _woodMat: THREE.MeshStandardMaterial,
   maxAnisotropy = 4
 ): Pixar3DCharacterRig {
   const group = new THREE.Group();
@@ -337,28 +163,14 @@ export function buildPixar3DCharacter(
   const portraitCache = new Map<string, THREE.Texture>();
   let activeToken = 0;
 
-  // Luxury wooden frame matching the Spa Room
-  const backingFrame = new THREE.Mesh(
-    new THREE.BoxGeometry(PORTRAIT_SIZE + 0.18, PORTRAIT_SIZE + 0.18, 0.14),
-    woodMat
-  );
-  backingFrame.position.set(0, 0, -0.09);
-  group.add(backingFrame);
+  // Soft feathered alpha mask — NO wooden picture frame or bezel
+  const softAlpha = createFeatheredPortraitAlpha();
 
-  const bezel = new THREE.Mesh(
-    new THREE.BoxGeometry(PORTRAIT_SIZE + 0.05, PORTRAIT_SIZE + 0.05, 0.08),
-    new THREE.MeshStandardMaterial({ color: 0xfff8f6, roughness: 0.85, envMapIntensity: 0.1 })
-  );
-  bezel.position.set(0, 0, -0.045);
-  group.add(bezel);
-
-  const roundedAlpha = createRoundedAlphaTexture();
-
-  // Main Curved 3D Pixar CGI Portrait Mesh
+  // Main Curved 3D Pixar Portrait nestled directly on the 3D spa pillow
   const portraitGeo = buildCurvedGeometry(PORTRAIT_SIZE, 48, 0);
   const portraitMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    alphaMap: roundedAlpha,
+    alphaMap: softAlpha,
     transparent: true,
     roughness: 0.88,
     metalness: 0.0,
@@ -366,24 +178,6 @@ export function buildPixar3DCharacter(
   });
   const portraitMesh = new THREE.Mesh(portraitGeo, portraitMat);
   group.add(portraitMesh);
-
-  // Dynamic Animated Expression Canvas Layer (512x512)
-  const exprCanvas = document.createElement('canvas');
-  exprCanvas.width = EXPR_RES;
-  exprCanvas.height = EXPR_RES;
-  const exprCtx = exprCanvas.getContext('2d')!;
-  const exprTex = new THREE.CanvasTexture(exprCanvas);
-  exprTex.colorSpace = THREE.SRGBColorSpace;
-  const exprGeo = buildCurvedGeometry(PORTRAIT_SIZE, 40, 0.009);
-  const exprMat = new THREE.MeshBasicMaterial({
-    map: exprTex,
-    alphaMap: roundedAlpha,
-    transparent: true,
-    opacity: 1,
-    depthWrite: false,
-  });
-  const exprMesh = new THREE.Mesh(exprGeo, exprMat);
-  group.add(exprMesh);
 
   // Interactive 512x512 Live Skincare Painting Layer
   const paintCanvas = document.createElement('canvas');
@@ -395,7 +189,7 @@ export function buildPixar3DCharacter(
   const paintGeo = buildCurvedGeometry(PORTRAIT_SIZE, 48, 0.017);
   const paintMat = new THREE.MeshStandardMaterial({
     map: paintTex,
-    alphaMap: roundedAlpha,
+    alphaMap: softAlpha,
     transparent: true,
     opacity: 0.96,
     roughness: 0.44,
@@ -406,7 +200,7 @@ export function buildPixar3DCharacter(
   const paintMesh = new THREE.Mesh(paintGeo, paintMat);
   group.add(paintMesh);
 
-  // Soft Ambient Rosy Cheek Glow Overlay
+  // Soft Ambient Rosy Cheek Glow Overlay (repositioned accurately per character in setCharacter)
   const cheekGlowTex = createSoftGlowTexture(251, 113, 133);
   const cheekGlowMat = new THREE.MeshBasicMaterial({
     map: cheekGlowTex,
@@ -414,16 +208,17 @@ export function buildPixar3DCharacter(
     opacity: 0.08,
     depthWrite: false,
   });
-  const cheekL = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.48), cheekGlowMat);
-  cheekL.position.copy(uvToLocal(0.39, 0.53, 0.025));
-  const cheekR = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.48), cheekGlowMat);
-  cheekR.position.copy(uvToLocal(0.61, 0.53, 0.025));
+  const initLandmarks = getFaceLandmarksForLook('mai', 'pixar3d');
+  const cheekL = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.42), cheekGlowMat);
+  cheekL.position.copy(uvToLocal(initLandmarks.cheekLeft[0], initLandmarks.cheekLeft[1], 0.025));
+  const cheekR = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.42), cheekGlowMat);
+  cheekR.position.copy(uvToLocal(initLandmarks.cheekRight[0], initLandmarks.cheekRight[1], 0.025));
   group.add(cheekL, cheekR);
 
-  // Soft Mood Tint Veil
+  // Soft Mood Tint Veil (non-occluding ambient aura)
   const moodVeilMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
-    alphaMap: roundedAlpha,
+    alphaMap: softAlpha,
     transparent: true,
     opacity: 0,
     depthWrite: false,
@@ -490,31 +285,27 @@ export function buildPixar3DCharacter(
   sleepyGroup.visible = false;
   group.add(sleepyGroup);
 
-  const surprisedRingMat = new THREE.MeshBasicMaterial({
+  // Gentle aqua dew sparkles near temples for 'surprised' (no ring crossing the face)
+  const dewSparkleGroup = new THREE.Group();
+  const dewSparkleMat = new THREE.MeshBasicMaterial({
     color: 0x7dd3fc,
-    transparent: true,
-    opacity: 0,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
-  const surprisedRing = new THREE.Mesh(new THREE.RingGeometry(0.98, 1.06, 48), surprisedRingMat);
-  surprisedRing.position.set(0, 0.24, 0.36);
-  surprisedRing.visible = false;
-  group.add(surprisedRing);
-
-  const tearMat = new THREE.MeshPhysicalMaterial({
-    color: 0x7dd3fc,
-    roughness: 0.06,
-    clearcoat: 1.0,
     transparent: true,
     opacity: 0.9,
   });
-  const tearDrop = new THREE.Mesh(new THREE.SphereGeometry(0.038, 14, 12), tearMat);
-  tearDrop.scale.set(0.76, 1.4, 0.76);
-  const tearStart = uvToLocal(0.415, 0.568, 0.05);
-  tearDrop.position.copy(tearStart);
-  tearDrop.visible = false;
-  group.add(tearDrop);
+  const dewSparkleGeo = new THREE.OctahedronGeometry(0.068, 0);
+  const dewSparkleCoords: [number, number, number][] = [
+    [-1.08, 0.72, 0.24],
+    [1.08, 0.72, 0.24],
+    [-0.92, 1.06, 0.22],
+    [0.92, 1.06, 0.22],
+  ];
+  dewSparkleCoords.forEach(([x, y, z]) => {
+    const sp = new THREE.Mesh(dewSparkleGeo, dewSparkleMat);
+    sp.position.set(x, y, z);
+    dewSparkleGroup.add(sp);
+  });
+  dewSparkleGroup.visible = false;
+  group.add(dewSparkleGroup);
 
   const sparkleGroup = new THREE.Group();
   const sparkleMat = new THREE.MeshBasicMaterial({
@@ -656,18 +447,9 @@ export function buildPixar3DCharacter(
   group.add(accCrown);
   accGroups['acc_crown'] = accCrown;
 
-  // 8 Clickable 3D Blemishes mapped accurately to Pixar forehead, cheeks, nose & chin
-  const blemishUVs: [number, number][] = [
-    [0.44, 0.725], // left forehead
-    [0.55, 0.735], // right forehead
-    [0.378, 0.555], // left outer cheek
-    [0.425, 0.495], // left lower cheek
-    [0.622, 0.555], // right outer cheek
-    [0.575, 0.495], // right lower cheek
-    [0.482, 0.528], // nose side
-    [0.508, 0.42], // chin
-  ];
-  const blemishes: BlemishSpot[] = blemishUVs.map(([u, v], id) => {
+  // 8 Clickable 3D Blemishes positioned dynamically from exact per-character landmarks
+  const initBlemishes = getBlemishUVsForLook('mai', 'pixar3d');
+  const blemishes: BlemishSpot[] = initBlemishes.map(([u, v], id) => {
     const mat = new THREE.MeshStandardMaterial({
       color: id % 2 === 0 ? 0xd9807c : 0xb57c6c,
       roughness: 0.55,
@@ -675,7 +457,7 @@ export function buildPixar3DCharacter(
       transparent: true,
       opacity: 0.9,
     });
-    const baseScale = id === 6 ? 0.028 : 0.035 + (id % 3) * 0.005;
+    const baseScale = id === 6 ? 0.026 : 0.033 + (id % 3) * 0.004;
     const mesh = new THREE.Mesh(new THREE.SphereGeometry(baseScale, 12, 10), mat);
     mesh.scale.set(1.0, 1.0, 0.48);
     mesh.position.copy(uvToLocal(u, v, 0.024));
@@ -683,6 +465,17 @@ export function buildPixar3DCharacter(
     group.add(mesh);
     return { id, mesh, baseScale, cleared: false, clearAnim: 0 };
   });
+
+  const repositionForChar = (charId: string) => {
+    const lm = getFaceLandmarksForLook(charId, 'pixar3d');
+    cheekL.position.copy(uvToLocal(lm.cheekLeft[0], lm.cheekLeft[1], 0.025));
+    cheekR.position.copy(uvToLocal(lm.cheekRight[0], lm.cheekRight[1], 0.025));
+    lm.blemishes.forEach(([u, v], idx) => {
+      if (blemishes[idx]) {
+        blemishes[idx].mesh.position.copy(uvToLocal(u, v, 0.024));
+      }
+    });
+  };
 
   // Live Interactive Skincare Painting matching pointer UV
   const paintStroke = (uv: THREE.Vector2 | undefined, tool: ToolId) => {
@@ -767,19 +560,14 @@ export function buildPixar3DCharacter(
 
   let currentMood: MoodId = 'idle';
   let currentGlow = 0;
-  let currentSkinHex = '#f6d6c3';
-  let lastExprRedraw = -1;
 
   const setMoodVisual = (mood: MoodId, glowFactor: number) => {
     currentMood = mood;
     currentGlow = glowFactor;
-    renderPixarExpression(exprCtx, mood, currentSkinHex, false, performance.now() / 1000);
-    exprTex.needsUpdate = true;
 
     loveHeartsGroup.visible = mood === 'love';
     sleepyGroup.visible = mood === 'sleepy';
-    surprisedRing.visible = mood === 'surprised';
-    tearDrop.visible = mood === 'sad';
+    dewSparkleGroup.visible = mood === 'surprised';
     sparkleGroup.visible = mood === 'happy' || mood === 'tickle';
 
     if (mood === 'sleepy') {
@@ -787,10 +575,10 @@ export function buildPixar3DCharacter(
       moodVeilMat.opacity = 0.12;
     } else if (mood === 'sad') {
       moodVeilMat.color.setHex(0x93c5fd);
-      moodVeilMat.opacity = 0.15;
+      moodVeilMat.opacity = 0.12;
     } else if (mood === 'love') {
       moodVeilMat.color.setHex(0xfbcfe8);
-      moodVeilMat.opacity = 0.1;
+      moodVeilMat.opacity = 0.09;
     } else if (mood === 'happy') {
       moodVeilMat.color.setHex(0xfef3c7);
       moodVeilMat.opacity = 0.06;
@@ -804,13 +592,13 @@ export function buildPixar3DCharacter(
         : mood === 'tickle'
           ? 0.2
           : mood === 'sad'
-            ? 0.04
+            ? 0.05
             : 0.08;
-    cheekGlowMat.opacity = Math.min(0.46, baseBlush + glowFactor * 0.22);
+    cheekGlowMat.opacity = Math.min(0.44, baseBlush + glowFactor * 0.2);
   };
 
   const setCharacter = (char: CharacterData) => {
-    currentSkinHex = char.skin1;
+    repositionForChar(char.id);
     const token = ++activeToken;
     portraitMat.color.set(char.pixarPortraitTint || '#ffffff');
 
@@ -818,8 +606,6 @@ export function buildPixar3DCharacter(
     if (cached) {
       portraitMat.map = cached;
       portraitMat.needsUpdate = true;
-      renderPixarExpression(exprCtx, currentMood, currentSkinHex, false, performance.now() / 1000);
-      exprTex.needsUpdate = true;
       return;
     }
 
@@ -831,8 +617,6 @@ export function buildPixar3DCharacter(
       if (token === activeToken) {
         portraitMat.map = tex;
         portraitMat.needsUpdate = true;
-        renderPixarExpression(exprCtx, currentMood, currentSkinHex, false, performance.now() / 1000);
-        exprTex.needsUpdate = true;
       }
     });
   };
@@ -854,21 +638,6 @@ export function buildPixar3DCharacter(
   };
 
   const update = (time: number) => {
-    // Periodic soft blink in idle + pulsing heart pupils in love mood
-    if (currentMood === 'idle') {
-      const cycle = time % 4.2;
-      const blinking = cycle > 3.92 && cycle < 4.08;
-      if (blinking !== (lastExprRedraw === 1)) {
-        lastExprRedraw = blinking ? 1 : 0;
-        renderPixarExpression(exprCtx, currentMood, currentSkinHex, blinking, time);
-        exprTex.needsUpdate = true;
-      }
-    } else if (currentMood === 'love' && Math.abs(time - lastExprRedraw) > 0.08) {
-      lastExprRedraw = time;
-      renderPixarExpression(exprCtx, currentMood, currentSkinHex, false, time);
-      exprTex.needsUpdate = true;
-    }
-
     if (loveHeartsGroup.visible) {
       loveHeartsGroup.children.forEach((c, idx) => {
         const s = (idx >= 2 ? 0.74 : 0.95) * (1 + Math.sin(time * 5 + idx) * 0.08);
@@ -884,16 +653,13 @@ export function buildPixar3DCharacter(
         (sp.material as THREE.SpriteMaterial).opacity = Math.sin(phase * Math.PI) * 0.9;
       });
     }
-    if (surprisedRing.visible) {
-      const p = (time * 1.2) % 1;
-      const sc = 0.74 + p * 0.52;
-      surprisedRing.scale.set(sc, sc, 1);
-      surprisedRingMat.opacity = (1 - p) * 0.52;
-    }
-    if (tearDrop.visible) {
-      const drop = (time * 0.36) % 1;
-      tearDrop.position.y = tearStart.y - drop * 0.28;
-      tearMat.opacity = 0.92 * (1 - drop * 0.48);
+    if (dewSparkleGroup.visible) {
+      dewSparkleGroup.children.forEach((sp, idx) => {
+        const pulse = 0.65 + Math.abs(Math.sin(time * 5.2 + idx * 1.4)) * 0.65;
+        sp.scale.set(pulse * 0.85, pulse * 1.25, 0.45);
+        sp.position.y = dewSparkleCoords[idx][1] + Math.sin(time * 3.6 + idx) * 0.06;
+        sp.rotation.z = time * (idx % 2 === 0 ? 1.5 : -1.5);
+      });
     }
     if (sparkleGroup.visible) {
       sparkleGroup.children.forEach((sp, idx) => {
@@ -936,16 +702,15 @@ export function buildPixar3DCharacter(
   const dispose = () => {
     portraitCache.forEach((tex) => tex.dispose());
     portraitCache.clear();
-    roundedAlpha.dispose();
-    exprTex.dispose();
+    softAlpha.dispose();
     paintTex.dispose();
     cheekGlowTex.dispose();
     zzzTex.dispose();
     portraitGeo.dispose();
-    exprGeo.dispose();
     paintGeo.dispose();
     heartGeo.dispose();
     sparkleGeo.dispose();
+    dewSparkleGeo.dispose();
   };
 
   return {

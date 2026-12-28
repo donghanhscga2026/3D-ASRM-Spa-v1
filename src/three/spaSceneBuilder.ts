@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CharacterData, CharacterStyle, LightingPreset, MoodId, ToolId } from '../types/game';
 import { ProceduralTextureSet } from './proceduralTextures';
+import { getBlemishUVsForLook, getFaceLandmarksForLook } from '../lib/faceLandmarks';
 import { buildAnime2DCharacter } from './anime2dCharacterBuilder';
 import { buildPixar3DCharacter } from './pixar3dCharacterBuilder';
 
@@ -38,7 +39,7 @@ export interface SpaSceneRig {
   dispose: () => void;
 }
 
-const PORTRAIT_SIZE = 3.85;
+const PORTRAIT_SIZE = 3.65;
 const PAINT_RES = 512;
 
 /**
@@ -96,10 +97,11 @@ function uvToLocal(u: number, v: number, zOffset = 0): THREE.Vector3 {
 }
 
 /**
- * Generates a soft rounded-rectangle alpha map so the portrait blends softly
- * inside its sculpted 3D frame without harsh square box corners.
+ * Soft organic feathered alpha mask that hides the ~5% white paper margin on
+ * realistic storybook illustrations while keeping all face landmarks 100% opaque
+ * and UVs 0..1 completely untouched — melts seamlessly into the 3D spa pillow & blanket.
  */
-function createRoundedAlphaTexture(): THREE.CanvasTexture {
+function createFeatheredPortraitAlpha(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 512;
   c.height = 512;
@@ -107,25 +109,55 @@ function createRoundedAlphaTexture(): THREE.CanvasTexture {
   ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, 512, 512);
 
-  const pad = 10;
-  const radius = 64;
-  ctx.save();
-  ctx.shadowColor = '#ffffff';
-  ctx.shadowBlur = 12;
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.moveTo(pad + radius, pad);
-  ctx.lineTo(512 - pad - radius, pad);
-  ctx.quadraticCurveTo(512 - pad, pad, 512 - pad, pad + radius);
-  ctx.lineTo(512 - pad, 512 - pad - radius);
-  ctx.quadraticCurveTo(512 - pad, 512 - pad, 512 - pad - radius, 512 - pad);
-  ctx.lineTo(pad + radius, 512 - pad);
-  ctx.quadraticCurveTo(pad, 512 - pad, pad, 512 - pad - radius);
-  ctx.lineTo(pad, pad + radius);
-  ctx.quadraticCurveTo(pad, pad, pad + radius, pad);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
+  // Inner oval core (opaque across every face landmark including chi/phuong/an)
+  const g = ctx.createRadialGradient(256, 236, 130, 256, 254, 224);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.76, 'rgba(255,255,255,1)');
+  g.addColorStop(0.92, 'rgba(255,255,255,0.58)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Soft shoulder continuation down behind the draped foreground blanket
+  const bodyG = ctx.createRadialGradient(256, 382, 85, 256, 398, 206);
+  bodyG.addColorStop(0, 'rgba(255,255,255,0.95)');
+  bodyG.addColorStop(0.78, 'rgba(255,255,255,0.6)');
+  bodyG.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = bodyG;
+  ctx.fillRect(0, 236, 512, 276);
+
+  // Cleanly fade & zero out outer ~6% border so white paper margin never leaks
+  const fadePad = 32;
+  ctx.globalCompositeOperation = 'destination-in';
+  const fadeTop = ctx.createLinearGradient(0, fadePad, 0, fadePad + 50);
+  fadeTop.addColorStop(0, 'rgba(0,0,0,0)');
+  fadeTop.addColorStop(1, 'rgba(0,0,0,1)');
+  ctx.fillStyle = fadeTop;
+  ctx.fillRect(0, fadePad, 512, 50);
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, fadePad + 50, 512, 512 - fadePad - 50);
+
+  const gL = ctx.createLinearGradient(fadePad, 0, fadePad + 42, 0);
+  gL.addColorStop(0, 'rgba(0,0,0,0)');
+  gL.addColorStop(1, 'rgba(0,0,0,1)');
+  ctx.fillStyle = gL;
+  ctx.fillRect(fadePad, 0, 42, 512);
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(fadePad + 42, 0, 512 - fadePad - 42, 512);
+
+  const gR = ctx.createLinearGradient(512 - fadePad - 42, 0, 512 - fadePad, 0);
+  gR.addColorStop(0, 'rgba(0,0,0,1)');
+  gR.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = gR;
+  ctx.fillRect(512 - fadePad - 42, 0, 42, 512);
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, 512 - fadePad - 42, 512);
+
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, 512, fadePad);
+  ctx.fillRect(0, 0, fadePad, 512);
+  ctx.fillRect(512 - fadePad, 0, fadePad, 512);
 
   const tex = new THREE.CanvasTexture(c);
   tex.needsUpdate = true;
@@ -179,70 +211,230 @@ export function buildSpaScene(
   const portraitCache = new Map<string, THREE.Texture>();
   let activePortraitToken = 0;
 
-  // ================= 1. COZY 3D SPA ROOM BACKDROP =================
+  // ================= 1. COZY 3D SPA ROOM, BED, PILLOW & BLANKET =================
   const wallMat = new THREE.MeshStandardMaterial({
-    color: 0xe8d6df,
-    roughness: 0.95,
+    color: 0xf2e4ea,
+    roughness: 0.96,
     metalness: 0.0,
-    envMapIntensity: 0.12,
+    envMapIntensity: 0.1,
   });
-  const backWall = new THREE.Mesh(new THREE.PlaneGeometry(20, 13), wallMat);
+  const backWall = new THREE.Mesh(new THREE.PlaneGeometry(24, 15), wallMat);
   backWall.position.set(0, 1.8, -3.6);
   backWall.receiveShadow = true;
   root.add(backWall);
+
+  // Warm glowing spa wall arch & cove lamp halo behind the bed
+  const archMat = new THREE.MeshStandardMaterial({
+    color: 0xfff8f5,
+    emissive: 0xfde8ee,
+    emissiveIntensity: 0.24,
+    roughness: 0.9,
+  });
+  const wallArch = new THREE.Mesh(new THREE.CircleGeometry(2.85, 48, 0, Math.PI), archMat);
+  wallArch.position.set(0, 0.35, -3.45);
+  root.add(wallArch);
+  const archBase = new THREE.Mesh(new THREE.PlaneGeometry(5.7, 3.2), archMat);
+  archBase.position.set(0, -1.25, -3.45);
+  root.add(archBase);
+
+  // Soft ceiling spa light halo
+  const haloGlow = new THREE.Mesh(
+    new THREE.PlaneGeometry(4.2, 1.8),
+    new THREE.MeshBasicMaterial({
+      map: createSoftGlowTexture(255, 240, 220),
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+    })
+  );
+  haloGlow.position.set(0, 2.55, -2.8);
+  root.add(haloGlow);
+
+  // Pleated sheer cream/blush spa curtains flanking the room
+  const curtainMat = new THREE.MeshStandardMaterial({
+    color: 0xfbf2f4,
+    roughness: 0.92,
+    metalness: 0.0,
+    envMapIntensity: 0.08,
+  });
+  [-1, 1].forEach((side) => {
+    for (let i = 0; i < 4; i++) {
+      const fold = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.32, 7.6, 14), curtainMat);
+      fold.scale.set(0.85, 1, 0.52);
+      fold.position.set(side * (3.15 + i * 0.4), 0.9, -2.35 + (i % 2) * 0.14);
+      root.add(fold);
+    }
+  });
 
   const woodMat = new THREE.MeshStandardMaterial({
     map: textures.woodMap,
     color: 0xe6cbb2,
     roughness: 0.72,
     metalness: 0.02,
-    envMapIntensity: 0.18,
+    envMapIntensity: 0.16,
   });
 
-  // Floor & Spa Console Shelf
+  const linenCreamMat = new THREE.MeshStandardMaterial({
+    color: 0xfffaf6,
+    roughness: 0.92,
+    metalness: 0.0,
+    envMapIntensity: 0.08,
+  });
+
+  const pillowMat = new THREE.MeshStandardMaterial({
+    color: 0xfcf6f9,
+    roughness: 0.88,
+    metalness: 0.0,
+    envMapIntensity: 0.09,
+  });
+
+  const blanketMat = new THREE.MeshStandardMaterial({
+    color: 0xf5d6e4,
+    roughness: 0.9,
+    metalness: 0.0,
+    envMapIntensity: 0.08,
+  });
+
+  // Floor
   const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(24, 24),
-    new THREE.MeshStandardMaterial({ color: 0xd9c5d0, roughness: 0.9, envMapIntensity: 0.1 })
+    new THREE.PlaneGeometry(26, 26),
+    new THREE.MeshStandardMaterial({ color: 0xe1cfd8, roughness: 0.92, envMapIntensity: 0.08 })
   );
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = -2.45;
   floor.receiveShadow = true;
   root.add(floor);
 
-  const bedLedge = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.55, 2.2), woodMat);
-  bedLedge.position.set(0, -2.08, -0.55);
-  bedLedge.receiveShadow = true;
-  root.add(bedLedge);
+  // Sculpted Oak Spa Bed Headboard
+  const headboardWood = new THREE.Mesh(new THREE.CylinderGeometry(2.35, 2.35, 0.24, 40, 1, false, 0, Math.PI), woodMat);
+  headboardWood.rotation.z = Math.PI / 2;
+  headboardWood.rotation.y = Math.PI / 2;
+  headboardWood.scale.set(1, 1, 0.78);
+  headboardWood.position.set(0, 0.35, -0.78);
+  root.add(headboardWood);
 
-  // Side accent trays holding candles, serum bottles, and Monstera plant
-  const sideTrayLeft = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.68, 0.09, 32), woodMat);
-  sideTrayLeft.position.set(-2.68, -1.68, -0.1);
-  sideTrayLeft.receiveShadow = true;
-  root.add(sideTrayLeft);
+  const headboardPad = new THREE.Mesh(new THREE.BoxGeometry(4.45, 2.45, 0.22), linenCreamMat);
+  headboardPad.position.set(0, -0.75, -0.76);
+  headboardPad.receiveShadow = true;
+  root.add(headboardPad);
 
-  const sideTrayRight = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.68, 0.09, 32), woodMat);
-  sideTrayRight.position.set(2.68, -1.68, -0.1);
-  sideTrayRight.receiveShadow = true;
-  root.add(sideTrayRight);
+  // Spa Bed Wooden Frame & Grounded Legs
+  const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(4.9, 0.42, 2.85), woodMat);
+  bedFrame.position.set(0, -1.96, 0.08);
+  bedFrame.receiveShadow = true;
+  root.add(bedFrame);
 
-  // Aesthetic pink glass serum bottle on left tray
+  [
+    [-2.1, -2.25, -0.95],
+    [2.1, -2.25, -0.95],
+    [-2.1, -2.25, 1.1],
+    [2.1, -2.25, 1.1],
+  ].forEach(([lx, ly, lz]) => {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.09, 0.56, 14), woodMat);
+    leg.position.set(lx, ly, lz);
+    root.add(leg);
+  });
+
+  // Soft Thick Quilted Spa Mattress cradling behind & beneath the character
+  const mattress = new THREE.Mesh(new THREE.BoxGeometry(4.65, 3.6, 0.72), linenCreamMat);
+  mattress.position.set(0, -0.35, -0.58);
+  mattress.rotation.x = -0.14;
+  mattress.receiveShadow = true;
+  root.add(mattress);
+
+  // Plush Sculpted 3D Spa Pillow cradling directly behind the character's head
+  const pillowBody = new THREE.Mesh(new THREE.SphereGeometry(1.58, 36, 24), pillowMat);
+  pillowBody.scale.set(1.26, 0.78, 0.26);
+  pillowBody.position.set(0, 0.62, -0.24);
+  pillowBody.receiveShadow = true;
+  root.add(pillowBody);
+
+  const pillowBolsterL = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 1.35, 10, 16), pillowMat);
+  pillowBolsterL.rotation.z = Math.PI / 2;
+  pillowBolsterL.position.set(-0.92, -0.45, -0.26);
+  const pillowBolsterR = pillowBolsterL.clone();
+  pillowBolsterR.position.x = 0.92;
+  root.add(pillowBolsterL, pillowBolsterR);
+
+  // Cozy Folded Pastel Spa Blanket draped across the LOWER FOREGROUND
+  // (naturally overlaps the bottom edge of the portrait — zero hard cut-off!)
+  const blanketMain = new THREE.Mesh(new THREE.BoxGeometry(4.6, 1.12, 0.92), blanketMat);
+  blanketMain.position.set(0, -1.58, 0.26);
+  blanketMain.rotation.x = -0.18;
+  blanketMain.receiveShadow = true;
+  root.add(blanketMain);
+
+  const blanketFold = new THREE.Mesh(new THREE.CapsuleGeometry(0.24, 4.15, 12, 24), linenCreamMat);
+  blanketFold.rotation.z = Math.PI / 2;
+  blanketFold.scale.set(0.92, 1.0, 0.78);
+  blanketFold.position.set(0, -1.16, 0.36);
+  blanketFold.receiveShadow = true;
+  root.add(blanketFold);
+
+  // Soft pastel throw stripe across middle of blanket
+  const blanketBand = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 4.05, 8, 20), blanketMat);
+  blanketBand.rotation.z = Math.PI / 2;
+  blanketBand.position.set(0, -1.36, 0.44);
+  root.add(blanketBand);
+
+  // Left & Right Spa Side Tables with grounded legs
+  const buildSideTable = (x: number) => {
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.74, 0.1, 32), woodMat);
+    top.position.set(x, -1.54, 0.02);
+    top.receiveShadow = true;
+    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 0.9, 16), woodMat);
+    ped.position.set(x, -2.0, 0.02);
+    root.add(top, ped);
+  };
+  buildSideTable(-2.95);
+  buildSideTable(2.95);
+
+  // Rolled cream spa towels on left side table
+  const leftTowel1 = new THREE.Mesh(new THREE.CapsuleGeometry(0.12, 0.42, 8, 14), linenCreamMat);
+  leftTowel1.rotation.z = Math.PI / 2;
+  leftTowel1.position.set(-2.72, -1.38, 0.24);
+  const leftTowel2 = new THREE.Mesh(new THREE.CapsuleGeometry(0.12, 0.42, 8, 14), blanketMat);
+  leftTowel2.rotation.z = Math.PI / 2;
+  leftTowel2.position.set(-2.72, -1.19, 0.24);
+  root.add(leftTowel1, leftTowel2);
+
+  // Aesthetic pink glass serum bottle with gold dropper on left table
   const bottleBody = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.14, 0.14, 0.36, 20),
+    new THREE.CylinderGeometry(0.13, 0.13, 0.34, 20),
     new THREE.MeshPhysicalMaterial({
       color: 0xf9a8d4,
       roughness: 0.15,
       clearcoat: 1.0,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.88,
     })
   );
-  bottleBody.position.set(-2.98, -1.46, 0.12);
+  bottleBody.position.set(-3.26, -1.32, 0.14);
   const bottleCap = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.065, 0.075, 0.13, 16),
+    new THREE.CylinderGeometry(0.06, 0.07, 0.13, 16),
     new THREE.MeshStandardMaterial({ color: 0xf3cf7e, metalness: 0.85, roughness: 0.25 })
   );
-  bottleCap.position.set(-2.98, -1.22, 0.12);
+  bottleCap.position.set(-3.26, -1.09, 0.14);
   root.add(bottleBody, bottleCap);
+
+  // Small ceramic spa bowl + rolled lavender towel on right side table
+  const spaBowl = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.24, 0.15, 0.14, 24),
+    new THREE.MeshStandardMaterial({ color: 0xfef7f4, roughness: 0.35 })
+  );
+  spaBowl.position.set(2.74, -1.42, 0.28);
+  const spaWater = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.2, 0.2, 0.02, 22),
+    new THREE.MeshPhysicalMaterial({ color: 0xbae6fd, roughness: 0.08, clearcoat: 1.0 })
+  );
+  spaWater.position.set(2.74, -1.36, 0.28);
+  const rightTowel = new THREE.Mesh(
+    new THREE.CapsuleGeometry(0.12, 0.44, 8, 14),
+    new THREE.MeshStandardMaterial({ color: 0xe9d5ff, roughness: 0.88 })
+  );
+  rightTowel.rotation.z = Math.PI / 2;
+  rightTowel.position.set(3.04, -1.38, -0.14);
+  root.add(spaBowl, spaWater, rightTowel);
 
   // ================= 2. EQUIPPED 3D DECOR GROUPS =================
   // Fairy Lights Arch framing top of portrait
@@ -283,9 +475,9 @@ export function buildSpaScene(
   const decorCandlesGroup = new THREE.Group();
   const candleFlames: THREE.Mesh[] = [];
   const candleSpecs: [number, number, number, number][] = [
-    [-2.52, -1.64, -0.18, 0.44],
-    [-2.28, -1.64, 0.1, 0.3],
-    [2.42, -1.64, 0.08, 0.38],
+    [-2.82, -1.49, -0.22, 0.42],
+    [-2.52, -1.49, -0.02, 0.3],
+    [2.64, -1.49, -0.16, 0.38],
   ];
   candleSpecs.forEach(([x, y, z, h]) => {
     const jar = new THREE.Mesh(
@@ -324,7 +516,7 @@ export function buildSpaScene(
     new THREE.CylinderGeometry(0.24, 0.18, 0.36, 22),
     new THREE.MeshStandardMaterial({ color: 0xfbf4f3, roughness: 0.52 })
   );
-  pot.position.set(2.74, -1.46, -0.2);
+  pot.position.set(3.26, -1.32, 0.16);
   decorPlantGroup.add(pot);
   const leafMat = new THREE.MeshStandardMaterial({
     color: 0x3b8c66,
@@ -337,15 +529,15 @@ export function buildSpaScene(
       new THREE.CylinderGeometry(0.014, 0.018, 0.58 + (idx % 2) * 0.14, 8),
       leafMat
     );
-    stem.position.set(2.74 + Math.cos(ang) * 0.12, -1.06, -0.2 + Math.sin(ang) * 0.12);
+    stem.position.set(3.26 + Math.cos(ang) * 0.12, -0.92, 0.16 + Math.sin(ang) * 0.12);
     stem.rotation.z = -Math.cos(ang) * 0.42;
     stem.rotation.x = Math.sin(ang) * 0.38;
     const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 12), leafMat);
     leaf.scale.set(0.88, 0.12, 1.25);
     leaf.position.set(
-      2.74 + Math.cos(ang) * 0.32,
-      -0.78 + (idx % 2) * 0.12,
-      -0.2 + Math.sin(ang) * 0.32
+      3.26 + Math.cos(ang) * 0.32,
+      -0.64 + (idx % 2) * 0.12,
+      0.16 + Math.sin(ang) * 0.32
     );
     leaf.rotation.y = -ang;
     leaf.rotation.x = 0.32;
@@ -375,30 +567,14 @@ export function buildSpaScene(
 
   let currentStyle: CharacterStyle = 'realistic';
 
-  // Soft wooden backing halo behind portrait for luxury mirror depth
-  const backingFrame = new THREE.Mesh(
-    new THREE.BoxGeometry(PORTRAIT_SIZE + 0.18, PORTRAIT_SIZE + 0.18, 0.14),
-    woodMat
-  );
-  backingFrame.position.set(0, 0, -0.09);
-  realisticGroup.add(backingFrame);
+  // Soft feathered alpha mask — NO wooden picture frame or bezel
+  const softAlpha = createFeatheredPortraitAlpha();
 
-  // Soft cream inner bezel
-  const bezel = new THREE.Mesh(
-    new THREE.BoxGeometry(PORTRAIT_SIZE + 0.05, PORTRAIT_SIZE + 0.05, 0.08),
-    new THREE.MeshStandardMaterial({ color: 0xfff8f6, roughness: 0.85, envMapIntensity: 0.1 })
-  );
-  bezel.position.set(0, 0, -0.045);
-  realisticGroup.add(bezel);
-
-  // Soft rounded alpha mask for seamless portrait presentation
-  const roundedAlpha = createRoundedAlphaTexture();
-
-  // Main Photorealistic Curved Portrait Mesh
+  // Main Curved Realistic Illustration Mesh nestled on the 3D spa pillow
   const portraitGeo = buildCurvedPortraitGeometry(PORTRAIT_SIZE, 48, 0);
   const portraitMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    alphaMap: roundedAlpha,
+    alphaMap: softAlpha,
     transparent: true,
     roughness: 0.94,
     metalness: 0.0,
@@ -422,7 +598,7 @@ export function buildSpaScene(
   const paintGeo = buildCurvedPortraitGeometry(PORTRAIT_SIZE, 48, 0.014);
   const paintMat = new THREE.MeshStandardMaterial({
     map: paintTex,
-    alphaMap: roundedAlpha,
+    alphaMap: softAlpha,
     transparent: true,
     opacity: 0.96,
     roughness: 0.48,
@@ -433,7 +609,7 @@ export function buildSpaScene(
   const paintMesh = new THREE.Mesh(paintGeo, paintMat);
   realisticGroup.add(paintMesh);
 
-  // Subtle Ambient Rosy Glow Cheeks & Radiance Layer (reacts to mood + glowFactor)
+  // Subtle Ambient Rosy Glow Cheeks & Radiance Layer (repositioned per character)
   const cheekGlowTex = createSoftGlowTexture(251, 113, 133);
   const cheekGlowMat = new THREE.MeshBasicMaterial({
     map: cheekGlowTex,
@@ -441,16 +617,17 @@ export function buildSpaScene(
     opacity: 0.0,
     depthWrite: false,
   });
-  const cheekL = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.46), cheekGlowMat);
-  cheekL.position.copy(uvToLocal(0.415, 0.525, 0.022));
-  const cheekR = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.46), cheekGlowMat);
-  cheekR.position.copy(uvToLocal(0.585, 0.525, 0.022));
+  const initLandmarks = getFaceLandmarksForLook('mai', 'realistic');
+  const cheekL = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.42), cheekGlowMat);
+  cheekL.position.copy(uvToLocal(initLandmarks.cheekLeft[0], initLandmarks.cheekLeft[1], 0.022));
+  const cheekR = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.42), cheekGlowMat);
+  cheekR.position.copy(uvToLocal(initLandmarks.cheekRight[0], initLandmarks.cheekRight[1], 0.022));
   realisticGroup.add(cheekL, cheekR);
 
   // Subtle mood tint veil (cool lavender when sleepy, soft sky-blue when sad)
   const moodVeilMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
-    alphaMap: roundedAlpha,
+    alphaMap: softAlpha,
     transparent: true,
     opacity: 0,
     depthWrite: false,
@@ -522,36 +699,27 @@ export function buildSpaScene(
   sleepyGroup.visible = false;
   realisticGroup.add(sleepyGroup);
 
-  // Surprised: Dewy Aqua Shimmer Ring expanding gently
-  const surprisedRingMat = new THREE.MeshBasicMaterial({
+  // Gentle aqua dew sparkles near temples for 'surprised' (no ring crossing the face)
+  const dewSparkleGroup = new THREE.Group();
+  const dewSparkleMat = new THREE.MeshBasicMaterial({
     color: 0x7dd3fc,
     transparent: true,
-    opacity: 0,
-    side: THREE.DoubleSide,
-    depthWrite: false,
+    opacity: 0.9,
   });
-  const surprisedRing = new THREE.Mesh(
-    new THREE.RingGeometry(0.95, 1.03, 48),
-    surprisedRingMat
-  );
-  surprisedRing.position.set(0, 0.18, 0.34);
-  surprisedRing.visible = false;
-  realisticGroup.add(surprisedRing);
-
-  // Sad: Glossy 3D teardrop gliding softly down from left lash line (UV 0.415, 0.585)
-  const tearMat = new THREE.MeshPhysicalMaterial({
-    color: 0x7dd3fc,
-    roughness: 0.06,
-    clearcoat: 1.0,
-    transparent: true,
-    opacity: 0.88,
+  const dewSparkleGeo = new THREE.OctahedronGeometry(0.068, 0);
+  const dewSparkleCoords: [number, number, number][] = [
+    [-1.06, 0.72, 0.24],
+    [1.06, 0.72, 0.24],
+    [-0.9, 1.04, 0.22],
+    [0.9, 1.04, 0.22],
+  ];
+  dewSparkleCoords.forEach(([x, y, z]) => {
+    const sp = new THREE.Mesh(dewSparkleGeo, dewSparkleMat);
+    sp.position.set(x, y, z);
+    dewSparkleGroup.add(sp);
   });
-  const tearDrop = new THREE.Mesh(new THREE.SphereGeometry(0.036, 14, 12), tearMat);
-  tearDrop.scale.set(0.75, 1.4, 0.75);
-  const tearStart = uvToLocal(0.415, 0.582, 0.04);
-  tearDrop.position.copy(tearStart);
-  tearDrop.visible = false;
-  realisticGroup.add(tearDrop);
+  dewSparkleGroup.visible = false;
+  realisticGroup.add(dewSparkleGroup);
 
   // Happy / Tickle: Soft floating golden sparkle stars near temples
   const sparkleGroup = new THREE.Group();
@@ -699,18 +867,9 @@ export function buildSpaScene(
   accGroups['acc_crown'] = accCrown;
 
   // ================= 6. INTERACTIVE 3D BLEMISH / PORE SPOTS =================
-  // Carefully mapped to forehead, cheeks, nose wing & chin (never blocking eyes/lips!)
-  const blemishUVs: [number, number][] = [
-    [0.44, 0.695], // left forehead
-    [0.545, 0.71], // right forehead
-    [0.395, 0.535], // left outer cheek
-    [0.435, 0.485], // left lower cheek
-    [0.605, 0.535], // right outer cheek
-    [0.565, 0.485], // right lower cheek
-    [0.478, 0.502], // subtle left nose wing pore
-    [0.515, 0.395], // chin
-  ];
-  const blemishes: BlemishSpot[] = blemishUVs.map(([u, v], id) => {
+  // Dynamically mapped per character via faceLandmarks.ts (never blocking eyes/lips/glasses!)
+  const initBlemishes = getBlemishUVsForLook('mai', 'realistic');
+  const blemishes: BlemishSpot[] = initBlemishes.map(([u, v], id) => {
     const mat = new THREE.MeshStandardMaterial({
       color: id % 2 === 0 ? 0xd9807c : 0xb57c6c,
       roughness: 0.58,
@@ -718,7 +877,7 @@ export function buildSpaScene(
       transparent: true,
       opacity: 0.9,
     });
-    const baseScale = id === 6 ? 0.028 : 0.034 + (id % 3) * 0.005;
+    const baseScale = id === 6 ? 0.026 : 0.032 + (id % 3) * 0.004;
     const mesh = new THREE.Mesh(new THREE.SphereGeometry(baseScale, 12, 10), mat);
     mesh.scale.set(1.0, 1.0, 0.45);
     mesh.position.copy(uvToLocal(u, v, 0.018));
@@ -726,6 +885,17 @@ export function buildSpaScene(
     realisticGroup.add(mesh);
     return { id, mesh, baseScale, cleared: false, clearAnim: 0 };
   });
+
+  const repositionForChar = (charId: string) => {
+    const lm = getFaceLandmarksForLook(charId, 'realistic');
+    cheekL.position.copy(uvToLocal(lm.cheekLeft[0], lm.cheekLeft[1], 0.022));
+    cheekR.position.copy(uvToLocal(lm.cheekRight[0], lm.cheekRight[1], 0.022));
+    lm.blemishes.forEach(([u, v], idx) => {
+      if (blemishes[idx]) {
+        blemishes[idx].mesh.position.copy(uvToLocal(u, v, 0.018));
+      }
+    });
+  };
 
   // ================= 7. LIVE INTERACTIVE SKINCARE CANVAS PAINTING =================
   const paintStroke = (uv: THREE.Vector2 | undefined, tool: ToolId) => {
@@ -851,19 +1021,18 @@ export function buildSpaScene(
 
     loveHeartsGroup.visible = mood === 'love';
     sleepyGroup.visible = mood === 'sleepy';
-    surprisedRing.visible = mood === 'surprised';
-    tearDrop.visible = mood === 'sad';
+    dewSparkleGroup.visible = mood === 'surprised';
     sparkleGroup.visible = mood === 'happy' || mood === 'tickle';
 
     if (mood === 'sleepy') {
       moodVeilMat.color.setHex(0xc4b5fd);
-      moodVeilMat.opacity = 0.14;
+      moodVeilMat.opacity = 0.12;
     } else if (mood === 'sad') {
       moodVeilMat.color.setHex(0x93c5fd);
-      moodVeilMat.opacity = 0.16;
+      moodVeilMat.opacity = 0.12;
     } else if (mood === 'love') {
       moodVeilMat.color.setHex(0xfbcfe8);
-      moodVeilMat.opacity = 0.1;
+      moodVeilMat.opacity = 0.09;
     } else if (mood === 'happy') {
       moodVeilMat.color.setHex(0xfef3c7);
       moodVeilMat.opacity = 0.06;
@@ -877,12 +1046,13 @@ export function buildSpaScene(
         : mood === 'tickle'
           ? 0.2
           : mood === 'sad'
-            ? 0.04
+            ? 0.05
             : 0.08;
-    cheekGlowMat.opacity = Math.min(0.45, baseBlush + glowFactor * 0.22);
+    cheekGlowMat.opacity = Math.min(0.44, baseBlush + glowFactor * 0.2);
   };
 
   const setCharacter = (char: CharacterData, onLoaded?: () => void) => {
+    repositionForChar(char.id);
     animeRig.setCharacter(char);
     pixarRig.setCharacter(char);
     const token = ++activePortraitToken;
@@ -961,18 +1131,14 @@ export function buildSpaScene(
         (sp.material as THREE.SpriteMaterial).opacity = Math.sin(phase * Math.PI) * 0.9;
       });
     }
-    // Surprised expanding aqua ring
+    // Surprised temple aqua dew sparkles (no face-crossing ring)
     if (currentMood === 'surprised') {
-      const p = (time * 1.2) % 1;
-      const sc = 0.72 + p * 0.52;
-      surprisedRing.scale.set(sc, sc, 1);
-      surprisedRingMat.opacity = (1 - p) * 0.5;
-    }
-    // Sad teardrop gliding gently down cheek
-    if (currentMood === 'sad') {
-      const drop = (time * 0.36) % 1;
-      tearDrop.position.y = tearStart.y - drop * 0.28;
-      tearMat.opacity = 0.9 * (1 - drop * 0.5);
+      dewSparkleGroup.children.forEach((sp, idx) => {
+        const pulse = 0.65 + Math.abs(Math.sin(time * 5.2 + idx * 1.4)) * 0.65;
+        sp.scale.set(pulse * 0.85, pulse * 1.25, 0.45);
+        sp.position.y = dewSparkleCoords[idx][1] + Math.sin(time * 3.6 + idx) * 0.06;
+        sp.rotation.z = time * (idx % 2 === 0 ? 1.5 : -1.5);
+      });
     }
     // Candle flame flicker
     candleFlames.forEach((f, idx) => {
@@ -1050,7 +1216,7 @@ export function buildSpaScene(
   const dispose = () => {
     portraitCache.forEach((tex) => tex.dispose());
     portraitCache.clear();
-    roundedAlpha.dispose();
+    softAlpha.dispose();
     paintTex.dispose();
     cheekGlowTex.dispose();
     zzzTex.dispose();
@@ -1058,6 +1224,7 @@ export function buildSpaScene(
     paintGeo.dispose();
     heartGeo.dispose();
     sparkleGeo.dispose();
+    dewSparkleGeo.dispose();
     animeRig.dispose();
     pixarRig.dispose();
   };

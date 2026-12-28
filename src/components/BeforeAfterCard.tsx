@@ -17,6 +17,7 @@ import {
   resolveCharacterPortraitUrl,
 } from '../lib/characterStyles';
 import { CharacterAvatar } from './CharacterAvatar';
+import { SpaBedScene } from './SpaBedScene';
 
 interface BeforeAfterCardProps {
   character: CharacterData;
@@ -64,6 +65,7 @@ export const BeforeAfterCard: React.FC<BeforeAfterCardProps> = ({
 
   const buildInput = () => ({
     characterName: character.name,
+    characterStyle: safeStyle,
     styleLabel: `${getStyleShortLabel(safeStyle)} (${getAngleShortLabel(safeAngle)})`,
     styleFilter,
     viewAngle: safeAngle,
@@ -120,12 +122,11 @@ export const BeforeAfterCard: React.FC<BeforeAfterCardProps> = ({
         </span>
       </div>
 
-      {/* Visual Before / After */}
+      {/* Visual Before / After — cozy spa bed scene (no picture-frame border) */}
       {beforeSnapshot && afterSnapshot ? (
-        <div
-          className={`relative mx-auto mb-2.5 w-full overflow-hidden rounded-2xl border border-purple-200 bg-purple-50 select-none ${
-            compact ? 'h-32' : 'h-40'
-          }`}
+        <SpaBedScene
+          variant="beforeAfter"
+          className={`mx-auto mb-2.5 w-full select-none ${compact ? 'h-32' : 'h-40'}`}
         >
           <img
             src={afterSnapshot}
@@ -162,25 +163,37 @@ export const BeforeAfterCard: React.FC<BeforeAfterCardProps> = ({
             aria-label="So sánh trước và sau"
             className="absolute inset-0 h-full w-full cursor-ew-resize opacity-0"
           />
-        </div>
+        </SpaBedScene>
       ) : (
         <div className="grid grid-cols-2 gap-2.5 mb-2.5">
-          <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 aspect-[4/3]">
-            <div className="h-full w-full opacity-80 grayscale-[0.28] contrast-95">
-              <CharacterAvatar character={character} style={safeStyle} angle={safeAngle} size="full" />
+          <SpaBedScene variant="beforeAfter" className="aspect-[4/3]">
+            <div className="h-full w-full aspect-square opacity-85 grayscale-[0.26] contrast-95">
+              <CharacterAvatar
+                character={character}
+                style={safeStyle}
+                angle={safeAngle}
+                size="full"
+                softEdge
+              />
             </div>
             <span className="absolute top-1.5 left-1.5 rounded-full bg-slate-900/70 px-2 py-0.5 text-[10px] font-bold text-white">
               Trước
             </span>
-          </div>
-          <div className="relative overflow-hidden rounded-2xl border-2 border-pink-300 bg-pink-50 aspect-[4/3] shadow-sm">
-            <div className="h-full w-full brightness-105 saturate-110">
-              <CharacterAvatar character={character} style={safeStyle} angle={safeAngle} size="full" />
+          </SpaBedScene>
+          <SpaBedScene variant="beforeAfter" className="aspect-[4/3] shadow-sm">
+            <div className="h-full w-full aspect-square brightness-105 saturate-110">
+              <CharacterAvatar
+                character={character}
+                style={safeStyle}
+                angle={safeAngle}
+                size="full"
+                softEdge
+              />
             </div>
             <span className="absolute top-1.5 left-1.5 rounded-full bg-pink-600/90 px-2 py-0.5 text-[10px] font-bold text-white">
               Sau
             </span>
-          </div>
+          </SpaBedScene>
         </div>
       )}
 

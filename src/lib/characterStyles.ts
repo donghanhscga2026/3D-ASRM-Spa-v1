@@ -87,42 +87,69 @@ export function getAngleShortLabel(angle?: CharacterViewAngle): string {
   return CHARACTER_VIEW_ANGLE_MAP[normalizeViewAngle(angle)].shortLabel;
 }
 
+export interface AvatarFramingSpec {
+  objectPosX: number; // 0..100 %
+  objectPosY: number; // 0..100 %
+  scale: number;
+  translateXPct: number; // CSS translateX % in container width
+  rotateDeg: number; // clockwise degrees
+}
+
 /**
- * Returns safe framing classes so every style & angle fits completely inside its frame
- * without clipping faces on desktop or phone widths.
- * Note: 'realistic' story_*_char_*.jpg images have a thin white margin, so a mild base scale hides it cleanly.
+ * Single source of truth for framing math across CharacterAvatar (CSS),
+ * Before/After PNG export (Canvas), and Multiplayer blemish landmark projection.
+ * Note: 'realistic' story_*_char_*.webp images have a thin ~5% white paper margin,
+ * so a mild base scale crops the margin cleanly into the spa bed pillow/blanket.
  */
-export function getAvatarImageClass(
+export function getAvatarFramingSpec(
   style: CharacterStyle,
   angle: CharacterViewAngle = 'front'
-): string {
+): AvatarFramingSpec {
   const safeStyle = normalizeCharacterStyle(style);
   const safeAngle = normalizeViewAngle(angle);
 
   if (safeStyle === 'realistic') {
     switch (safeAngle) {
       case 'left':
-        return 'h-full w-full object-cover object-[28%_38%] scale-[1.32] translate-x-[5%] -rotate-[3deg] transition-transform duration-200';
+        return { objectPosX: 50, objectPosY: 50, scale: 1.24, translateXPct: 3.5, rotateDeg: -2.5 };
       case 'right':
-        return 'h-full w-full object-cover object-[72%_38%] scale-[1.32] -translate-x-[5%] rotate-[3deg] transition-transform duration-200';
+        return { objectPosX: 50, objectPosY: 50, scale: 1.24, translateXPct: -3.5, rotateDeg: 2.5 };
       case 'closeup':
-        return 'h-full w-full object-cover object-[50%_32%] scale-[1.36] transition-transform duration-200';
+        return { objectPosX: 50, objectPosY: 42, scale: 1.34, translateXPct: 0, rotateDeg: 0 };
       default:
-        return 'h-full w-full object-cover object-[50%_40%] scale-[1.14] transition-transform duration-200';
+        return { objectPosX: 50, objectPosY: 50, scale: 1.15, translateXPct: 0, rotateDeg: 0 };
     }
   }
 
-  // anime2d & pixar3d portraits already fill edge-to-edge with head centered slightly above middle
+  // anime2d & pixar3d portraits already fill edge-to-edge lying on a spa pillow
   switch (safeAngle) {
     case 'left':
-      return 'h-full w-full object-cover object-[28%_36%] scale-[1.28] translate-x-[5%] -rotate-[3deg] transition-transform duration-200';
+      return { objectPosX: 50, objectPosY: 50, scale: 1.2, translateXPct: 3.5, rotateDeg: -2.5 };
     case 'right':
-      return 'h-full w-full object-cover object-[72%_36%] scale-[1.28] -translate-x-[5%] rotate-[3deg] transition-transform duration-200';
+      return { objectPosX: 50, objectPosY: 50, scale: 1.2, translateXPct: -3.5, rotateDeg: 2.5 };
     case 'closeup':
-      return 'h-full w-full object-cover object-[50%_31%] scale-[1.34] transition-transform duration-200';
+      return { objectPosX: 50, objectPosY: 42, scale: 1.3, translateXPct: 0, rotateDeg: 0 };
     default:
-      return 'h-full w-full object-cover object-[50%_38%] scale-[1.1] transition-transform duration-200';
+      return { objectPosX: 50, objectPosY: 50, scale: 1.08, translateXPct: 0, rotateDeg: 0 };
   }
+}
+
+export function getAvatarTransformCss(spec: AvatarFramingSpec): string {
+  const parts: string[] = [];
+  if (spec.translateXPct !== 0) parts.push(`translateX(${spec.translateXPct}%)`);
+  if (spec.rotateDeg !== 0) parts.push(`rotate(${spec.rotateDeg}deg)`);
+  parts.push(`scale(${spec.scale})`);
+  return parts.join(' ');
+}
+
+/**
+ * Returns base Tailwind classes paired with inline style from getAvatarFramingSpec().
+ */
+export function getAvatarImageClass(
+  _style: CharacterStyle,
+  _angle: CharacterViewAngle = 'front'
+): string {
+  return 'h-full w-full object-cover transition-transform duration-200 origin-center';
 }
 
 /**

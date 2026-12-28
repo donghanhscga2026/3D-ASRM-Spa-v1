@@ -1,8 +1,10 @@
 import { DailyLesson } from '../data/education';
-import { CharacterViewAngle } from '../types/game';
+import { CharacterStyle, CharacterViewAngle } from '../types/game';
+import { getAvatarFramingSpec, normalizeCharacterStyle } from './characterStyles';
 
 export interface BeforeAfterExportInput {
   characterName: string;
+  characterStyle?: CharacterStyle;
   styleLabel?: string;
   styleFilter?: string;
   viewAngle?: CharacterViewAngle;
@@ -54,37 +56,35 @@ function drawCoverImage(
   w: number,
   h: number,
   filter?: string,
-  viewAngle: CharacterViewAngle = 'front'
+  viewAngle: CharacterViewAngle = 'front',
+  characterStyle: CharacterStyle = 'realistic'
 ) {
+  const spec = getAvatarFramingSpec(normalizeCharacterStyle(characterStyle), viewAngle);
   ctx.save();
   drawRoundedRect(ctx, x, y, w, h, 24);
   ctx.clip();
   if (filter && 'filter' in ctx) {
     ctx.filter = filter;
   }
-  const zoom =
-    viewAngle === 'closeup' ? 1.34 : viewAngle === 'left' || viewAngle === 'right' ? 1.3 : 1.12;
   const imgRatio = img.width / Math.max(1, img.height);
   const boxRatio = w / Math.max(1, h);
   let dw = w;
   let dh = h;
   if (imgRatio > boxRatio) {
-    dh = h * zoom;
+    dh = h * spec.scale;
     dw = dh * imgRatio;
   } else {
-    dw = w * zoom;
+    dw = w * spec.scale;
     dh = dw / imgRatio;
   }
-  const biasX = viewAngle === 'left' ? 0.2 : viewAngle === 'right' ? 0.8 : 0.5;
-  const biasY = viewAngle === 'closeup' ? 0.2 : 0.3;
-  const rotDeg = viewAngle === 'left' ? -3 : viewAngle === 'right' ? 3 : 0;
-  if (rotDeg !== 0) {
-    ctx.translate(x + w / 2, y + h / 2);
-    ctx.rotate((rotDeg * Math.PI) / 180);
-    ctx.translate(-(x + w / 2), -(y + h / 2));
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  ctx.translate(cx + (spec.translateXPct / 100) * w, cy);
+  if (spec.rotateDeg !== 0) {
+    ctx.rotate((spec.rotateDeg * Math.PI) / 180);
   }
-  const dx = x - (dw - w) * biasX;
-  const dy = y - (dh - h) * biasY;
+  const dx = -dw * (spec.objectPosX / 100);
+  const dy = -dh * (spec.objectPosY / 100);
   ctx.drawImage(img, dx, dy, dw, dh);
   ctx.restore();
 }
@@ -184,17 +184,29 @@ export async function generateBeforeAfterCardBlob(
     loadImage(input.afterSrc || ''),
   ]);
 
-  // Draw placeholder cards
+  // Draw soft spa-bed pillow & blanket panels (no rigid picture-frame border)
   for (const [bx, label, badgeBg] of [
     [leftX, 'TRƯỚC', '#475569'],
     [rightX, 'SAU', '#db2777'],
   ] as const) {
+    ctx.save();
     drawRoundedRect(ctx, bx, imgY, boxW, boxH, 24);
-    ctx.fillStyle = '#f3e8ff';
+    ctx.clip();
+    const wallGrad = ctx.createLinearGradient(bx, imgY, bx, imgY + boxH);
+    wallGrad.addColorStop(0, '#f8edf4');
+    wallGrad.addColorStop(0.55, '#f6e8f1');
+    wallGrad.addColorStop(1, '#ecdbe5');
+    ctx.fillStyle = wallGrad;
+    ctx.fillRect(bx, imgY, boxW, boxH);
+
+    // Subtle arched headboard + plush pillow halo behind portrait
+    ctx.fillStyle = 'rgba(246, 231, 220, 0.72)';
+    ctx.beginPath();
+    ctx.ellipse(bx + boxW / 2, imgY + boxH * 0.62, boxW * 0.44, boxH * 0.56, 0, Math.PI, 0, false);
+    ctx.lineTo(bx + boxW * 0.94, imgY + boxH);
+    ctx.lineTo(bx + boxW * 0.06, imgY + boxH);
+    ctx.closePath();
     ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = bx === rightX ? '#f472b6' : '#cbd5e1';
-    ctx.stroke();
 
     const targetImg = bx === leftX ? beforeImg : afterImg;
     if (targetImg) {
@@ -209,13 +221,25 @@ export async function generateBeforeAfterCardBlob(
         boxW,
         boxH,
         combinedFilter,
-        input.viewAngle || 'front'
+        input.viewAngle || 'front',
+        input.characterStyle || 'realistic'
       );
     } else {
       ctx.fillStyle = '#94a3b8';
       ctx.font = 'bold 24px system-ui, -apple-system, sans-serif';
       ctx.fillText(label, bx + boxW / 2, imgY + boxH / 2);
     }
+
+    // Soft draped pastel spa blanket cuff along bottom edge
+    const bGrad = ctx.createLinearGradient(bx, imgY + boxH - 46, bx, imgY + boxH);
+    bGrad.addColorStop(0, 'rgba(255,250,246,0.92)');
+    bGrad.addColorStop(0.32, 'rgba(247,219,232,0.96)');
+    bGrad.addColorStop(1, 'rgba(239,190,214,0.98)');
+    ctx.fillStyle = bGrad;
+    ctx.beginPath();
+    ctx.ellipse(bx + boxW / 2, imgY + boxH + 14, boxW * 0.62, 54, 0, Math.PI, 0, false);
+    ctx.fill();
+    ctx.restore();
 
     drawRoundedRect(ctx, bx + 16, imgY + 16, 114, 40, 20);
     ctx.fillStyle = badgeBg;

@@ -84,20 +84,20 @@ const CAMERA_TARGETS: Record<
   { pos: THREE.Vector3; target: THREE.Vector3 }
 > = {
   front: {
-    pos: new THREE.Vector3(0, 0.14, 5.15),
-    target: new THREE.Vector3(0, 0.05, 0),
+    pos: new THREE.Vector3(0, 0.22, 5.85),
+    target: new THREE.Vector3(0, -0.05, -0.05),
   },
   angle: {
-    pos: new THREE.Vector3(1.25, 0.28, 4.95),
-    target: new THREE.Vector3(0, 0.05, 0),
+    pos: new THREE.Vector3(1.55, 0.36, 5.45),
+    target: new THREE.Vector3(0, -0.04, -0.05),
   },
   closeup: {
-    pos: new THREE.Vector3(0, 0.26, 3.05),
-    target: new THREE.Vector3(0, 0.22, 0.22),
+    pos: new THREE.Vector3(0, 0.3, 3.15),
+    target: new THREE.Vector3(0, 0.22, 0.16),
   },
   room: {
-    pos: new THREE.Vector3(0, 0.55, 6.9),
-    target: new THREE.Vector3(0, -0.1, -0.2),
+    pos: new THREE.Vector3(0, 0.62, 7.35),
+    target: new THREE.Vector3(0, -0.15, -0.2),
   },
 };
 
