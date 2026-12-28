@@ -1576,7 +1576,7 @@ export const GameStage: React.FC<GameStageProps> = ({
                 <div className="grid grid-cols-1 gap-1 text-[9px] min-w-0">
                   <div className="min-w-0">
                     <div className="font-bold opacity-65 mb-0.5 leading-tight">Góc máy</div>
-                    <div className="grid grid-cols-2 gap-0.5">
+                    <div className="grid grid-cols-1 gap-0.5">
                       {CAMERA_PRESETS.map((cam) => (
                         <button
                           key={cam.id}
