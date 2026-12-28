@@ -157,13 +157,38 @@ service cloud.firestore {
         && incoming().hostId == request.auth.uid
         && incoming().status == 'lobby';
 
+      function isSelfLobbyMemberIdsUpdate() {
+        return existing().status == 'lobby'
+          && incoming().status == 'lobby'
+          && incoming().diff(existing()).affectedKeys().hasOnly(['memberIds', 'updatedAtMs', 'updatedAt'])
+          && incoming().memberIds is list
+          && incoming().memberIds.size() <= 4
+          && incoming().updatedAtMs is int
+          && incoming().updatedAt == request.time
+          && (
+            (('memberIds' in existing())
+              && incoming().memberIds.removeAll([request.auth.uid]) == existing().memberIds.removeAll([request.auth.uid]))
+            || (!('memberIds' in existing())
+              && request.auth.uid in incoming().memberIds
+              && incoming().memberIds.size() >= 1)
+          );
+      }
+
       allow update: if isSignedIn()
         && incoming().roomCode == existing().roomCode
         && incoming().hostId == existing().hostId
         && incoming().status in ['lobby', 'playing', 'finished']
         && (
           existing().hostId == request.auth.uid
-          || incoming().status == 'finished'
+          || isSelfLobbyMemberIdsUpdate()
+          || (
+            incoming().status == 'finished'
+            && (
+              !('participantIds' in existing())
+              || existing().participantIds.size() == 0
+              || request.auth.uid in existing().participantIds
+            )
+          )
         );
 
       allow delete: if isSignedIn() && existing().hostId == request.auth.uid;

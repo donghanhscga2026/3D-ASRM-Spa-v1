@@ -163,15 +163,20 @@ export async function joinRoom(
   viewAngle: CharacterViewAngle = 'front'
 ): Promise<RoomDoc> {
   const roomCode = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+  if (roomCode.length < 4 || roomCode.length > 8) {
+    throw new Error('Mã phòng phải gồm 4 đến 8 ký tự chữ hoặc số. Vui lòng kiểm tra lại nhé!');
+  }
   const roomRef = doc(db, ROOMS_COL, roomCode);
   const memberRef = doc(db, ROOMS_COL, roomCode, 'members', uid);
+  const path = `${ROOMS_COL}/${roomCode}`;
 
-  // Pre-read current member count before transaction (Firestore Web SDK transactions don't support collection queries).
-  const preMembersSnap = await getDocs(query(collection(db, ROOMS_COL, roomCode, 'members'), limit(6)));
-  const preAlreadyIn = preMembersSnap.docs.some((d) => d.id === uid);
-  const preSize = preMembersSnap.size;
+  try {
+    // Pre-read current member count before transaction (Firestore Web SDK transactions don't support collection queries).
+    const preMembersSnap = await getDocs(query(collection(db, ROOMS_COL, roomCode, 'members'), limit(6)));
+    const preAlreadyIn = preMembersSnap.docs.some((d) => d.id === uid);
+    const preSize = preMembersSnap.size;
 
-  return runTransaction(db, async (txn) => {
+    return await runTransaction(db, async (txn) => {
     const snap = await txn.get(roomRef);
     if (!snap.exists()) {
       throw new Error(`Không tìm thấy phòng mã "${roomCode}".`);
@@ -256,8 +261,11 @@ export async function joinRoom(
       rematchVote: 'none',
     });
 
-    return { ...room, memberIds: nextMemberIds };
-  });
+      return { ...room, memberIds: nextMemberIds };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
 }
 
 export async function setMemberReady(
@@ -865,6 +873,7 @@ export async function leaveRoom(roomCode: string, uid: string): Promise<void> {
           txn.update(roomRef, {
             memberIds: room.memberIds.filter((id) => id !== uid),
             updatedAtMs: Date.now(),
+            updatedAt: serverTimestamp(),
           });
         }
       }

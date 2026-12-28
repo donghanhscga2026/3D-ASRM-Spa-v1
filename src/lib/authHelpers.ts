@@ -143,6 +143,12 @@ export function sanitizeUserError(
   ) {
     return fallback;
   }
+  // Never surface raw English Firestore permission errors to children
+  if (/missing or insufficient permissions|insufficient permissions|permission[-_ ]denied/i.test(trimmed)) {
+    const codeMatch = trimmed.match(/Mã hỗ trợ:\s*([a-zA-Z0-9/_-]+)/i);
+    const supportCode = codeMatch ? codeMatch[1] : 'permission-denied';
+    return `Chưa thể thực hiện lúc này vì quyền truy cập phòng đang tạm chặn. Bạn thử tải lại trang hoặc nhờ chủ phòng kiểm tra giúp nhé! (Mã hỗ trợ: ${supportCode})`;
+  }
   // If it's a raw Firebase error code, map it warmly
   if (/^auth\/[a-z0-9-]+$/i.test(trimmed)) {
     return mapAuthErrorVi({ code: trimmed }).message;

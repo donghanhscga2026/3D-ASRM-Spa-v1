@@ -92,7 +92,7 @@ function makeMember(overrides: Partial<RoomMember> = {}): RoomMember {
     viewAngle: 'front',
     isBot: false,
     ready: true,
-    buildVersion: 'B5.3.1-2026.12.28',
+    buildVersion: 'B5.3.2-2026.12.28',
     score: 1000,
     progress: 100,
     combo: 3,
@@ -282,7 +282,7 @@ test('B5B character styles keep 3 safe styles & 4 angles with random look helper
 });
 
 test('B5.3.1 version, per-character safety metadata, snapshot name filter, and no auto testConnection', () => {
-  assert.equal(BUILD_VERSION, 'B5.3.1-2026.12.28');
+  assert.equal(BUILD_VERSION, 'B5.3.2-2026.12.28');
   assert.equal(CHARACTERS.length, 10);
   for (const ch of CHARACTERS) {
     assert.ok(ch.ageBand && ch.ageBand.length > 0, `${ch.id} missing ageBand`);
@@ -308,5 +308,17 @@ test('B5.3.1 version, per-character safety metadata, snapshot name filter, and n
 
   const fbSrc = fs.readFileSync(new URL('../src/lib/firebase.ts', import.meta.url), 'utf8');
   assert.equal(/testConnection\s*\(/.test(fbSrc), false, 'firebase.ts must not contain testConnection()');
+});
+
+test('B5.3.2 join permission error copy & firestore.rules self-only lobby memberIds update', () => {
+  const friendly = sanitizeUserError(new Error('Missing or insufficient permissions.'));
+  assert.ok(!/Missing or insufficient permissions/i.test(friendly));
+  assert.ok(/Mã hỗ trợ:\s*permission-denied/i.test(friendly));
+
+  const rules = fs.readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
+  assert.ok(rules.includes('isSelfLobbyMemberIdsUpdate()'));
+  assert.ok(rules.includes("affectedKeys().hasOnly(['memberIds', 'updatedAtMs', 'updatedAt'])"));
+  assert.ok(rules.includes('incoming().memberIds.size() <= 4'));
+  assert.ok(rules.includes('removeAll([request.auth.uid])'));
 });
 

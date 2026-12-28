@@ -1313,6 +1313,10 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         setErrorMsg(
           `Không tìm thấy phòng "${cleanedCode}" — mã có thể đã hết hạn hoặc phòng đã đóng. Hãy nhờ bạn gửi link mời mới nhé!`
         );
+      } else if (/permission-denied/i.test(raw)) {
+        setErrorMsg(
+          `Chưa vào được phòng "${cleanedCode}" vì quyền truy cập phòng đang tạm chặn. Bạn nhờ chủ phòng kiểm tra quyền Firestore hoặc tạo phòng mới sau khi cập nhật nhé! (Mã hỗ trợ: permission-denied)`
+        );
       } else {
         setErrorMsg(raw);
       }

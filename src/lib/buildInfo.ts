@@ -1,7 +1,7 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.3.1-2026.12.28';
+export const BUILD_VERSION = 'B5.3.2-2026.12.28';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
 
 export interface BuildChangelogEntry {
@@ -12,6 +12,16 @@ export interface BuildChangelogEntry {
 }
 
 export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.3.2-2026.12.28',
+    date: '28/12/2026',
+    title: 'Sửa lỗi quyền vào phòng chơi cùng bạn & báo lỗi dễ hiểu',
+    items: [
+      'Khắc phục lỗi người chơi không phải chủ phòng bị chặn khi bấm Vào phòng: cập nhật luật Firestore cho phép người chơi đã đăng nhập tự thêm/gỡ đúng mã mình trong danh sách memberIds khi phòng đang ở sảnh chờ (tối đa 4 bạn, không đổi được chủ phòng hay trạng thái trận).',
+      'Đồng bộ trường updatedAt khi rời sảnh chờ để khớp đúng luật kiểm tra an toàn.',
+      'Chuyển lỗi quyền truy cập tiếng Anh sang lời nhắc tiếng Việt thân thiện kèm mã hỗ trợ (không hiện câu kỹ thuật "Missing or insufficient permissions.").',
+    ],
+  },
   {
     version: 'B5.3.1-2026.12.28',
     date: '28/12/2026',
