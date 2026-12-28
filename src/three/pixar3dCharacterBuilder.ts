@@ -4,6 +4,8 @@ import { getBlemishUVsForLook, getFaceLandmarksForLook } from '../lib/faceLandma
 import { BlemishSpot } from './spaSceneBuilder';
 import {
   createFeatheredPortraitAlpha,
+  createFullSceneAlpha,
+  isFullSpaSceneUrl,
   createPortraitPlaceholderTexture,
   loadSafePortraitTexture,
   PORTRAIT_RENDER_ORDER,
@@ -116,6 +118,7 @@ export function buildPixar3DCharacter(
 
   // Soft feathered RGB alpha mask — NO wooden picture frame or bezel
   const softAlpha = createFeatheredPortraitAlpha(10, 46);
+  const fullSceneAlpha = createFullSceneAlpha();
   const placeholderTex = createPortraitPlaceholderTexture();
 
   // Main Curved 3D Pixar Portrait nestled directly on the 3D spa pillow
@@ -563,6 +566,9 @@ export function buildPixar3DCharacter(
     repositionForChar(char.id);
     const token = ++activeToken;
     portraitMat.color.set(char.pixarPortraitTint || '#ffffff');
+    const sceneAlpha = isFullSpaSceneUrl(char.pixarPortraitUrl) ? fullSceneAlpha : softAlpha;
+    portraitMat.alphaMap = sceneAlpha; paintMat.alphaMap = sceneAlpha; moodVeilMat.alphaMap = sceneAlpha;
+    group.scale.setScalar(isFullSpaSceneUrl(char.pixarPortraitUrl) ? 1.34 : 1);
 
     const cached = portraitCache.get(char.pixarPortraitUrl);
     if (cached) {
@@ -676,6 +682,7 @@ export function buildPixar3DCharacter(
     portraitCache.clear();
     placeholderTex.dispose();
     softAlpha.dispose();
+    fullSceneAlpha.dispose();
     paintTex.dispose();
     cheekGlowTex.dispose();
     zzzTex.dispose();

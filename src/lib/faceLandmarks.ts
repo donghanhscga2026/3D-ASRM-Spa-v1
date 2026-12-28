@@ -115,23 +115,20 @@ export const FACE_LANDMARKS_BY_LOOK: Record<
   },
   minhanh: {
     realistic: {
-      faceCenter: [0.5, 0.52],
-      cheekLeft: [0.395, 0.515],
-      cheekRight: [0.605, 0.515],
-      faceBounds: { minU: 0.35, maxU: 0.65, minV: 0.39, maxV: 0.72 },
-      blemishes: [
-        [0.445, 0.67],
-        [0.555, 0.67],
-        [0.392, 0.52],
-        [0.432, 0.485],
-        [0.608, 0.52],
-        [0.568, 0.485],
-        [0.482, 0.535],
-        [0.502, 0.41],
-      ],
+      faceCenter: [0.515, 0.625], cheekLeft: [0.445, 0.615], cheekRight: [0.585, 0.615],
+      faceBounds: { minU: 0.4, maxU: 0.63, minV: 0.52, maxV: 0.72 },
+      blemishes: [[0.475,0.695],[0.555,0.7],[0.44,0.615],[0.47,0.58],[0.59,0.615],[0.56,0.58],[0.512,0.585],[0.525,0.535]],
     },
-    pixar3d: DEFAULT_PIXAR_LANDMARKS,
-    anime2d: DEFAULT_ANIME_LANDMARKS,
+    pixar3d: {
+      faceCenter: [0.505, 0.64], cheekLeft: [0.445, 0.625], cheekRight: [0.565, 0.625],
+      faceBounds: { minU: 0.41, maxU: 0.6, minV: 0.535, maxV: 0.73 },
+      blemishes: [[0.47,0.705],[0.54,0.71],[0.44,0.625],[0.47,0.59],[0.57,0.625],[0.545,0.59],[0.505,0.6],[0.515,0.55]],
+    },
+    anime2d: {
+      faceCenter: [0.585, 0.61], cheekLeft: [0.525, 0.59], cheekRight: [0.645, 0.59],
+      faceBounds: { minU: 0.49, maxU: 0.68, minV: 0.51, maxV: 0.71 },
+      blemishes: [[0.55,0.675],[0.62,0.68],[0.52,0.59],[0.55,0.555],[0.65,0.59],[0.62,0.555],[0.585,0.565],[0.59,0.525]],
+    },
   },
   linh: {
     realistic: {

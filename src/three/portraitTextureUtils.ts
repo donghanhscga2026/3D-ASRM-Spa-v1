@@ -187,3 +187,20 @@ export function loadSafePortraitTexture(
     onLoaded(null);
   })();
 }
+
+export function createFullSceneAlpha(): THREE.CanvasTexture {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size; c.height = size;
+  const ctx = c.getContext('2d')!;
+  const image = ctx.createImageData(size, size);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const edge = Math.min(x, y, size - 1 - x, size - 1 - y);
+    const v = Math.round(Math.max(0, Math.min(1, edge / 18)) * 255);
+    const i = (y * size + x) * 4;
+    image.data[i] = v; image.data[i + 1] = v; image.data[i + 2] = v; image.data[i + 3] = 255;
+  }
+  ctx.putImageData(image, 0, 0);
+  const tex = new THREE.CanvasTexture(c); tex.needsUpdate = true; return tex;
+}
+export const isFullSpaSceneUrl = (url: string) => url.includes('_spa_scene_b540');

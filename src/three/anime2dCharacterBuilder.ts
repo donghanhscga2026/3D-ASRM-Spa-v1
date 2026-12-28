@@ -4,6 +4,8 @@ import { getBlemishUVsForLook, getFaceLandmarksForLook } from '../lib/faceLandma
 import { BlemishSpot } from './spaSceneBuilder';
 import {
   createFeatheredPortraitAlpha,
+  createFullSceneAlpha,
+  isFullSpaSceneUrl,
   createPortraitPlaceholderTexture,
   loadSafePortraitTexture,
   PORTRAIT_RENDER_ORDER,
@@ -110,6 +112,7 @@ export function buildAnime2DCharacter(
 
   // Soft feathered RGB alpha mask — NO wooden picture frame or bezel
   const softAlpha = createFeatheredPortraitAlpha(10, 46);
+  const fullSceneAlpha = createFullSceneAlpha();
   const placeholderTex = createPortraitPlaceholderTexture();
 
   // Main Curved 2D Anime Portrait nestled directly on the 3D spa pillow
@@ -536,6 +539,9 @@ export function buildAnime2DCharacter(
     repositionForChar(char.id);
     const token = ++activeToken;
     portraitMat.color.set(char.animePortraitTint || '#ffffff');
+    const sceneAlpha = isFullSpaSceneUrl(char.animePortraitUrl) ? fullSceneAlpha : softAlpha;
+    portraitMat.alphaMap = sceneAlpha; paintMat.alphaMap = sceneAlpha; moodVeilMat.alphaMap = sceneAlpha;
+    group.scale.setScalar(isFullSpaSceneUrl(char.animePortraitUrl) ? 1.34 : 1);
 
     const cached = portraitCache.get(char.animePortraitUrl);
     if (cached) {
@@ -649,6 +655,7 @@ export function buildAnime2DCharacter(
     portraitCache.clear();
     placeholderTex.dispose();
     softAlpha.dispose();
+    fullSceneAlpha.dispose();
     paintTex.dispose();
     cheekGlowTex.dispose();
     zzzTex.dispose();

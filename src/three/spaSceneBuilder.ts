@@ -6,6 +6,8 @@ import { buildAnime2DCharacter } from './anime2dCharacterBuilder';
 import { buildPixar3DCharacter } from './pixar3dCharacterBuilder';
 import {
   createFeatheredPortraitAlpha,
+  createFullSceneAlpha,
+  isFullSpaSceneUrl,
   createPortraitPlaceholderTexture,
   loadSafePortraitTexture,
   PORTRAIT_RENDER_ORDER,
@@ -507,6 +509,7 @@ export function buildSpaScene(
 
   // Soft feathered RGB alpha mask — NO wooden picture frame or bezel
   const softAlpha = createFeatheredPortraitAlpha(20, 46);
+  const fullSceneAlpha = createFullSceneAlpha();
   const placeholderTex = createPortraitPlaceholderTexture();
 
   // Main Curved Realistic Illustration Mesh nestled on the 3D spa pillow
@@ -1006,6 +1009,9 @@ export function buildSpaScene(
     pixarRig.setCharacter(char, currentStyle === 'pixar3d' ? onLoaded : undefined);
     const token = ++activePortraitToken;
     portraitMat.color.set(char.portraitTint || '#ffffff');
+    const sceneAlpha = isFullSpaSceneUrl(char.portraitUrl) ? fullSceneAlpha : softAlpha;
+    portraitMat.alphaMap = sceneAlpha; paintMat.alphaMap = sceneAlpha; moodVeilMat.alphaMap = sceneAlpha;
+    realisticGroup.scale.setScalar(isFullSpaSceneUrl(char.portraitUrl) ? 1.34 : 1);
 
     const cached = portraitCache.get(char.portraitUrl);
     if (cached) {
@@ -1168,6 +1174,7 @@ export function buildSpaScene(
     portraitCache.clear();
     placeholderTex.dispose();
     softAlpha.dispose();
+    fullSceneAlpha.dispose();
     paintTex.dispose();
     cheekGlowTex.dispose();
     zzzTex.dispose();
