@@ -1,7 +1,7 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.4.0-2026.12.29';
+export const BUILD_VERSION = 'B5.4.1-2026.12.29';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
 
 export interface BuildChangelogEntry {
@@ -12,6 +12,11 @@ export interface BuildChangelogEntry {
 }
 
 export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.4.1-2026.12.29', date: '29/12/2026',
+    title: 'Ẩn cảnh 3D giả che ảnh nằm spa & căn khung mặt',
+    items: ['Ẩn giường/chăn/gối 3D cũ khi dùng ảnh cảnh spa trọn vẹn, đưa mặt về tâm camera và giảm phóng để không cắt trán/cận cảnh.'],
+  },
   {
     version: 'B5.4.0-2026.12.29', date: '29/12/2026',
     title: 'MINH ANH nằm ngửa spa theo góc chăm sóc thật',

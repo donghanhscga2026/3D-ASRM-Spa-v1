@@ -149,6 +149,8 @@ export function buildSpaScene(
   maxAnisotropy = 4
 ): SpaSceneRig {
   const root = new THREE.Group();
+  const envGroup = new THREE.Group();
+  root.add(envGroup);
   const portraitCache = new Map<string, THREE.Texture>();
   let activePortraitToken = 0;
   let isDisposed = false;
@@ -163,7 +165,7 @@ export function buildSpaScene(
   const backWall = new THREE.Mesh(new THREE.PlaneGeometry(24, 15), wallMat);
   backWall.position.set(0, 1.8, -3.6);
   backWall.receiveShadow = true;
-  root.add(backWall);
+  envGroup.add(backWall);
 
   // Warm glowing spa wall arch & cove lamp halo behind the bed
   const archMat = new THREE.MeshStandardMaterial({
@@ -174,10 +176,10 @@ export function buildSpaScene(
   });
   const wallArch = new THREE.Mesh(new THREE.CircleGeometry(2.85, 48, 0, Math.PI), archMat);
   wallArch.position.set(0, 0.35, -3.45);
-  root.add(wallArch);
+  envGroup.add(wallArch);
   const archBase = new THREE.Mesh(new THREE.PlaneGeometry(5.7, 3.2), archMat);
   archBase.position.set(0, -1.25, -3.45);
-  root.add(archBase);
+  envGroup.add(archBase);
 
   // Soft ceiling spa light halo
   const haloGlow = new THREE.Mesh(
@@ -190,7 +192,7 @@ export function buildSpaScene(
     })
   );
   haloGlow.position.set(0, 2.55, -2.8);
-  root.add(haloGlow);
+  envGroup.add(haloGlow);
 
   // Pleated sheer cream/blush spa curtains flanking the room
   const curtainMat = new THREE.MeshStandardMaterial({
@@ -204,7 +206,7 @@ export function buildSpaScene(
       const fold = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.32, 7.6, 14), curtainMat);
       fold.scale.set(0.85, 1, 0.52);
       fold.position.set(side * (3.15 + i * 0.4), 0.9, -2.35 + (i % 2) * 0.14);
-      root.add(fold);
+      envGroup.add(fold);
     }
   });
 
@@ -245,7 +247,7 @@ export function buildSpaScene(
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = -2.45;
   floor.receiveShadow = true;
-  root.add(floor);
+  envGroup.add(floor);
 
   // Sculpted Oak Spa Bed Headboard (cleanly behind portrait z >= 0)
   const headboardWood = new THREE.Mesh(new THREE.CylinderGeometry(2.35, 2.35, 0.24, 40, 1, false, 0, Math.PI), woodMat);
@@ -253,18 +255,18 @@ export function buildSpaScene(
   headboardWood.rotation.y = Math.PI / 2;
   headboardWood.scale.set(1, 1, 0.78);
   headboardWood.position.set(0, 0.35, -1.06);
-  root.add(headboardWood);
+  envGroup.add(headboardWood);
 
   const headboardPad = new THREE.Mesh(new THREE.BoxGeometry(4.45, 2.45, 0.22), linenCreamMat);
   headboardPad.position.set(0, -1.05, -1.18);
   headboardPad.receiveShadow = true;
-  root.add(headboardPad);
+  envGroup.add(headboardPad);
 
   // Spa Bed Wooden Frame & Grounded Legs
   const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(4.9, 0.42, 3.85), woodMat);
   bedFrame.position.set(0, -1.28, 0.28);
   bedFrame.receiveShadow = true;
-  root.add(bedFrame);
+  envGroup.add(bedFrame);
 
   [
     [-2.1, -2.25, -1.2],
@@ -274,7 +276,7 @@ export function buildSpaScene(
   ].forEach(([lx, ly, lz]) => {
     const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.09, 0.56, 14), woodMat);
     leg.position.set(lx, ly, lz);
-    root.add(leg);
+    envGroup.add(leg);
   });
 
   // Soft Thick Quilted Spa Mattress cradling cleanly behind the character
@@ -283,7 +285,7 @@ export function buildSpaScene(
   mattress.position.set(0, -1.2, 0.28);
   mattress.rotation.x = 0;
   mattress.receiveShadow = true;
-  root.add(mattress);
+  envGroup.add(mattress);
 
   // Plush Sculpted 3D Spa Pillow strictly behind z = -0.10 (zero clipping with hair/face)
   const pillowBody = new THREE.Mesh(new THREE.SphereGeometry(1.58, 36, 24), pillowMat);
@@ -291,7 +293,7 @@ export function buildSpaScene(
   pillowBody.position.set(0, 0.42, -0.62);
   pillowBody.rotation.x = -0.38;
   pillowBody.receiveShadow = true;
-  root.add(pillowBody);
+  envGroup.add(pillowBody);
 
   // Cozy Folded Pastel Spa Blanket draped across the LOWER FOREGROUND
   // (naturally overlaps only the very bottom chest edge — well below chin & blemishes!)
@@ -300,20 +302,20 @@ export function buildSpaScene(
   blanketMain.position.set(0, -0.98, 0.58);
   blanketMain.rotation.x = -0.04;
   blanketMain.receiveShadow = true;
-  root.add(blanketMain);
+  envGroup.add(blanketMain);
 
   const blanketFold = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 4.15, 12, 24), linenCreamMat);
   blanketFold.rotation.z = Math.PI / 2;
   blanketFold.scale.set(0.92, 1.0, 0.76);
   blanketFold.position.set(0, -0.7, 0.62);
   blanketFold.receiveShadow = true;
-  root.add(blanketFold);
+  envGroup.add(blanketFold);
 
   // Soft pastel throw stripe across middle of blanket
   const blanketBand = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 4.05, 8, 20), blanketMat);
   blanketBand.rotation.z = Math.PI / 2;
   blanketBand.position.set(0, -0.84, 0.82);
-  root.add(blanketBand);
+  envGroup.add(blanketBand);
 
   // Left & Right Spa Side Tables with grounded legs
   const buildSideTable = (x: number) => {
@@ -322,7 +324,7 @@ export function buildSpaScene(
     top.receiveShadow = true;
     const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 0.9, 16), woodMat);
     ped.position.set(x, -2.0, 0.02);
-    root.add(top, ped);
+    envGroup.add(top, ped);
   };
   buildSideTable(-2.95);
   buildSideTable(2.95);
@@ -334,7 +336,7 @@ export function buildSpaScene(
   const leftTowel2 = new THREE.Mesh(new THREE.CapsuleGeometry(0.12, 0.42, 8, 14), blanketMat);
   leftTowel2.rotation.z = Math.PI / 2;
   leftTowel2.position.set(-2.72, -1.19, 0.24);
-  root.add(leftTowel1, leftTowel2);
+  envGroup.add(leftTowel1, leftTowel2);
 
   // Aesthetic pink glass serum bottle with gold dropper on left table
   const bottleBody = new THREE.Mesh(
@@ -353,7 +355,7 @@ export function buildSpaScene(
     new THREE.MeshStandardMaterial({ color: 0xf3cf7e, metalness: 0.85, roughness: 0.25 })
   );
   bottleCap.position.set(-3.26, -1.09, 0.14);
-  root.add(bottleBody, bottleCap);
+  envGroup.add(bottleBody, bottleCap);
 
   // Small ceramic spa bowl + rolled lavender towel on right side table
   const spaBowl = new THREE.Mesh(
@@ -372,7 +374,7 @@ export function buildSpaScene(
   );
   rightTowel.rotation.z = Math.PI / 2;
   rightTowel.position.set(3.04, -1.38, -0.14);
-  root.add(spaBowl, spaWater, rightTowel);
+  envGroup.add(spaBowl, spaWater, rightTowel);
 
   // ================= 2. EQUIPPED 3D DECOR GROUPS =================
   // Fairy Lights Arch framing top of portrait
@@ -407,7 +409,7 @@ export function buildSpaScene(
     decorLightsGroup.add(bulb);
     fairyBulbs.push(bulb);
   }
-  root.add(decorLightsGroup);
+  envGroup.add(decorLightsGroup);
 
   // Aromatic Candles on side trays
   const decorCandlesGroup = new THREE.Group();
@@ -446,7 +448,7 @@ export function buildSpaScene(
   candleLight.position.set(-2.35, -0.95, 0.2);
   decorCandlesGroup.add(candleLight);
   decorCandlesGroup.visible = false;
-  root.add(decorCandlesGroup);
+  envGroup.add(decorCandlesGroup);
 
   // Potted Monstera Plant on right side
   const decorPlantGroup = new THREE.Group();
@@ -482,7 +484,7 @@ export function buildSpaScene(
     decorPlantGroup.add(stem, leaf);
   });
   decorPlantGroup.visible = false;
-  root.add(decorPlantGroup);
+  envGroup.add(decorPlantGroup);
 
   // ================= 3. SCULPTED 3D PORTRAIT RELIEF & VOXEL CHARACTER =================
   const headGroup = new THREE.Group();
@@ -1009,9 +1011,13 @@ export function buildSpaScene(
     pixarRig.setCharacter(char, currentStyle === 'pixar3d' ? onLoaded : undefined);
     const token = ++activePortraitToken;
     portraitMat.color.set(char.portraitTint || '#ffffff');
-    const sceneAlpha = isFullSpaSceneUrl(char.portraitUrl) ? fullSceneAlpha : softAlpha;
+    const fullScene = isFullSpaSceneUrl(char.portraitUrl);
+    envGroup.visible = !fullScene;
+    headGroup.rotation.x = fullScene ? 0 : -0.38;
+    headGroup.position.set(0, fullScene ? -0.48 : 0.22, -0.18);
+    const sceneAlpha = fullScene ? fullSceneAlpha : softAlpha;
     portraitMat.alphaMap = sceneAlpha; paintMat.alphaMap = sceneAlpha; moodVeilMat.alphaMap = sceneAlpha;
-    realisticGroup.scale.setScalar(isFullSpaSceneUrl(char.portraitUrl) ? 1.34 : 1);
+    realisticGroup.scale.setScalar(fullScene ? 1.16 : 1);
 
     const cached = portraitCache.get(char.portraitUrl);
     if (cached) {

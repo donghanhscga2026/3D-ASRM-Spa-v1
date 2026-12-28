@@ -541,7 +541,7 @@ export function buildAnime2DCharacter(
     portraitMat.color.set(char.animePortraitTint || '#ffffff');
     const sceneAlpha = isFullSpaSceneUrl(char.animePortraitUrl) ? fullSceneAlpha : softAlpha;
     portraitMat.alphaMap = sceneAlpha; paintMat.alphaMap = sceneAlpha; moodVeilMat.alphaMap = sceneAlpha;
-    group.scale.setScalar(isFullSpaSceneUrl(char.animePortraitUrl) ? 1.34 : 1);
+    group.scale.setScalar(isFullSpaSceneUrl(char.animePortraitUrl) ? 1.16 : 1);
 
     const cached = portraitCache.get(char.animePortraitUrl);
     if (cached) {

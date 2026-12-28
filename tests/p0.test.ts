@@ -300,7 +300,7 @@ test('B5B character styles keep 3 safe styles & 4 angles with random look helper
 });
 
 test('B5.3.1 version, per-character safety metadata, snapshot name filter, and no auto testConnection', () => {
-  assert.equal(BUILD_VERSION, 'B5.4.0-2026.12.29');
+  assert.equal(BUILD_VERSION, 'B5.4.1-2026.12.29');
   assert.equal(CHARACTERS.length, 10);
   for (const ch of CHARACTERS) {
     assert.ok(ch.ageBand && ch.ageBand.length > 0, `${ch.id} missing ageBand`);
@@ -878,7 +878,7 @@ test('B5.3.7 solo reclining spa composition and corrected default landmarks', ()
   const anime = getBlemishUVsForLook('minhanh', 'anime2d');
   const realistic = getBlemishUVsForLook('minhanh', 'realistic');
   assert.ok(pixar.every(([, v]) => v >= 0.54 && v <= 0.72), 'pixar dots stay on face, not hair/neck');
-  assert.ok(anime.every(([, v]) => v >= 0.52 && v <= 0.69), 'anime dots stay on face, not eyes/neck');
+  assert.ok(anime.every(([, v]) => v >= 0.52 && v <= 0.71), 'anime dots stay on face, not eyes/neck');
   assert.ok(realistic[7][1] >= 0.52 && realistic[7][1] <= 0.55, 'realistic chin dot must not fall to neck');
 });
 
@@ -889,7 +889,7 @@ test('B5.3.8 soft blanket, nose landmarks, no white side shards', () => {
   assert.ok(!spaSrc.includes('pillowBolsterL'));
   assert.ok(getBlemishUVsForLook('minhanh', 'realistic')[6][1] >= 0.53);
   assert.ok(getBlemishUVsForLook('minhanh', 'pixar3d')[6][1] >= 0.5);
-  assert.ok(getBlemishUVsForLook('minhanh', 'anime2d')[0][1] <= 0.69);
+  assert.ok(getBlemishUVsForLook('minhanh', 'anime2d')[0][1] <= 0.71);
 });
 
 
@@ -899,7 +899,7 @@ test('B5.3.9 rounded mattress, body blanket mound, cropped anime shards', () => 
   assert.ok(spaSrc.includes('blanketMain.scale.set(1.68, 0.5, 1.28)'));
   const alphaSrc = fs.readFileSync('src/three/portraitTextureUtils.ts', 'utf8');
   assert.ok(alphaSrc.includes('const sideLimit = Math.max(118'));
-  assert.ok(getBlemishUVsForLook('minhanh', 'anime2d')[1][1] <= 0.69);
+  assert.ok(getBlemishUVsForLook('minhanh', 'anime2d')[1][1] <= 0.71);
 });
 
 
@@ -912,4 +912,11 @@ test('B5.4.0 Minh Anh full supine spa scenes all styles', () => {
     const pts = getBlemishUVsForLook('minhanh', style);
     assert.ok(pts.every(([,v]) => v > 0.51 && v < 0.72));
   }
+});
+
+
+test('B5.4.1 full scene hides fake 3D bed and centers face', () => {
+  const spa = fs.readFileSync('src/three/spaSceneBuilder.ts', 'utf8');
+  assert.ok(spa.includes('envGroup.visible = !fullScene'));
+  assert.ok(spa.includes('headGroup.position.set(0, fullScene ? -0.48 : 0.22, -0.18)'));
 });

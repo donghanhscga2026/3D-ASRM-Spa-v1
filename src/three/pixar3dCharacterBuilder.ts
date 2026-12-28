@@ -568,7 +568,7 @@ export function buildPixar3DCharacter(
     portraitMat.color.set(char.pixarPortraitTint || '#ffffff');
     const sceneAlpha = isFullSpaSceneUrl(char.pixarPortraitUrl) ? fullSceneAlpha : softAlpha;
     portraitMat.alphaMap = sceneAlpha; paintMat.alphaMap = sceneAlpha; moodVeilMat.alphaMap = sceneAlpha;
-    group.scale.setScalar(isFullSpaSceneUrl(char.pixarPortraitUrl) ? 1.34 : 1);
+    group.scale.setScalar(isFullSpaSceneUrl(char.pixarPortraitUrl) ? 1.16 : 1);
 
     const cached = portraitCache.get(char.pixarPortraitUrl);
     if (cached) {
