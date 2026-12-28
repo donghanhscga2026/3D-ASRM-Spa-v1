@@ -276,8 +276,9 @@ export function buildSpaScene(
   });
 
   // Soft Thick Quilted Spa Mattress cradling cleanly behind the character
-  const mattress = new THREE.Mesh(new THREE.BoxGeometry(4.9, 0.42, 3.55), linenCreamMat);
-  mattress.position.set(0, -1.02, 0.28);
+  const mattress = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 24), linenCreamMat);
+  mattress.scale.set(2.45, 0.28, 1.85);
+  mattress.position.set(0, -1.2, 0.28);
   mattress.rotation.x = 0;
   mattress.receiveShadow = true;
   root.add(mattress);
@@ -293,8 +294,8 @@ export function buildSpaScene(
   // Cozy Folded Pastel Spa Blanket draped across the LOWER FOREGROUND
   // (naturally overlaps only the very bottom chest edge — well below chin & blemishes!)
   const blanketMain = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 24), blanketMat);
-  blanketMain.scale.set(2.32, 0.42, 1.08);
-  blanketMain.position.set(0, -1.08, 0.72);
+  blanketMain.scale.set(1.68, 0.5, 1.28);
+  blanketMain.position.set(0, -0.98, 0.58);
   blanketMain.rotation.x = -0.04;
   blanketMain.receiveShadow = true;
   root.add(blanketMain);
@@ -302,14 +303,14 @@ export function buildSpaScene(
   const blanketFold = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 4.15, 12, 24), linenCreamMat);
   blanketFold.rotation.z = Math.PI / 2;
   blanketFold.scale.set(0.92, 1.0, 0.76);
-  blanketFold.position.set(0, -0.82, 0.78);
+  blanketFold.position.set(0, -0.7, 0.62);
   blanketFold.receiveShadow = true;
   root.add(blanketFold);
 
   // Soft pastel throw stripe across middle of blanket
   const blanketBand = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 4.05, 8, 20), blanketMat);
   blanketBand.rotation.z = Math.PI / 2;
-  blanketBand.position.set(0, -0.96, 0.9);
+  blanketBand.position.set(0, -0.84, 0.82);
   root.add(blanketBand);
 
   // Left & Right Spa Side Tables with grounded legs

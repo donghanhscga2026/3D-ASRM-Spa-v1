@@ -300,7 +300,7 @@ test('B5B character styles keep 3 safe styles & 4 angles with random look helper
 });
 
 test('B5.3.1 version, per-character safety metadata, snapshot name filter, and no auto testConnection', () => {
-  assert.equal(BUILD_VERSION, 'B5.3.8-2026.12.29');
+  assert.equal(BUILD_VERSION, 'B5.3.9-2026.12.29');
   assert.equal(CHARACTERS.length, 10);
   for (const ch of CHARACTERS) {
     assert.ok(ch.ageBand && ch.ageBand.length > 0, `${ch.id} missing ageBand`);
@@ -870,7 +870,7 @@ test('B5.3.7 solo reclining spa composition and corrected default landmarks', ()
   const stageSrc = fs.readFileSync('src/components/GameStage.tsx', 'utf8');
   const alphaSrc = fs.readFileSync('src/three/portraitTextureUtils.ts', 'utf8');
   assert.ok(spaSrc.includes('headGroup.rotation.x = -0.38'), 'portrait must recline back onto pillow');
-  assert.ok(spaSrc.includes('new THREE.BoxGeometry(4.9, 0.42, 3.55)'), 'mattress must extend horizontally toward viewer');
+  assert.ok(spaSrc.includes('mattress.scale.set(2.45, 0.28, 1.85)'), 'mattress must extend horizontally toward viewer');
   assert.ok(!spaSrc.includes('new THREE.BoxGeometry(4.65, 3.6, 0.72)'), 'vertical mattress picture-frame backing must be gone');
   assert.ok(stageSrc.includes('pos: new THREE.Vector3(0, 1.38, 5.65)'), 'front camera must look down at reclining bed');
   assert.ok(alphaSrc.includes('organicHeadShoulderMask'), 'alpha must use organic head/shoulder silhouette');
@@ -885,9 +885,19 @@ test('B5.3.7 solo reclining spa composition and corrected default landmarks', ()
 
 test('B5.3.8 soft blanket, nose landmarks, no white side shards', () => {
   const spaSrc = fs.readFileSync('src/three/spaSceneBuilder.ts', 'utf8');
-  assert.ok(spaSrc.includes('blanketMain.scale.set(2.32, 0.42, 1.08)'));
+  assert.ok(spaSrc.includes('blanketMain.scale.set(1.68, 0.5, 1.28)'));
   assert.ok(!spaSrc.includes('pillowBolsterL'));
   assert.ok(getBlemishUVsForLook('minhanh', 'realistic')[6][1] >= 0.53);
   assert.ok(getBlemishUVsForLook('minhanh', 'pixar3d')[6][1] >= 0.5);
   assert.ok(getBlemishUVsForLook('minhanh', 'anime2d')[0][1] <= 0.58);
+});
+
+
+test('B5.3.9 rounded mattress, body blanket mound, cropped anime shards', () => {
+  const spaSrc = fs.readFileSync('src/three/spaSceneBuilder.ts', 'utf8');
+  assert.ok(spaSrc.includes('mattress.scale.set(2.45, 0.28, 1.85)'));
+  assert.ok(spaSrc.includes('blanketMain.scale.set(1.68, 0.5, 1.28)'));
+  const alphaSrc = fs.readFileSync('src/three/portraitTextureUtils.ts', 'utf8');
+  assert.ok(alphaSrc.includes('const sideLimit = Math.max(118'));
+  assert.ok(getBlemishUVsForLook('minhanh', 'anime2d')[1][1] <= 0.57);
 });

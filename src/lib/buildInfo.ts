@@ -1,7 +1,7 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.3.8-2026.12.29';
+export const BUILD_VERSION = 'B5.3.9-2026.12.29';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
 
 export interface BuildChangelogEntry {
@@ -12,6 +12,16 @@ export interface BuildChangelogEntry {
 }
 
 export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.3.9-2026.12.29',
+    date: '29/12/2026',
+    title: 'Giường/chăn có dáng người nằm thật & cắt mảnh trắng Anime',
+    items: [
+      'Nệm bo tròn thấp, chăn hồng nổi khối kéo về phía người chơi để thấy dáng người nằm dưới chăn thay vì mặt bàn trắng phẳng.',
+      'Thu hẹp mặt nạ vai dưới hàm để cắt hai mảnh trắng nhọn trong ảnh Anime, giữ đầu/tóc/vai trên gối.',
+      'Đưa chấm trán phải Anime vào vùng da trán, giữ chấm mũi/cằm đúng vị trí.',
+    ],
+  },
   {
     version: 'B5.3.8-2026.12.29',
     date: '29/12/2026',

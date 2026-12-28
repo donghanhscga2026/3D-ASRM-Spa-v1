@@ -74,7 +74,7 @@ const DEFAULT_ANIME_LANDMARKS: CharacterFaceLandmarks = {
   faceBounds: { minU: 0.33, maxU: 0.67, minV: 0.32, maxV: 0.64 },
   blemishes: [
     [0.435, 0.575], // forehead L
-    [0.565, 0.58], // forehead R
+    [0.55, 0.565], // forehead R
     [0.37, 0.42], // cheek L outer (below large anime eye)
     [0.42, 0.39], // cheek L lower
     [0.63, 0.42], // cheek R outer
