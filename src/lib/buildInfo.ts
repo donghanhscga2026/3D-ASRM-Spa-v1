@@ -1,11 +1,80 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.1-2026.12.28';
+export const BUILD_VERSION = 'B5.2-2026.12.28';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
+
+export interface BuildChangelogEntry {
+  version: string;
+  date: string;
+  title: string;
+  items: string[];
+}
+
+export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.2-2026.12.28',
+    date: '28/12/2026',
+    title: 'Rà soát toàn diện & giao diện gọn đẹp hơn',
+    items: [
+      'Màn hình vào phòng chơi cùng bạn mở rộng 2 cột trên máy tính — hết bị cắt đầu biểu tượng tím và không cần cuộn dọc dài.',
+      'Gỡ thanh cuộn ngang còn sót ở thanh công cụ chơi đơn và thanh chọn màn hình trên điện thoại.',
+      'Thêm cơ chế tự dừng chờ sau 25 giây nếu có bạn rớt mạng hẳn trước khi chốt điểm (tuyệt đối không tự bịa điểm hay cộng Coin sai).',
+      'Khóa mã giao dịch chợ Coin chống ghi trùng khi mở nhiều tab cùng lúc; dọn mã BOT cũ và ảnh thừa không dùng.',
+      'Thêm Nhật ký cập nhật ngay trong mục Hướng dẫn và Hồ sơ.',
+    ],
+  },
+  {
+    version: 'B5.1-2026.12.28',
+    date: '28/12/2026',
+    title: 'Khôi phục 3 phong cách nhân vật & chọn ngẫu nhiên',
+    items: [
+      'Đủ 3 phong cách minh họa hư cấu an toàn: Minh họa tả thực, Hoạt hình 2D Nhật, Hoạt hình 3D Pixar.',
+      'Thêm 4 góc nhìn (Chính diện, Nghiêng trái, Nghiêng phải, Cận cảnh) và nút Chọn ngẫu nhiên khác bạn bè.',
+      'Đồng bộ phong cách, nhân vật và góc nhìn của từng người trên sảnh chờ, giường chơi, bảng hạng, kết quả và thẻ Trước / Sau.',
+    ],
+  },
+  {
+    version: 'B5-2026.12.28',
+    date: '28/12/2026',
+    title: 'Kết quả chung 1 nguồn, chặn vào trễ & sẵn sàng chuẩn',
+    items: [
+      'Mọi thiết bị đọc chung một bảng kết quả đã chốt trên máy chủ (một công thức thưởng duy nhất).',
+      'Chặn vào giữa chừng sau khi trận đã bắt đầu và kiểm tra nút Sẵn sàng thật trên máy chủ trước khi mở trận.',
+      'Thêm mã phiên bản hiển thị và cảnh báo tải lại khi lệch bản dựng giữa các máy trong phòng.',
+    ],
+  },
+];
 
 export function hasBuildMismatch(remoteVersion?: string | null): boolean {
   if (typeof remoteVersion !== 'string') return false;
   const clean = remoteVersion.trim();
   return clean.length > 0 && clean !== BUILD_VERSION;
+}
+
+const LAST_BUILD_KEY = 'asmr_spa_last_seen_build';
+
+/**
+ * Remembers the newest build version string seen in localStorage so stale tabs can prompt reload.
+ * Limitation: detects mismatches against room/member buildVersion or a previously seen newer build
+ * on the same browser; cannot detect a brand-new remote deployment while offline on Home.
+ */
+export function recordBuildVersionSeen(version: string = BUILD_VERSION): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(LAST_BUILD_KEY, version);
+    }
+  } catch {
+    // Ignore storage quota/privacy errors
+  }
+}
+
+export function getStoredBuildVersion(): string | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(LAST_BUILD_KEY);
+    return raw && raw.trim() ? raw.trim() : null;
+  } catch {
+    return null;
+  }
 }

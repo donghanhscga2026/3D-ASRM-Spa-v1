@@ -570,7 +570,7 @@ export async function buyMarketListing(
 ): Promise<{ nextCoins: number; nextOwned: string[] }> {
   const buyerRef = doc(db, SAVES_COL, buyerUid);
   const listingRef = doc(db, MARKET_COL, listingId);
-  const txRef = doc(collection(db, SAVES_COL, buyerUid, 'transactions'));
+  const txRef = doc(db, SAVES_COL, buyerUid, 'transactions', `mkt_buy_${listingId}`);
 
   try {
     return await runTransaction(db, async (txn) => {
@@ -685,7 +685,7 @@ export async function claimSellerPayout(
 ): Promise<number> {
   const sellerRef = doc(db, SAVES_COL, sellerUid);
   const listingRef = doc(db, MARKET_COL, listingId);
-  const txRef = doc(collection(db, SAVES_COL, sellerUid, 'transactions'));
+  const txRef = doc(db, SAVES_COL, sellerUid, 'transactions', `mkt_sell_${listingId}`);
 
   try {
     return await runTransaction(db, async (txn) => {

@@ -64,7 +64,7 @@ import {
 } from '../lib/multiplayerRewards';
 import { audioEngine } from '../lib/audioEngine';
 import { copyTextFallback } from '../lib/beforeAfterImage';
-import { BUILD_LABEL, BUILD_VERSION, hasBuildMismatch } from '../lib/buildInfo';
+import { BUILD_LABEL, BUILD_VERSION, hasBuildMismatch, recordBuildVersionSeen } from '../lib/buildInfo';
 import {
   CHARACTER_STYLE_LIST,
   CHARACTER_STYLE_META,
@@ -149,6 +149,7 @@ const HOST_GONE_MS = 10500;
 const PROGRESS_SYNC_THROTTLE_MS = 350;
 const FINALIZE_POLL_MS = 600;
 const FLUSH_RETRY_MS = 1000;
+const FINALIZE_TIMEOUT_MS = 25000;
 
 type DisplayRoomMember = RoomMember & {
   syncedForMatch: boolean;
@@ -247,6 +248,8 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   const [roomClosedBeforeFinalize, setRoomClosedBeforeFinalize] = useState(false);
   const [finalizingStatus, setFinalizingStatus] = useState<string | null>(null);
   const [pendingFinalizeNames, setPendingFinalizeNames] = useState<string[]>([]);
+  const [finalizeTimedOut, setFinalizeTimedOut] = useState(false);
+  const [finalizeRetryNonce, setFinalizeRetryNonce] = useState(0);
   const [readyBusy, setReadyBusy] = useState(false);
   const [startingMatch, setStartingMatch] = useState(false);
   const [lobbyError, setLobbyError] = useState<string | null>(null);
@@ -358,6 +361,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       setFrozenResults(canonical);
       setFinalizingStatus(null);
       setPendingFinalizeNames([]);
+      setFinalizeTimedOut(false);
       setRoomClosedBeforeFinalize(false);
       if (hostIdHint) {
         frozenHostIdRef.current = hostIdHint;
@@ -658,6 +662,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         setRoomClosedBeforeFinalize(false);
         setFinalizingStatus(null);
         setPendingFinalizeNames([]);
+        setFinalizeTimedOut(false);
         rewardedMatchKeyRef.current = null;
         flushedMatchKeyRef.current = null;
         finalizingStartedAtRef.current = null;
@@ -698,6 +703,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       setRoomClosedBeforeFinalize(false);
       setFinalizingStatus(null);
       setPendingFinalizeNames([]);
+      setFinalizeTimedOut(false);
       rewardedMatchKeyRef.current = null;
       flushedMatchKeyRef.current = null;
       finalizingStartedAtRef.current = null;
@@ -838,10 +844,22 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     }
 
     matchEndedRef.current = true;
+    recordBuildVersionSeen(BUILD_VERSION);
     if (finalizingStartedAtRef.current === null) {
       finalizingStartedAtRef.current = Date.now();
     }
+    setFinalizeTimedOut(false);
     setFinalizingStatus('Đang chốt kết quả…');
+
+    let stopped = false;
+    let pollId: number | null = null;
+    const stopPolling = () => {
+      stopped = true;
+      if (pollId !== null) {
+        window.clearInterval(pollId);
+        pollId = null;
+      }
+    };
 
     let lastFlushAttemptMs = 0;
     const ensureOwnFlushed = async () => {
@@ -853,14 +871,29 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     };
 
     const attemptFinalize = async () => {
-      if (finalizeInFlightRef.current) return;
-      if (frozenResultsRef.current?.matchKey === matchKey) return;
+      if (stopped || finalizeInFlightRef.current) return;
+      if (frozenResultsRef.current?.matchKey === matchKey) {
+        stopPolling();
+        return;
+      }
+      const startedAt = finalizingStartedAtRef.current ?? Date.now();
+      if (Date.now() - startedAt >= FINALIZE_TIMEOUT_MS) {
+        stopPolling();
+        setFinalizeTimedOut(true);
+        setFinalizingStatus(
+          'Hết thời gian chờ chốt kết quả — có bạn bị mất kết nối trước khi gửi điểm cuối.'
+        );
+        return;
+      }
+
       finalizeInFlightRef.current = true;
       try {
         // Always flush own final score/progress/challenge FIRST before attempting freeze!
         await ensureOwnFlushed();
 
         const res = await finalizeRoomResults(roomCode, room.startedAtMs, userUid);
+        if (stopped) return;
+
         if (res.status === 'finalized') {
           if (
             isCompleteFinalResults(
@@ -869,6 +902,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
               lastMembersRef.current.map((m) => m.memberId)
             )
           ) {
+            stopPolling();
             applyCanonicalFrozen(res.canonical, room.hostId, {
               hostLeft: Boolean(lastRoomRef.current?.hostLeft),
               roomClosed: false,
@@ -877,9 +911,25 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
             setPendingFinalizeNames([]);
             setFinalizingStatus('Đang chốt kết quả… (đang chờ đủ dữ liệu thành viên)');
           }
+        } else if (res.status === 'missing_room') {
+          stopPolling();
+          roomClosedStickyRef.current = true;
+          setRoomClosedSticky(true);
+          setRoomClosedBeforeFinalize(true);
+          setFinalizingStatus(null);
+          setPendingFinalizeNames([]);
+          setFinalizeTimedOut(false);
         } else if (res.status === 'waiting') {
           setPendingFinalizeNames(res.pendingNames);
-          setFinalizingStatus('Đang chốt kết quả…');
+          if (Date.now() - startedAt >= FINALIZE_TIMEOUT_MS) {
+            stopPolling();
+            setFinalizeTimedOut(true);
+            setFinalizingStatus(
+              'Hết thời gian chờ chốt kết quả — có bạn bị mất kết nối trước khi gửi điểm cuối.'
+            );
+          } else {
+            setFinalizingStatus('Đang chốt kết quả…');
+          }
         } else if (res.status === 'error') {
           setFinalizingStatus('Đang chốt kết quả… (đang thử đồng bộ lại với máy chủ)');
         }
@@ -889,10 +939,10 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     };
 
     void attemptFinalize();
-    const pollId = window.setInterval(() => {
+    pollId = window.setInterval(() => {
       void attemptFinalize();
     }, FINALIZE_POLL_MS);
-    return () => window.clearInterval(pollId);
+    return () => stopPolling();
   }, [
     room?.status,
     room?.roomCode,
@@ -902,6 +952,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     room?.finalResults,
     roomCode,
     userUid,
+    finalizeRetryNonce,
     flushOwnFinalProgress,
     applyCanonicalFrozen,
   ]);
@@ -1729,8 +1780,8 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   // NEVER kick player back to Entry if frozenResults is active!
   if (roomClosedBeforeFinalize && !frozenResults) {
     return (
-      <section className="animate-screen-reveal relative z-10 flex-1 overflow-y-auto px-4 py-6 md:px-10 flex flex-col items-center justify-center">
-        <div className="w-full max-w-md rounded-3xl bg-white p-7 text-center shadow-2xl border border-amber-200 space-y-4">
+      <section className="animate-screen-reveal relative z-10 flex-1 w-full max-w-full min-w-0 overflow-y-auto overflow-x-clip px-4 py-6 md:px-10 flex flex-col items-center justify-start sm:justify-center">
+        <div className="w-full max-w-md rounded-3xl bg-white p-6 sm:p-7 text-center shadow-2xl border border-amber-200 space-y-4">
           <WifiOff className="h-10 w-10 text-amber-500 mx-auto" />
           <h3 className="text-xl font-black text-violet-950">
             Phòng đã đóng trước khi kịp chốt kết quả
@@ -1752,27 +1803,35 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
 
   if ((!roomCode || !room) && !frozenResults) {
     return (
-      <section className="animate-screen-reveal relative z-10 flex-1 overflow-y-auto px-4 py-6 md:px-10 flex flex-col items-center justify-center">
-        <div className="w-full max-w-[680px] rounded-3xl bg-white/92 border border-white p-6 md:p-8 shadow-[0_14px_38px_rgba(76,29,149,0.12)]">
-          <div className="text-center mb-6">
-            <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-pink-500 to-violet-500 text-white shadow-md mb-3">
-              <Users className="h-6 w-6" />
+      <section className="animate-screen-reveal relative z-10 flex-1 w-full max-w-full min-w-0 overflow-y-auto overflow-x-clip px-3 py-3 md:px-6 md:py-4 flex flex-col items-center justify-start">
+        <div className="w-full max-w-[980px] min-w-0 rounded-3xl bg-white/95 border border-white p-4 sm:p-5 md:p-6 shadow-[0_14px_38px_rgba(76,29,149,0.12)]">
+          {/* Compact header — never clipped at top */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 mb-3.5 pb-3 border-b border-purple-100">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-pink-500 to-violet-500 text-white shadow-sm">
+                <Users className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <h2
+                  className="text-xl sm:text-2xl font-bold text-violet-950 leading-tight"
+                  style={{ fontFamily: 'var(--font-display)' }}
+                >
+                  Chơi cùng bạn (Mã phòng riêng tư)
+                </h2>
+                <p className="text-[11px] sm:text-xs text-slate-600 leading-snug">
+                  Chỉ vào bằng mã mời riêng tư · Không ghép ngẫu nhiên với người lạ · {RANKING_RULE_TEXT}
+                </p>
+              </div>
             </div>
-            <h2
-              className="text-3xl font-bold text-violet-950 mb-1"
-              style={{ fontFamily: 'var(--font-display)' }}
-            >
-              Chơi cùng bạn (Mã phòng riêng tư)
-            </h2>
-            <p className="text-sm text-slate-600">
-              Chỉ vào bằng mã mời riêng tư · Không ghép ngẫu nhiên với người lạ · {RANKING_RULE_TEXT}
-            </p>
+            <span className="rounded-md bg-purple-50 border border-purple-200 px-2.5 py-0.5 font-mono text-[10px] font-bold text-violet-800 shrink-0">
+              {BUILD_LABEL}
+            </span>
           </div>
 
           {roomDeletedNotice && (
-            <div className="mb-4 flex items-center gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-bold text-amber-950">
+            <div className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-950">
               <AlertCircle className="h-4 w-4 text-amber-600 shrink-0" />
-              <span className="flex-1">{roomDeletedNotice}</span>
+              <span className="flex-1 min-w-0">{roomDeletedNotice}</span>
               <button
                 type="button"
                 onClick={() => {
@@ -1786,223 +1845,229 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
             </div>
           )}
 
-          <div className="mb-4 rounded-2xl border border-sky-200 bg-sky-50/90 p-3.5 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label
-                htmlFor="guest-mp-name"
-                className="text-xs font-extrabold text-sky-950"
-              >
-                Tên dễ thương của bạn {isGuestView && '(Chơi khách ngay, không bắt buộc đăng nhập)'}
-              </label>
-              {isGuestView && (
-                <button
-                  type="button"
-                  onClick={onRequestAuth}
-                  className="text-[11px] font-bold text-violet-700 hover:underline cursor-pointer"
-                >
-                  Đăng nhập Google / Email (tùy chọn)
-                </button>
-              )}
-            </div>
-            {isGuestView && (
-              <p className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-1.5 text-[11px] font-semibold text-amber-900">
-                Lưu ý: Chơi khách chỉ để thử vui — kết quả KHÔNG lưu lên Bảng vinh danh chính thức. Hãy đăng nhập Google hoặc Email để ghi danh nhé!
-              </p>
-            )}
-            <input
-              id="guest-mp-name"
-              type="text"
-              value={guestNameInput}
-              onChange={(e) => setGuestNameInput(e.target.value)}
-              onBlur={() => {
-                const filtered = filterSafeDisplayName(guestNameInput, 'Bạn Nhỏ Spa');
-                if (guestNameInput.trim()) {
-                  setGuestNameInput(filtered.name);
-                  if (filtered.name !== state.displayName) {
-                    onUpdateDisplayName(filtered.name);
-                  }
-                }
-              }}
-              maxLength={28}
-              placeholder="Chọn tên gợi ý hoặc nhập tên thân thiện..."
-              className="w-full rounded-xl border border-sky-200 bg-white px-3 py-2 text-sm font-bold text-violet-950 focus:outline-none focus:ring-2 focus:ring-pink-400"
-            />
-            <div className="flex flex-wrap gap-1.5">
-              {SAFE_SUGGESTED_NAMES.slice(0, 8).map((sn) => (
-                <button
-                  key={sn}
-                  type="button"
-                  onClick={() => {
-                    setGuestNameInput(sn);
-                    onUpdateDisplayName(sn);
-                  }}
-                  className="rounded-full border border-sky-200 bg-white px-2.5 py-1 text-[11px] font-bold text-sky-900 hover:bg-sky-100 cursor-pointer"
-                >
-                  {sn}
-                </button>
-              ))}
-            </div>
-            {isGuestView && (
-              <p className="text-[11px] text-sky-800 leading-snug">
-                An toàn cho bạn nhỏ: không chat tự do với người lạ, chỉ có nút gửi lời cổ vũ dễ thương có sẵn.
-              </p>
-            )}
-          </div>
-
-          {/* Entry Style / Character / Angle Picker */}
-          {(() => {
-            const entryAngle = normalizeViewAngle(state.viewAngle);
-            const entryStyle = normalizeCharacterStyle(state.characterStyle);
-            const entryChar =
-              CHARACTERS.find((c) => c.id === state.selectedChar) || CHARACTERS[0];
-            const unlockedPool = CHARACTERS.filter((c) => state.unlockedChars.includes(c.id));
-            return (
-              <div className="mb-4 rounded-2xl border border-pink-200 bg-pink-50/60 p-3.5 space-y-2.5 min-w-0">
-                <div className="flex flex-wrap items-center gap-3 min-w-0">
-                  <div className="h-14 w-14 rounded-2xl overflow-hidden border-2 border-white shadow-sm shrink-0">
-                    <CharacterAvatar character={entryChar} style={entryStyle} angle={entryAngle} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-extrabold text-violet-950 truncate">
-                      {entryChar.name} · {getStyleShortLabel(entryStyle)} · {getAngleShortLabel(entryAngle)}
-                    </div>
-                    <div className="text-[10px] text-slate-600 leading-snug">
-                      Minh họa hư cấu an toàn · không phải ảnh người thật · không xếp hạng ngoại hình
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const pick = pickRandomCharacterLook(state.unlockedChars, {
-                        currentCharId: state.selectedChar,
-                        currentStyle: entryStyle,
-                        currentAngle: entryAngle,
-                      });
-                      void handleApplyLook(pick.charId, pick.charStyle, pick.viewAngle);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] font-bold text-amber-900 hover:bg-amber-100 cursor-pointer shrink-0"
-                  >
-                    <Shuffle className="h-3.5 w-3.5" />
-                    Ngẫu nhiên
-                  </button>
-                </div>
-
-                <div className="flex flex-wrap gap-1.5">
-                  {CHARACTER_STYLE_LIST.map((stId) => (
-                    <button
-                      key={stId}
-                      type="button"
-                      onClick={() => void handleApplyLook(state.selectedChar, stId, entryAngle)}
-                      className={`rounded-full px-2.5 py-1 text-[11px] font-bold cursor-pointer border whitespace-nowrap ${
-                        entryStyle === stId
-                          ? 'bg-violet-600 text-white border-violet-600'
-                          : 'bg-white text-violet-900 border-purple-200 hover:bg-purple-50'
-                      }`}
-                    >
-                      {CHARACTER_STYLE_META[stId].label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[10px] font-bold text-slate-600">Góc nhìn:</span>
-                  {CHARACTER_VIEW_ANGLES.map((ang) => (
-                    <button
-                      key={ang.id}
-                      type="button"
-                      onClick={() => void handleApplyLook(state.selectedChar, entryStyle, ang.id)}
-                      className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold cursor-pointer border whitespace-nowrap ${
-                        entryAngle === ang.id
-                          ? 'bg-pink-500 text-white border-pink-500'
-                          : 'bg-white text-slate-700 border-purple-200 hover:bg-purple-50'
-                      }`}
-                    >
-                      {ang.label}
-                    </button>
-                  ))}
-                  {unlockedPool.length > 1 && (
-                    <select
-                      aria-label="Chọn nhân vật"
-                      value={entryChar.id}
-                      onChange={(e) =>
-                        void handleApplyLook(e.target.value, entryStyle, entryAngle)
-                      }
-                      className="rounded-full border border-purple-200 bg-white px-2.5 py-0.5 text-[10px] font-bold text-violet-950 focus:outline-none"
-                    >
-                      {unlockedPool.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </div>
-              </div>
-            );
-          })()}
-
           {inviteNotice && (
-            <div className="mb-3 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2 text-xs font-bold text-emerald-900">
+            <div className="mb-3 rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2 text-xs font-bold text-emerald-900">
               {inviteNotice}
             </div>
           )}
 
           {errorMsg && (
-            <div className="mb-4 rounded-xl bg-rose-50 border border-rose-200 px-4 py-2 text-xs font-semibold text-rose-700 break-words">
+            <div className="mb-3 rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2 text-xs font-semibold text-rose-700 break-words">
               {errorMsg}
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handleCreateRoom}
-              className="flex flex-col items-center justify-center gap-2 rounded-2xl bg-gradient-to-br from-pink-500 to-violet-500 p-6 text-white shadow-md hover:-translate-y-0.5 transition-all cursor-pointer"
-            >
-              <Plus className="h-7 w-7" />
-              <span className="text-base font-extrabold">Tạo phòng mới</span>
-              <span className="text-[11px] opacity-90">Tối đa 4 người · Tối thiểu 2 người bắt đầu</span>
-            </button>
-
-            <form
-              onSubmit={handleJoinRoom}
-              className="flex flex-col justify-between gap-3 rounded-2xl border-2 border-purple-100 bg-purple-50/60 p-5"
-            >
-              <div className="text-sm font-extrabold text-violet-950 flex items-center gap-1.5">
-                <LogIn className="h-4 w-4 text-violet-600" />
-                Vào phòng bằng mã
+          {/* 2-column desktop layout so Entry fits cleanly on ONE desktop screen */}
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] gap-3.5 items-stretch min-w-0">
+            {/* LEFT COLUMN: Safe Name + Style/Character/Angle Picker */}
+            <div className="flex flex-col gap-3 min-w-0">
+              <div className="rounded-2xl border border-sky-200 bg-sky-50/90 p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="guest-mp-name"
+                    className="text-xs font-extrabold text-sky-950"
+                  >
+                    Tên dễ thương của bạn {isGuestView && '(Chơi khách, không bắt buộc đăng nhập)'}
+                  </label>
+                  {isGuestView && (
+                    <button
+                      type="button"
+                      onClick={onRequestAuth}
+                      className="text-[11px] font-bold text-violet-700 hover:underline cursor-pointer"
+                    >
+                      Đăng nhập Google / Email (tùy chọn)
+                    </button>
+                  )}
+                </div>
+                {isGuestView && (
+                  <p className="rounded-xl bg-amber-50 border border-amber-200 px-2.5 py-1 text-[11px] font-semibold text-amber-900">
+                    Chơi khách chỉ để thử vui — KHÔNG lưu lên Bảng vinh danh chính thức.
+                  </p>
+                )}
+                <input
+                  id="guest-mp-name"
+                  type="text"
+                  value={guestNameInput}
+                  onChange={(e) => setGuestNameInput(e.target.value)}
+                  onBlur={() => {
+                    const filtered = filterSafeDisplayName(guestNameInput, 'Bạn Nhỏ Spa');
+                    if (guestNameInput.trim()) {
+                      setGuestNameInput(filtered.name);
+                      if (filtered.name !== state.displayName) {
+                        onUpdateDisplayName(filtered.name);
+                      }
+                    }
+                  }}
+                  maxLength={28}
+                  placeholder="Chọn tên gợi ý hoặc nhập tên thân thiện..."
+                  className="w-full rounded-xl border border-sky-200 bg-white px-3 py-1.5 text-sm font-bold text-violet-950 focus:outline-none focus:ring-2 focus:ring-pink-400"
+                />
+                <div className="flex flex-wrap gap-1.5">
+                  {SAFE_SUGGESTED_NAMES.slice(0, 8).map((sn) => (
+                    <button
+                      key={sn}
+                      type="button"
+                      onClick={() => {
+                        setGuestNameInput(sn);
+                        onUpdateDisplayName(sn);
+                      }}
+                      className="rounded-full border border-sky-200 bg-white px-2.5 py-0.5 text-[11px] font-bold text-sky-900 hover:bg-sky-100 cursor-pointer"
+                    >
+                      {sn}
+                    </button>
+                  ))}
+                </div>
+                {isGuestView && (
+                  <p className="text-[10px] text-sky-800 leading-snug">
+                    An toàn cho bạn nhỏ: không chat tự do với người lạ, chỉ có nút gửi lời cổ vũ có sẵn.
+                  </p>
+                )}
               </div>
-              <input
-                type="text"
-                value={joinCodeInput}
-                onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-                maxLength={8}
-                placeholder="VD: AB12CD"
-                className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-center text-base font-black tracking-widest text-violet-950 uppercase focus:outline-none focus:ring-2 focus:ring-pink-400"
-              />
-              <button
-                type="submit"
-                disabled={busy}
-                className="w-full rounded-full bg-violet-600 py-2 text-xs font-bold text-white hover:bg-violet-700 cursor-pointer"
-              >
-                Vào phòng
-              </button>
-            </form>
-          </div>
 
-          <div className="flex flex-col items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onNavigate('home')}
-              className="inline-flex items-center gap-1.5 rounded-full border border-purple-200 bg-white px-5 py-2 text-sm font-semibold text-violet-900 hover:bg-purple-50 cursor-pointer"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              Quay lại Trang chủ
-            </button>
-            <span className="rounded-md bg-purple-50 border border-purple-200 px-2.5 py-0.5 font-mono text-[11px] font-bold text-violet-800">
-              {BUILD_LABEL}
-            </span>
+              {/* Entry Style / Character / Angle Picker */}
+              {(() => {
+                const entryAngle = normalizeViewAngle(state.viewAngle);
+                const entryStyle = normalizeCharacterStyle(state.characterStyle);
+                const entryChar =
+                  CHARACTERS.find((c) => c.id === state.selectedChar) || CHARACTERS[0];
+                const unlockedPool = CHARACTERS.filter((c) => state.unlockedChars.includes(c.id));
+                return (
+                  <div className="rounded-2xl border border-pink-200 bg-pink-50/60 p-3 space-y-2 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                      <div className="h-12 w-12 rounded-2xl overflow-hidden border-2 border-white shadow-sm shrink-0">
+                        <CharacterAvatar character={entryChar} style={entryStyle} angle={entryAngle} />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-extrabold text-violet-950 truncate">
+                          {entryChar.name} · {getStyleShortLabel(entryStyle)} · {getAngleShortLabel(entryAngle)}
+                        </div>
+                        <div className="text-[10px] text-slate-600 leading-snug">
+                          Minh họa hư cấu an toàn · không phải ảnh người thật · không xếp hạng ngoại hình
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const pick = pickRandomCharacterLook(state.unlockedChars, {
+                            currentCharId: state.selectedChar,
+                            currentStyle: entryStyle,
+                            currentAngle: entryAngle,
+                          });
+                          void handleApplyLook(pick.charId, pick.charStyle, pick.viewAngle);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100 cursor-pointer shrink-0"
+                      >
+                        <Shuffle className="h-3.5 w-3.5" />
+                        Ngẫu nhiên
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {CHARACTER_STYLE_LIST.map((stId) => (
+                        <button
+                          key={stId}
+                          type="button"
+                          onClick={() => void handleApplyLook(state.selectedChar, stId, entryAngle)}
+                          className={`rounded-full px-2.5 py-1 text-[11px] font-bold cursor-pointer border whitespace-nowrap ${
+                            entryStyle === stId
+                              ? 'bg-violet-600 text-white border-violet-600'
+                              : 'bg-white text-violet-900 border-purple-200 hover:bg-purple-50'
+                          }`}
+                        >
+                          {CHARACTER_STYLE_META[stId].label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-bold text-slate-600">Góc nhìn:</span>
+                      {CHARACTER_VIEW_ANGLES.map((ang) => (
+                        <button
+                          key={ang.id}
+                          type="button"
+                          onClick={() => void handleApplyLook(state.selectedChar, entryStyle, ang.id)}
+                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold cursor-pointer border whitespace-nowrap ${
+                            entryAngle === ang.id
+                              ? 'bg-pink-500 text-white border-pink-500'
+                              : 'bg-white text-slate-700 border-purple-200 hover:bg-purple-50'
+                          }`}
+                        >
+                          {ang.label}
+                        </button>
+                      ))}
+                      {unlockedPool.length > 1 && (
+                        <select
+                          aria-label="Chọn nhân vật"
+                          value={entryChar.id}
+                          onChange={(e) =>
+                            void handleApplyLook(e.target.value, entryStyle, entryAngle)
+                          }
+                          className="rounded-full border border-purple-200 bg-white px-2.5 py-0.5 text-[10px] font-bold text-violet-950 focus:outline-none"
+                        >
+                          {unlockedPool.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+
+            {/* RIGHT COLUMN: Create / Join Room Actions */}
+            <div className="flex flex-col justify-between gap-3 min-w-0">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleCreateRoom}
+                className="flex flex-1 flex-col items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-br from-pink-500 to-violet-500 p-5 text-white shadow-md hover:-translate-y-0.5 transition-all cursor-pointer"
+              >
+                <Plus className="h-7 w-7" />
+                <span className="text-lg font-extrabold">Tạo phòng mới</span>
+                <span className="text-xs opacity-90 text-center">
+                  Tối đa 4 người · Tối thiểu 2 người bắt đầu · Giường trống để trống (không BOT)
+                </span>
+              </button>
+
+              <form
+                onSubmit={handleJoinRoom}
+                className="flex flex-col justify-between gap-2.5 rounded-2xl border-2 border-purple-100 bg-purple-50/70 p-4"
+              >
+                <div className="text-sm font-extrabold text-violet-950 flex items-center gap-1.5">
+                  <LogIn className="h-4 w-4 text-violet-600" />
+                  Vào phòng bằng mã mời
+                </div>
+                <input
+                  type="text"
+                  value={joinCodeInput}
+                  onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                  maxLength={8}
+                  placeholder="VD: AB12CD"
+                  className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-center text-base font-black tracking-widest text-violet-950 uppercase focus:outline-none focus:ring-2 focus:ring-pink-400"
+                />
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="w-full rounded-full bg-violet-600 py-2.5 text-sm font-bold text-white hover:bg-violet-700 cursor-pointer"
+                >
+                  {busy ? 'Đang vào phòng...' : 'Vào phòng'}
+                </button>
+              </form>
+
+              <div className="flex items-center justify-center pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('home')}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-purple-200 bg-white px-5 py-2 text-xs font-bold text-violet-900 hover:bg-purple-50 cursor-pointer"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                  Quay lại Trang chủ
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -2012,7 +2077,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   // Host disconnected / left guard in lobby
   if (room && hostDisconnected && room.status === 'lobby' && !frozenResults) {
     return (
-      <section className="animate-screen-reveal relative z-10 flex-1 overflow-y-auto px-4 py-6 md:px-10 flex flex-col items-center justify-center">
+      <section className="animate-screen-reveal relative z-10 flex-1 w-full max-w-full min-w-0 overflow-y-auto overflow-x-clip px-4 py-6 md:px-10 flex flex-col items-center justify-start sm:justify-center">
         <div className="w-full max-w-md rounded-3xl bg-white p-7 text-center shadow-2xl border border-rose-200 space-y-4">
           <WifiOff className="h-10 w-10 text-rose-500 mx-auto" />
           <h3 className="text-xl font-black text-violet-950">
@@ -2746,19 +2811,56 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
             {/* Reward Breakdown Card — EXACTLY ONE breakdown read strictly from frozen finalResults entry! */}
             <div className="mb-3 rounded-2xl border border-amber-200 bg-gradient-to-br from-amber-50 to-pink-50 p-3.5 text-left">
               {!frozenResults || !myFinalEntry ? (
-                <div className="text-xs font-bold text-amber-900 text-center py-3 space-y-1.5">
-                  <div className="animate-pulse">
-                    {finalizingStatus || 'Đang chốt kết quả…'}
-                  </div>
-                  {pendingFinalizeNames.length > 0 && (
-                    <div className="text-[11px] font-semibold text-amber-800">
-                      Đang chờ đồng bộ dữ liệu cuối: {pendingFinalizeNames.join(', ')}
+                finalizeTimedOut ? (
+                  <div className="text-xs font-bold text-rose-900 text-center py-3 space-y-2">
+                    <WifiOff className="h-7 w-7 text-rose-500 mx-auto" />
+                    <div>
+                      Chưa thể chốt kết quả sau 25 giây vì có bạn bị mất kết nối trước khi gửi điểm cuối.
                     </div>
-                  )}
-                  <div className="text-[10px] font-semibold text-amber-700">
-                    Chưa hiển thị điểm tạm và chưa cộng Coin cho đến khi bảng kết quả chung trên máy chủ hoàn tất.
+                    {pendingFinalizeNames.length > 0 && (
+                      <div className="text-[11px] font-semibold text-rose-800">
+                        Chưa nhận được dữ liệu từ: {pendingFinalizeNames.join(', ')}
+                      </div>
+                    )}
+                    <div className="text-[10px] font-semibold text-slate-600">
+                      Để đảm bảo công bằng tuyệt đối, trò chơi không tự tạo điểm ước tính và chưa cộng Coin cho ván này.
+                    </div>
+                    <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          finalizingStartedAtRef.current = Date.now();
+                          setFinalizeTimedOut(false);
+                          setFinalizeRetryNonce((n) => n + 1);
+                        }}
+                        className="rounded-full bg-violet-600 px-4 py-1.5 text-[11px] font-bold text-white hover:bg-violet-700 cursor-pointer"
+                      >
+                        Thử đồng bộ lại
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleLeave(true)}
+                        className="rounded-full border border-rose-300 bg-white px-4 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-50 cursor-pointer"
+                      >
+                        Quay lại chọn phòng
+                      </button>
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="text-xs font-bold text-amber-900 text-center py-3 space-y-1.5">
+                    <div className="animate-pulse">
+                      {finalizingStatus || 'Đang chốt kết quả…'}
+                    </div>
+                    {pendingFinalizeNames.length > 0 && (
+                      <div className="text-[11px] font-semibold text-amber-800">
+                        Đang chờ đồng bộ dữ liệu cuối: {pendingFinalizeNames.join(', ')}
+                      </div>
+                    )}
+                    <div className="text-[10px] font-semibold text-amber-700">
+                      Chưa hiển thị điểm tạm và chưa cộng Coin cho đến khi bảng kết quả chung trên máy chủ hoàn tất (tự dừng sau 25 giây nếu có bạn mất mạng hẳn).
+                    </div>
+                  </div>
+                )
               ) : (
                 <div className="space-y-1.5 text-xs">
                   <div className="flex items-center justify-between font-bold text-violet-950">

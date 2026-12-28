@@ -187,9 +187,9 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       </header>
 
-      {/* Mobile / Tablet compact scrollable nav strip */}
+      {/* Mobile / Tablet compact wrapping nav strip (no horizontal scroll) */}
       {showMobileNav && (
-        <nav className="flex lg:hidden items-center gap-1.5 overflow-x-auto px-3 pb-2 no-scrollbar">
+        <nav className="flex lg:hidden flex-wrap items-center justify-center gap-1.5 px-2.5 pb-2">
           {navItems.map((item) => {
             const isActive = activeScreen === item.id;
             return (
@@ -197,7 +197,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onNavigate(item.id)}
-                className={`rounded-full px-3.5 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer border ${
+                className={`rounded-full px-3 py-1 text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer border ${
                   isActive
                     ? 'bg-gradient-to-r from-pink-500 to-violet-500 text-white border-transparent shadow-sm'
                     : item.id === 'multiplayer'

@@ -255,8 +255,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </div>
           )}
 
-          <div className="mt-3 pt-2 border-t border-purple-100/80 flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-500">
-            <span>Phiên bản kiểm thử đồng bộ</span>
+          <div className="mt-3 pt-2 border-t border-purple-100/80 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-slate-500">
+            <button
+              type="button"
+              onClick={() => onNavigate('rules')}
+              className="text-violet-700 hover:underline cursor-pointer"
+            >
+              Xem nhật ký cập nhật &amp; hướng dẫn
+            </button>
             <span className="rounded-md bg-purple-50 border border-purple-200 px-2 py-0.5 font-mono text-[11px] font-bold text-violet-800">
               {BUILD_LABEL}
             </span>

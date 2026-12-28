@@ -1184,7 +1184,7 @@ export const GameStage: React.FC<GameStageProps> = ({
           >
             {/* Top row of dock: 4 Skincare Steps + Tab switch */}
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2 pb-2 border-b border-purple-200/40">
-              <div className="flex items-center gap-1.5 overflow-x-auto">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {SPA_STEPS.map((step) => {
                   const pctStep = Math.round(stepProgress[step.id]);
                   const active = activeStep === step.id;
@@ -1247,7 +1247,7 @@ export const GameStage: React.FC<GameStageProps> = ({
 
             {dockTab === 'tools' ? (
               <div>
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                <div className="flex flex-wrap items-center gap-1.5 pb-0.5">
                   {TOOLS.map((tool) => {
                     const active = activeTool === tool.id;
                     const recommended = currentStepCfg.recommendedTools.includes(tool.id);
@@ -1303,7 +1303,7 @@ export const GameStage: React.FC<GameStageProps> = ({
             ) : (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 {/* Camera Presets */}
-                <div className="flex items-center gap-1 overflow-x-auto">
+                <div className="flex flex-wrap items-center gap-1">
                   {CAMERA_PRESETS.map((cam) => (
                     <button
                       key={cam.id}
@@ -1323,7 +1323,7 @@ export const GameStage: React.FC<GameStageProps> = ({
                 </div>
 
                 {/* Lighting Presets */}
-                <div className="flex items-center gap-1 overflow-x-auto">
+                <div className="flex flex-wrap items-center gap-1">
                   {(Object.keys(LIGHTING_PRESETS) as LightingPresetId[]).map((lid) => {
                     const p = LIGHTING_PRESETS[lid];
                     const active = state.lighting === lid;
@@ -1350,7 +1350,7 @@ export const GameStage: React.FC<GameStageProps> = ({
                 </div>
 
                 {/* Character Style Switcher (3 Styles) */}
-                <div className="flex items-center gap-1 overflow-x-auto">
+                <div className="flex flex-wrap items-center gap-1">
                   {(
                     [
                       { id: 'realistic', label: 'Tả thực' },
@@ -1379,7 +1379,7 @@ export const GameStage: React.FC<GameStageProps> = ({
                 </div>
 
                 {/* Quick 7 Mood Buttons */}
-                <div className="flex items-center gap-1 overflow-x-auto w-full pt-1 border-t border-purple-200/30">
+                <div className="flex flex-wrap items-center gap-1 w-full pt-1 border-t border-purple-200/30">
                   {MOOD_PRESETS.map((preset) => (
                     <button
                       key={preset.id}

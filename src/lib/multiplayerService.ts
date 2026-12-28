@@ -28,7 +28,7 @@ import {
   SkillCardId,
   ToolId,
 } from '../types/game';
-import { CHARACTERS, ROOM_CHALLENGES } from '../data/gameData';
+import { ROOM_CHALLENGES } from '../data/gameData';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { BUILD_VERSION } from './buildInfo';
 import { normalizeCharacterStyle, normalizeViewAngle } from './characterStyles';
@@ -45,8 +45,6 @@ import {
 } from './multiplayerRewards';
 
 const ROOMS_COL = 'rooms';
-
-const BOT_NAMES = ['BOT Sakura', 'BOT Mây Nhỏ', 'BOT Nắng Mai'];
 
 export const FINISHED_ROOM_TTL_MS = 10 * 60 * 1000;
 const EMPTY_FINISHED_TTL_MS = 60 * 1000;
@@ -411,53 +409,6 @@ export async function leaveRoomSafely(
   await leaveRoom(roomCode, uid);
   if (noOtherHumans && opts.status === 'finished') {
     await markFinishedRoomAllLeft(roomCode);
-  }
-}
-
-export async function fillRoomWithBots(
-  roomCode: string,
-  currentMembers: RoomMember[]
-): Promise<void> {
-  const needed = Math.max(0, 4 - currentMembers.length);
-  const existingIds = new Set(currentMembers.map((m) => m.memberId));
-  const styles: CharacterStyle[] = ['anime2d', 'pixar3d', 'realistic'];
-  const now = Date.now();
-
-  let added = 0;
-  for (let i = 1; i <= 3 && added < needed; i++) {
-    const botId = `bot_${i}`;
-    if (existingIds.has(botId)) continue;
-    const ch = CHARACTERS[(i + 1) % CHARACTERS.length];
-    await setDoc(doc(db, ROOMS_COL, roomCode, 'members', botId), {
-      memberId: botId,
-      displayName: BOT_NAMES[i - 1],
-      avatarUrl: '',
-      charId: ch.id,
-      charStyle: styles[i % styles.length],
-      isBot: true,
-      ready: true,
-      progress: 0,
-      score: 0,
-      combo: 1,
-      spotsCleared: 0,
-      mood: 'idle',
-      activeTool: 'foam',
-      slowedUntilMs: 0,
-      lastHeartbeatMs: now,
-      finishedAtMs: 0,
-      rank: 0,
-    });
-    added++;
-  }
-}
-
-export async function removeBotsFromRoom(
-  roomCode: string,
-  currentMembers: RoomMember[]
-): Promise<void> {
-  const bots = currentMembers.filter((m) => m.isBot);
-  for (const bot of bots) {
-    await deleteDoc(doc(db, ROOMS_COL, roomCode, 'members', bot.memberId));
   }
 }
 
