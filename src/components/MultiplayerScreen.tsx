@@ -27,8 +27,10 @@ import {
   getPositiveRankPraise,
   getTodayLesson,
   getTodayTheme,
+  PARENT_SHARE_WARNING_TEXT,
   SAFE_SUGGESTED_NAMES,
 } from '../data/education';
+import { sanitizeUserError } from '../lib/authHelpers';
 import {
   createRoom,
   deleteRoom,
@@ -143,12 +145,12 @@ const BLEMISH_POSITIONS: { x: number; y: number }[] = [
   { x: 64, y: 63 },
 ];
 
-const HEARTBEAT_INTERVAL_MS = 2500;
-const STALE_LOBBY_MS = 8500;
-const HOST_GONE_MS = 10500;
-const PROGRESS_SYNC_THROTTLE_MS = 350;
-const FINALIZE_POLL_MS = 600;
-const FLUSH_RETRY_MS = 1000;
+const HEARTBEAT_INTERVAL_MS = 12000;
+const STALE_LOBBY_MS = 30000;
+const HOST_GONE_MS = 35000;
+const PROGRESS_SYNC_THROTTLE_MS = 900;
+const FINALIZE_POLL_MS = 1500;
+const FLUSH_RETRY_MS = 1500;
 const FINALIZE_TIMEOUT_MS = 25000;
 
 type DisplayRoomMember = RoomMember & {
@@ -202,6 +204,8 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [rematchNotice, setRematchNotice] = useState<string | null>(null);
   const [rematchBusy, setRematchBusy] = useState(false);
+  const [pendingInviteShareCode, setPendingInviteShareCode] = useState<string | null>(null);
+  const lastBedStrokeRef = useRef<{ t: number; x: number; y: number }>({ t: 0, x: 0, y: 0 });
 
   const todayTheme = useMemo(() => getTodayTheme(), []);
   const todayLesson = useMemo(() => getTodayLesson(), []);
@@ -638,8 +642,8 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       if (seenEffectsRef.current.has(fx.id)) continue;
       seenEffectsRef.current.add(fx.id);
       if (fx.targetId === userUid && fx.skillId === 'slow' && Date.now() - fx.createdAtMs < 8000) {
-        setSlowedUntilMs(Date.now() + fx.durationMs);
-        setEffectToast(`❄️ ${fx.fromName} gửi làn gió dịu ${Math.round(fx.durationMs / 1000)}s!`);
+        // P0-4: Positive cheer effect only — never slows or penalizes opponents!
+        setEffectToast(`💖 ${fx.fromName} gửi lời cổ vũ ấm áp tới bạn!`);
         window.setTimeout(() => setEffectToast(null), 2600);
       }
     }
@@ -877,12 +881,32 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         return;
       }
       const startedAt = finalizingStartedAtRef.current ?? Date.now();
-      if (Date.now() - startedAt >= FINALIZE_TIMEOUT_MS) {
+      const timedOut = Date.now() - startedAt >= FINALIZE_TIMEOUT_MS;
+      if (timedOut) {
         stopPolling();
-        setFinalizeTimedOut(true);
-        setFinalizingStatus(
-          'Hết thời gian chờ chốt kết quả — có bạn bị mất kết nối trước khi gửi điểm cuối.'
-        );
+        finalizeInFlightRef.current = true;
+        try {
+          await ensureOwnFlushed();
+          // Finalize honestly with DNF (0 score / 0 Coin / 0 XP) for disconnected players!
+          const dnfRes = await finalizeRoomResults(roomCode, room.startedAtMs, userUid, {
+            allowTimeoutDnf: true,
+          });
+          if (!stopped && dnfRes.status === 'finalized' && isCompleteFinalResults(dnfRes.canonical, matchKey)) {
+            applyCanonicalFrozen(dnfRes.canonical, room.hostId, {
+              hostLeft: Boolean(lastRoomRef.current?.hostLeft),
+              roomClosed: false,
+            });
+            return;
+          }
+        } finally {
+          finalizeInFlightRef.current = false;
+        }
+        if (!stopped) {
+          setFinalizeTimedOut(true);
+          setFinalizingStatus(
+            'Hết thời gian chờ chốt kết quả — có bạn bị mất kết nối trước khi gửi điểm cuối.'
+          );
+        }
         return;
       }
 
@@ -1093,6 +1117,25 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         return;
       }
 
+      if (myEntry.dnf) {
+        setRewardLoading(false);
+        setRewardSummary({
+          matchKey: canonical.matchKey,
+          rank: myEntry.rank,
+          rankCoins: 0,
+          challengeCoins: 0,
+          challengeDone: false,
+          totalCoins: 0,
+          expGained: 0,
+          newCoins: state.coins,
+          newLevel: state.level,
+          newExp: state.exp,
+          alreadyApplied: false,
+          error: 'Thiết bị chưa kịp đồng bộ cuối trận (DNF) nên không cộng Coin/XP ảo.',
+        });
+        return;
+      }
+
       setRewardLoading(true);
       const summary = await onFinishMultiplayer({
         roomCode: canonical.roomCode,
@@ -1174,17 +1217,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   };
 
   const formatRealError = (err: unknown, fallback: string): string => {
-    if (err && typeof err === 'object') {
-      const code = (err as { code?: unknown }).code;
-      const msg = (err as { message?: unknown }).message;
-      if (typeof code === 'string' && typeof msg === 'string') {
-        return `[${code}] ${msg}`;
-      }
-      if (typeof msg === 'string' && msg.trim()) {
-        return msg;
-      }
-    }
-    return fallback;
+    return sanitizeUserError(err, fallback);
   };
 
   const handleCreateRoom = async () => {
@@ -1200,7 +1233,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       const code = await createRoom(
         session.uid,
         cleanName,
-        session.photoUrl || userPhotoUrl || '',
+        '',
         state.selectedChar,
         normalizeCharacterStyle(state.characterStyle),
         normalizeViewAngle(state.viewAngle)
@@ -1263,7 +1296,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         cleanedCode,
         session.uid,
         cleanName,
-        session.photoUrl || userPhotoUrl || '',
+        '',
         state.selectedChar,
         normalizeCharacterStyle(state.characterStyle),
         normalizeViewAngle(state.viewAngle)
@@ -1305,6 +1338,13 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
 
   const handleCopyInviteLink = async (codeOverride?: string) => {
     const targetCode = codeOverride || roomCode;
+    if (!targetCode) return;
+    setPendingInviteShareCode(targetCode);
+  };
+
+  const confirmCopyInviteLink = async () => {
+    const targetCode = pendingInviteShareCode;
+    setPendingInviteShareCode(null);
     if (!targetCode) return;
     const ok = await copyTextFallback(buildInviteUrl(targetCode));
     if (ok) {
@@ -1537,14 +1577,29 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
 
     const matchKey = makeMatchKey(room.roomCode, room.startedAtMs);
     const now = Date.now();
-    const speedMul = activeBuffs.speed > now ? 1.45 : 1.0;
-    const slowMul = slowedUntilMs > now ? 0.55 : 1.0;
-    const comboMul = activeBuffs.combo > now ? 2.0 : 1.0;
+    // P0-4 Normalized anti-spam scoring: enforce minimum interval & movement distance!
+    const prevStroke = lastBedStrokeRef.current;
+    const dtMs = prevStroke.t > 0 ? now - prevStroke.t : 300;
+    if (dtMs < 110) return;
+    const moveDist = prevStroke.t > 0 ? Math.hypot(px - prevStroke.x, py - prevStroke.y) : 12;
+    const clampedDist = Math.min(30, moveDist);
+    lastBedStrokeRef.current = { t: now, x: px, y: py };
 
-    const nextProg = sanitizeProgressFloat(Math.max(myProgress, myProgress + 2.4 * speedMul * slowMul));
-    const nextCombo = sanitizeCombo(myCombo + (Math.random() > 0.72 ? 1 : 0));
+    // P0-4: Positive skills only (no slowing opponents!).
+    const speedMul = activeBuffs.speed > now ? 1.35 : 1.0;
+    const comboMul = activeBuffs.combo > now ? 1.5 : 1.0;
+    const distFactor = Math.max(0.55, Math.min(1.15, clampedDist / 16));
+
+    const nextProg = sanitizeProgressFloat(Math.max(myProgress, myProgress + 2.3 * speedMul * distFactor));
+    // Deterministic calm rhythm combo (no Math.random())
+    const nextCombo =
+      dtMs >= 160 && dtMs <= 1400 && clampedDist >= 4
+        ? sanitizeCombo(Math.min(8, myCombo + 1))
+        : dtMs > 1400
+          ? 1
+          : myCombo;
     const nextScore = sanitizeScore(
-      Math.max(myScore, myScore + Math.round(14 * nextCombo * comboMul * slowMul))
+      Math.max(myScore, myScore + Math.round(14 * Math.min(8, nextCombo) * comboMul * distFactor))
     );
     const nextMood: MoodId =
       activeTool === 'tweezer'
@@ -1760,17 +1815,17 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       setEffectToast(`${def.icon} Kích hoạt ${def.name} (${def.durationSec}s)!`);
       window.setTimeout(() => setEffectToast(null), 2000);
     } else if (skillId === 'slow') {
-      const leader = rankedMembers.find((m) => m.memberId !== userUid);
-      if (leader) {
+      const friend = rankedMembers.find((m) => m.memberId !== userUid);
+      if (friend) {
         await sendSkillEffect(
           roomCode,
           userUid,
           myDisplayName,
-          leader.memberId,
+          friend.memberId,
           'slow',
           def.durationSec * 1000
         );
-        setEffectToast(`❄️ Đã gửi làn gió mát cho ${leader.displayName} (${def.durationSec}s)!`);
+        setEffectToast(`💖 Đã gửi lời cổ vũ ấm áp tới ${friend.displayName}!`);
         window.setTimeout(() => setEffectToast(null), 2200);
       }
     }
@@ -2105,7 +2160,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       (m) => m.memberId !== room.hostId && !m.ready
     );
     const allConnectedReady = connectedMembers.length >= 2 && unreadyMembers.length === 0;
-    const canStart = isHost && allConnectedReady && !startingMatch;
+    const canStart = isHost && allConnectedReady && !buildMismatchVersion && !startingMatch;
 
     return (
       <section className="animate-screen-reveal relative z-10 flex-1 w-full max-w-full min-w-0 overflow-y-auto overflow-x-clip px-3.5 py-4 md:px-8 flex flex-col items-center">
@@ -2147,12 +2202,33 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleCopyInviteLink(room.roomCode)}
-                  className="inline-flex items-center gap-1 rounded-full bg-sky-100 border border-sky-200 px-3 py-1 text-xs font-bold text-sky-900 hover:bg-sky-200 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-full bg-sky-100 border border-sky-200 px-3 py-1.5 text-xs font-bold text-sky-900 hover:bg-sky-200 cursor-pointer min-h-[36px]"
                 >
                   {copiedLink ? <Check className="h-3.5 w-3.5" /> : <Link2 className="h-3.5 w-3.5" />}
                   {copiedLink ? 'Đã chép link!' : 'Sao chép link mời'}
                 </button>
               </div>
+              {pendingInviteShareCode === room.roomCode && (
+                <div className="mt-2 rounded-2xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 space-y-2 max-w-md">
+                  <p className="font-semibold leading-snug">{PARENT_SHARE_WARNING_TEXT}</p>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void confirmCopyInviteLink()}
+                      className="rounded-full bg-sky-600 px-3.5 py-1.5 text-xs font-bold text-white cursor-pointer"
+                    >
+                      Đồng ý chép link
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPendingInviteShareCode(null)}
+                      className="rounded-full border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-700 cursor-pointer"
+                    >
+                      Hủy
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -2400,7 +2476,11 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                   <Play className="h-4 w-4 fill-current" />
                   {startingMatch ? 'Đang kiểm tra & bắt đầu...' : `Bắt đầu trận đấu (${connectedMembers.length}/4)`}
                 </button>
-                {connectedMembers.length < 2 ? (
+                {buildMismatchVersion ? (
+                  <span className="text-[11px] font-bold text-rose-700">
+                    Chưa thể bắt đầu vì có thiết bị lệch phiên bản ({BUILD_VERSION} ≠ {buildMismatchVersion}) — hãy tải lại trang!
+                  </span>
+                ) : connectedMembers.length < 2 ? (
                   <span className="text-[11px] font-semibold text-amber-800">
                     Cần tối thiểu 2 người đang trực tuyến để bắt đầu (giường thiếu để trống, không tự thêm BOT)
                   </span>
@@ -3002,12 +3082,18 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                           )}
                         </span>
                         <span className="tabular-nums text-amber-800 shrink-0 whitespace-nowrap">
-                          {m.score.toLocaleString('vi-VN')}đ · {m.progress}% · +{m.totalCoins} Coin
+                          {m.dnf
+                            ? 'DNF · 0đ · +0 Coin'
+                            : `${m.score.toLocaleString('vi-VN')}đ · ${m.progress}% · +${m.totalCoins} Coin`}
                         </span>
                       </div>
                       <div className="mt-0.5 flex flex-wrap items-center justify-between gap-1 text-[10px] font-semibold">
                         <span>
-                          {m.challengeDone ? (
+                          {m.dnf ? (
+                            <span className="text-rose-600">
+                              Chưa đồng bộ kịp (DNF) · +0 Coin · +0 XP
+                            </span>
+                          ) : m.challengeDone ? (
                             <span className="text-emerald-700">
                               Hạng +{m.rankCoins} · ✓ Thử thách +{m.challengeCoins} · +{m.expGained} XP
                             </span>

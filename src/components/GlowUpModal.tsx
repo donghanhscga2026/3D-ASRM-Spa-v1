@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { RotateCcw, Sparkles, Star } from 'lucide-react';
 import { getTodayLesson } from '../data/education';
+import { useModalA11y } from '../lib/useModalA11y';
 import { CharacterData, CharacterStyle, CharacterViewAngle, SessionReward } from '../types/game';
 import { BeforeAfterCard } from './BeforeAfterCard';
 
@@ -28,10 +29,19 @@ export const GlowUpModal: React.FC<GlowUpModalProps> = ({
   onOpenShop,
 }) => {
   const lesson = useMemo(() => getTodayLesson(), []);
+  const dialogRef = useModalA11y<HTMLDivElement>(true);
 
   return (
-    <div className="absolute inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-4">
-      <div className="animate-screen-reveal w-full max-w-[520px] max-h-[92dvh] overflow-y-auto rounded-3xl bg-[#fffdfd] border-2 border-pink-200 p-5 md:p-6 text-center shadow-[0_24px_60px_rgba(0,0,0,0.38)]">
+    <div
+      className="absolute inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Kết quả buổi Spa thư giãn"
+    >
+      <div
+        ref={dialogRef}
+        className="animate-screen-reveal w-full max-w-[520px] max-h-[92dvh] overflow-y-auto rounded-3xl bg-[#fffdfd] border-2 border-pink-200 p-5 md:p-6 text-center shadow-[0_24px_60px_rgba(0,0,0,0.38)]"
+      >
         {/* Stars */}
         <div className="flex items-center justify-center gap-1.5 mb-2">
           {[1, 2, 3].map((s) => (
@@ -109,7 +119,7 @@ export const GlowUpModal: React.FC<GlowUpModalProps> = ({
           <button
             type="button"
             onClick={onReplay}
-            className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-pink-500 to-violet-500 px-6 py-2.5 text-sm font-bold text-white shadow-md hover:-translate-y-0.5 transition-all cursor-pointer whitespace-nowrap"
+            className="min-h-[42px] inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-pink-500 to-violet-500 px-6 py-2.5 text-sm font-bold text-white shadow-md hover:-translate-y-0.5 transition-all cursor-pointer whitespace-nowrap"
           >
             <RotateCcw className="h-4 w-4" />
             Chơi tiếp nhé
@@ -117,7 +127,7 @@ export const GlowUpModal: React.FC<GlowUpModalProps> = ({
           <button
             type="button"
             onClick={onOpenShop}
-            className="inline-flex items-center gap-1.5 rounded-full border border-purple-200 bg-white px-5 py-2.5 text-sm font-bold text-violet-900 hover:bg-purple-50 transition-colors cursor-pointer whitespace-nowrap"
+            className="min-h-[42px] inline-flex items-center gap-1.5 rounded-full border border-purple-200 bg-white px-5 py-2.5 text-sm font-bold text-violet-900 hover:bg-purple-50 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Sparkles className="h-4 w-4 text-pink-500" />
             Cửa hàng

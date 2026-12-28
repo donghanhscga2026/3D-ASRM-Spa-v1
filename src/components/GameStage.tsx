@@ -11,6 +11,10 @@ import {
   Camera,
   Sparkles,
   Check,
+  Lock,
+  Volume2,
+  VolumeX,
+  Feather,
 } from 'lucide-react';
 import {
   CAMERA_PRESETS,
@@ -152,6 +156,9 @@ export const GameStage: React.FC<GameStageProps> = ({
   const [beforeSnap, setBeforeSnap] = useState<string | null>(null);
   const [afterSnap, setAfterSnap] = useState<string | null>(null);
   const [webglReady, setWebglReady] = useState(true);
+  const [freeRelaxMode, setFreeRelaxMode] = useState(false);
+  const [isAudioMuted, setIsAudioMuted] = useState(() => audioEngine.getMuted());
+  const [stepHintNotice, setStepHintNotice] = useState<string | null>(null);
 
   const mountRef = useRef<HTMLDivElement | null>(null);
   const rigRef = useRef<SpaSceneRig | null>(null);
@@ -190,11 +197,16 @@ export const GameStage: React.FC<GameStageProps> = ({
   const isStrokingRef = useRef(false);
   const pointerOverFaceRef = useRef(false);
   const lastFxRef = useRef(0);
+  const lastHudSyncRef = useRef(0);
+  const lastStrokeAtRef = useRef(0);
+  const lastStrokePtRef = useRef<THREE.Vector3 | null>(null);
   const lastTextRef = useRef(0);
+  const freeRelaxModeRef = useRef(false);
   const nextWhisperId = useRef(1);
   const comboTimerRef = useRef<number | null>(null);
   const idleTimerRef = useRef<number | null>(null);
   const waveTimerRef = useRef<number | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
   const beforeSnapRef = useRef<string | null>(null);
   const headWiggleRef = useRef(0);
 
@@ -202,6 +214,10 @@ export const GameStage: React.FC<GameStageProps> = ({
   useEffect(() => {
     activeToolRef.current = activeTool;
   }, [activeTool]);
+
+  useEffect(() => {
+    freeRelaxModeRef.current = freeRelaxMode;
+  }, [freeRelaxMode]);
 
   useEffect(() => {
     equippedSkinRef.current = state.equipped.skin;
@@ -257,6 +273,13 @@ export const GameStage: React.FC<GameStageProps> = ({
     if (comboTimerRef.current !== null) window.clearTimeout(comboTimerRef.current);
     if (idleTimerRef.current !== null) window.clearTimeout(idleTimerRef.current);
     if (waveTimerRef.current !== null) window.clearTimeout(waveTimerRef.current);
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+  }, []);
+
+  const flashStepNotice = useCallback((msg: string) => {
+    setStepHintNotice(msg);
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = window.setTimeout(() => setStepHintNotice(null), 2200);
   }, []);
 
   const triggerMood = useCallback((nextMood: MoodId, label: string) => {
@@ -275,9 +298,9 @@ export const GameStage: React.FC<GameStageProps> = ({
     if (idleTimerRef.current !== null) window.clearTimeout(idleTimerRef.current);
     idleTimerRef.current = window.setTimeout(() => {
       if (!completedRef.current && relaxRef.current < 100 && !isStrokingRef.current) {
-        triggerMood('sad', '🥺 Sao bỏ mình rồi...');
+        triggerMood('sad', '🌿 Nghỉ một chút rồi tiếp tục nhé!');
       }
-    }, 5200);
+    }, 6500);
   }, [triggerMood]);
 
   const spawnWhisper = useCallback((clientX: number, clientY: number, text: string) => {
@@ -297,7 +320,9 @@ export const GameStage: React.FC<GameStageProps> = ({
   const spawnBurst3D = useCallback((worldPt: THREE.Vector3, tool: ToolId, isPop = false) => {
     const scene = sceneRef.current;
     if (!scene) return;
-    const count = isPop ? 12 : 4;
+    const pool = burstPoolRef.current;
+    if (pool.length >= 60) return;
+    const count = Math.min(isPop ? 10 : 3, 60 - pool.length);
     const skin = equippedSkinRef.current;
     const palette =
       skin === 'fx_gold'
@@ -377,18 +402,31 @@ export const GameStage: React.FC<GameStageProps> = ({
     }, 220);
   }, []);
 
-  const bumpCombo = useCallback(() => {
-    if (Math.random() > 0.68) {
-      comboRef.current = Math.min(10, comboRef.current + 1);
+  const bumpCombo = useCallback((hitPoint: THREE.Vector3, nowMs: number) => {
+    const elapsed = lastStrokeAtRef.current > 0 ? nowMs - lastStrokeAtRef.current : 0;
+    const movedDist = lastStrokePtRef.current
+      ? lastStrokePtRef.current.distanceTo(hitPoint)
+      : 0.08;
+    // Anti-spam & deterministic calm rhythm window (200ms - 1450ms, steady movement)
+    if (elapsed >= 200 && elapsed <= 1450 && movedDist >= 0.035) {
+      comboRef.current = Math.min(8, comboRef.current + 1);
+    } else if (elapsed > 1450) {
+      comboRef.current = 1;
+    }
+    lastStrokeAtRef.current = nowMs;
+    if (!lastStrokePtRef.current) {
+      lastStrokePtRef.current = hitPoint.clone();
+    } else {
+      lastStrokePtRef.current.copy(hitPoint);
     }
     setCombo(comboRef.current);
-    setShowCombo(true);
+    setShowCombo(comboRef.current > 1);
     if (comboTimerRef.current !== null) window.clearTimeout(comboTimerRef.current);
     comboTimerRef.current = window.setTimeout(() => {
       comboRef.current = 1;
       setCombo(1);
       setShowCombo(false);
-    }, 1600);
+    }, 1700);
   }, []);
 
   const handleFinishSession = useCallback(() => {
@@ -462,8 +500,23 @@ export const GameStage: React.FC<GameStageProps> = ({
     isTransitioningCamRef.current = true;
   };
 
-  // Click step shortcut
+  const isStepUnlocked = useCallback((stepId: SpaStepId, prog: Record<SpaStepId, number>) => {
+    if (freeRelaxModeRef.current) return true;
+    const order: SpaStepId[] = ['cleanse', 'extract', 'mask', 'glow'];
+    const idx = order.indexOf(stepId);
+    if (idx <= 0) return true;
+    return order.slice(0, idx).every((prevId) => prog[prevId] >= 100);
+  }, []);
+
+  // Click step shortcut (enforces sequential order in guided mode)
   const handleSelectStep = (stepId: SpaStepId) => {
+    if (!isStepUnlocked(stepId, stepProgressRef.current)) {
+      const order: SpaStepId[] = ['cleanse', 'extract', 'mask', 'glow'];
+      const needIdx = order.findIndex((id) => stepProgressRef.current[id] < 100);
+      const needCfg = SPA_STEPS[Math.max(0, needIdx)];
+      flashStepNotice(`Hãy hoàn thành Bước ${needCfg.index} (${needCfg.shortTitle}) trước nhé!`);
+      return;
+    }
     audioEngine.playChime('click');
     setActiveStep(stepId);
     const cfg = SPA_STEPS.find((s) => s.id === stepId);
@@ -683,16 +736,25 @@ export const GameStage: React.FC<GameStageProps> = ({
       }
 
       const now = Date.now();
-      if (!clearedNow && now - lastFxRef.current < 72) return;
+      if (!clearedNow && now - lastFxRef.current < 85) return;
+      const toolStep = TOOL_MAP[tool].step;
+      if (!freeRelaxModeRef.current && !isStepUnlocked(toolStep, stepProgressRef.current)) {
+        if (now - lastTextRef.current > 900) {
+          lastTextRef.current = now;
+          const order: SpaStepId[] = ['cleanse', 'extract', 'mask', 'glow'];
+          const needIdx = order.findIndex((id) => stepProgressRef.current[id] < 100);
+          const needCfg = SPA_STEPS[Math.max(0, needIdx)];
+          flashStepNotice(`Dụng cụ này dành cho bước sau — làm Bước ${needCfg.index} (${needCfg.shortTitle}) trước nhé!`);
+        }
+        return;
+      }
       lastFxRef.current = now;
 
       if (idleTimerRef.current !== null) window.clearTimeout(idleTimerRef.current);
 
-      const speedBonus = equippedSkinRef.current === 'fx_boost' ? 1.25 : 1.0;
-      const favBonus = tool === char.favTool ? 1.22 : 1.0;
-      const toolStep = TOOL_MAP[tool].step;
+      const favBonus = tool === char.favTool ? 1.15 : 1.0;
 
-      // Paint realistic foam / mint clay mask / mist / blush / gloss directly on face (or voxel layer)
+      // Paint realistic foam / mint clay mask / mist / blush / gloss directly on face
       rig.paintStroke(hit.uv, tool);
       if (tool === 'roller') {
         glowFactorRef.current = Math.min(1, glowFactorRef.current + 0.045);
@@ -700,38 +762,47 @@ export const GameStage: React.FC<GameStageProps> = ({
         glowFactorRef.current = Math.min(1, glowFactorRef.current + 0.068);
       }
 
-      // Advance step progress
+      // Advance step progress (zero costume/boost multiplier)
       const prevStepPct = stepProgressRef.current[toolStep];
       const nextStepPct = Math.min(
         100,
-        prevStepPct + (clearedNow ? 18 : 6.5) * speedBonus
+        prevStepPct + (clearedNow ? 18 : 6.8)
       );
       if (prevStepPct < 100 && nextStepPct >= 100) {
         audioEngine.playChime('step');
-        // Auto-suggest next incomplete step
         const order: SpaStepId[] = ['cleanse', 'extract', 'mask', 'glow'];
+        const updatedProg = { ...stepProgressRef.current, [toolStep]: nextStepPct };
         const nextIncomplete = order.find(
-          (id) => id !== toolStep && stepProgressRef.current[id] < 100
+          (id) => id !== toolStep && updatedProg[id] < 100
         );
         if (nextIncomplete) {
           setActiveStep(nextIncomplete);
+          const nextCfg = SPA_STEPS.find((s) => s.id === nextIncomplete);
+          if (nextCfg) setActiveTool(nextCfg.recommendedTools[0]);
         }
       }
       stepProgressRef.current = {
         ...stepProgressRef.current,
         [toolStep]: nextStepPct,
       };
-      setStepProgress({ ...stepProgressRef.current });
 
-      // Overall relaxation progress
-      const deltaRelax = (clearedNow ? 3.5 : 1.35) * speedBonus * favBonus;
-      relaxRef.current = Math.min(100, relaxRef.current + deltaRelax);
-      scoreRef.current += Math.round((clearedNow ? 22 : 12) * comboRef.current * speedBonus * favBonus);
+      if (!freeRelaxModeRef.current) {
+        const deltaRelax = (clearedNow ? 3.5 : 1.4) * favBonus;
+        relaxRef.current = Math.min(100, relaxRef.current + deltaRelax);
+        scoreRef.current += Math.round((clearedNow ? 22 : 12) * comboRef.current * favBonus);
+        onTouchIncrement();
+        bumpCombo(hit.point, now);
+      }
 
-      setRelax(relaxRef.current);
-      setSessionScore(scoreRef.current);
-      onTouchIncrement();
-      bumpCombo();
+      // Throttle React HUD updates to ~12fps (85ms)
+      if (now - lastHudSyncRef.current >= 85 || relaxRef.current >= 100 || clearedNow) {
+        lastHudSyncRef.current = now;
+        setStepProgress({ ...stepProgressRef.current });
+        if (!freeRelaxModeRef.current) {
+          setRelax(relaxRef.current);
+          setSessionScore(scoreRef.current);
+        }
+      }
       pulseWaves();
 
       if (!clearedNow) {
@@ -739,17 +810,17 @@ export const GameStage: React.FC<GameStageProps> = ({
         audioEngine.playTool(tool);
       }
 
-      // Mood reaction
+      // Wholesome calm mood reactions
       if (tool === 'tweezer') {
-        triggerMood('tickle', clearedNow ? '😆 Sạch mụn rồi!' : '😆 Hơi nhột nha~');
+        triggerMood('tickle', clearedNow ? '😆 Sạch dịu nhẹ rồi!' : '😆 Nhẹ tay thật êm~');
       } else if (tool === 'mist') {
-        triggerMood('surprised', '😮 Ôi mát bất ngờ!');
+        triggerMood('surprised', '😮 Ôi mát dịu quá!');
       } else if (tool === 'roller') {
-        triggerMood('sleepy', '😴 Dễ chịu buồn ngủ quá~');
+        triggerMood('sleepy', '🌿 Dễ chịu và thư thái quá~');
       } else if (tool === char.favTool && comboRef.current >= 2) {
-        triggerMood('love', '😍 Đúng sở thích, thích mê!');
+        triggerMood('love', '💛 Đúng dụng cụ yêu thích rồi!');
       } else if (tool === 'gloss') {
-        triggerMood('love', '😍 Môi căng bóng xinh quá!');
+        triggerMood('love', '✨ Nhẹ nhàng, thư giãn lắm!');
       } else {
         triggerMood('happy', '😊 Dễ chịu quá đi~');
       }
@@ -760,7 +831,7 @@ export const GameStage: React.FC<GameStageProps> = ({
         spawnWhisper(clientX, clientY, clearedNow ? 'sạch rồi!' : words[Math.floor(Math.random() * words.length)]);
       }
 
-      if (relaxRef.current >= 100) {
+      if (!freeRelaxModeRef.current && relaxRef.current >= 100) {
         handleFinishSession();
       }
     };
@@ -1062,7 +1133,7 @@ export const GameStage: React.FC<GameStageProps> = ({
           </span>
         </div>
 
-        {/* Center Relaxation Meter */}
+        {/* Center Relaxation Meter / Free Relax Mode Badge */}
         <div
           className={`pointer-events-auto w-full sm:w-[320px] rounded-2xl border px-3.5 py-1.5 shadow-sm order-3 sm:order-2 ${
             isDarkTheme
@@ -1070,26 +1141,37 @@ export const GameStage: React.FC<GameStageProps> = ({
               : 'bg-white/94 border-purple-100 text-violet-950'
           }`}
         >
-          <div className="flex items-center justify-between text-[11px] font-bold mb-1 tabular-nums">
-            <span>
-              Thư giãn {pct}% · Sạch da {spotsCleared}/8
-            </span>
-            <span className={isDarkTheme ? 'text-amber-300' : 'text-pink-700'}>
-              +{sessionScore.toLocaleString('vi-VN')}
-              {showCombo && combo > 1 ? ` (x${combo})` : ''}
-            </span>
-          </div>
-          <div className="h-2.5 w-full overflow-hidden rounded-full bg-purple-200/60">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-pink-400 to-amber-300 transition-[width] duration-150 ease-out"
-              style={{ width: `${pct}%` }}
-            />
-          </div>
+          {freeRelaxMode ? (
+            <div className="flex items-center justify-between text-[11px] font-bold py-0.5">
+              <span className="inline-flex items-center gap-1 text-emerald-700">
+                <Feather className="h-3.5 w-3.5" />
+                Thư giãn tự do · Không điểm / Không giờ
+              </span>
+            </div>
+          ) : (
+            <>
+              <div className="flex items-center justify-between text-[11px] font-bold mb-1 tabular-nums">
+                <span>
+                  Thư giãn {pct}% · Sạch da {spotsCleared}/8
+                </span>
+                <span className={isDarkTheme ? 'text-amber-300' : 'text-pink-700'}>
+                  +{sessionScore.toLocaleString('vi-VN')}
+                  {showCombo && combo > 1 ? ` (nhịp x${combo})` : ''}
+                </span>
+              </div>
+              <div className="h-2.5 w-full overflow-hidden rounded-full bg-purple-200/60">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-pink-400 to-amber-300 transition-[width] duration-150 ease-out"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+            </>
+          )}
         </div>
 
         {/* Right Controls */}
         <div
-          className={`pointer-events-auto order-2 sm:order-3 flex items-center gap-1.5 rounded-full border px-2 py-1 shadow-sm ${
+          className={`pointer-events-auto order-2 sm:order-3 flex flex-wrap items-center gap-1 rounded-full border px-2 py-1 shadow-sm ${
             isDarkTheme
               ? 'bg-[#2a1f42]/92 border-violet-400/40 text-violet-100'
               : 'bg-white/94 border-purple-100 text-violet-950'
@@ -1106,9 +1188,43 @@ export const GameStage: React.FC<GameStageProps> = ({
           </div>
           <button
             type="button"
+            onClick={() => setFreeRelaxMode((v) => !v)}
+            title="Chuyển chế độ thư giãn không điểm"
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap min-h-[32px] ${
+              freeRelaxMode
+                ? 'bg-emerald-500 text-white'
+                : isDarkTheme
+                  ? 'bg-violet-900/70 text-violet-100 hover:bg-violet-800'
+                  : 'bg-purple-50 text-violet-900 hover:bg-purple-100'
+            }`}
+          >
+            <Feather className="h-3.5 w-3.5" />
+            Tự do
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const next = !isAudioMuted;
+              audioEngine.setMuted(next);
+              setIsAudioMuted(next);
+            }}
+            aria-label={isAudioMuted ? 'Bật âm thanh' : 'Tắt âm thanh'}
+            title={isAudioMuted ? 'Bật âm thanh' : 'Tắt âm thanh'}
+            className={`inline-flex items-center justify-center rounded-full px-2 py-1 text-[11px] font-bold transition-colors cursor-pointer min-h-[32px] ${
+              isAudioMuted
+                ? 'bg-rose-100 text-rose-700'
+                : isDarkTheme
+                  ? 'bg-violet-900/70 text-violet-100 hover:bg-violet-800'
+                  : 'bg-purple-50 text-violet-900 hover:bg-purple-100'
+            }`}
+          >
+            {isAudioMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+          </button>
+          <button
+            type="button"
             onClick={onToggleRain}
             title="Bật/tắt tiếng mưa nền"
-            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap min-h-[32px] ${
               isRainOn
                 ? 'bg-sky-500 text-white'
                 : isDarkTheme
@@ -1123,7 +1239,7 @@ export const GameStage: React.FC<GameStageProps> = ({
             type="button"
             onClick={onTogglePad}
             title="Bật/tắt chuông thiền Spa"
-            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap min-h-[32px] ${
               isPadOn
                 ? 'bg-emerald-500 text-white'
                 : isDarkTheme
@@ -1137,7 +1253,7 @@ export const GameStage: React.FC<GameStageProps> = ({
           <button
             type="button"
             onClick={() => onNavigate('chars')}
-            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap min-h-[32px] ${
               isDarkTheme
                 ? 'bg-violet-900/70 text-violet-100 hover:bg-violet-800'
                 : 'bg-purple-50 text-violet-900 hover:bg-purple-100'
@@ -1148,6 +1264,14 @@ export const GameStage: React.FC<GameStageProps> = ({
           </button>
         </div>
       </div>
+
+      {stepHintNotice && (
+        <div className="pointer-events-none absolute top-24 inset-x-0 z-30 flex justify-center px-3">
+          <div className="rounded-full bg-amber-50 border border-amber-300 px-4 py-1.5 text-xs font-bold text-amber-950 shadow-md">
+            {stepHintNotice}
+          </div>
+        </div>
+      )}
 
       {/* Collapsible Unified Bottom Control Dock */}
       <div className="pointer-events-none absolute bottom-3 inset-x-0 z-30 flex flex-col items-center px-3">
@@ -1189,24 +1313,34 @@ export const GameStage: React.FC<GameStageProps> = ({
                   const pctStep = Math.round(stepProgress[step.id]);
                   const active = activeStep === step.id;
                   const done = pctStep >= 100;
+                  const unlocked = freeRelaxMode || isStepUnlocked(step.id, stepProgress);
                   return (
                     <button
                       key={step.id}
                       type="button"
                       onClick={() => handleSelectStep(step.id)}
-                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold whitespace-nowrap shrink-0 transition-all cursor-pointer border ${
-                        active
-                          ? 'bg-pink-500 border-pink-500 text-white shadow-sm'
-                          : done
-                            ? isDarkTheme
-                              ? 'bg-emerald-900/60 border-emerald-500/60 text-emerald-200'
-                              : 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                            : isDarkTheme
-                              ? 'bg-violet-900/50 border-violet-500/30 text-violet-200 hover:bg-violet-800/60'
-                              : 'bg-purple-50 border-purple-100 text-violet-900 hover:bg-purple-100'
+                      aria-disabled={!unlocked}
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold whitespace-nowrap shrink-0 transition-all border ${
+                        !unlocked
+                          ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                          : active
+                            ? 'bg-pink-500 border-pink-500 text-white shadow-sm cursor-pointer'
+                            : done
+                              ? isDarkTheme
+                                ? 'bg-emerald-900/60 border-emerald-500/60 text-emerald-200 cursor-pointer'
+                                : 'bg-emerald-50 border-emerald-300 text-emerald-800 cursor-pointer'
+                              : isDarkTheme
+                                ? 'bg-violet-900/50 border-violet-500/30 text-violet-200 hover:bg-violet-800/60 cursor-pointer'
+                                : 'bg-purple-50 border-purple-100 text-violet-900 hover:bg-purple-100 cursor-pointer'
                       }`}
                     >
-                      {done ? <Check className="h-3 w-3" /> : <span>{step.index}.</span>}
+                      {done ? (
+                        <Check className="h-3 w-3" />
+                      ) : !unlocked ? (
+                        <Lock className="h-3 w-3" />
+                      ) : (
+                        <span>{step.index}.</span>
+                      )}
                       <span>{step.shortTitle}</span>
                     </button>
                   );

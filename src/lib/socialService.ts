@@ -23,6 +23,7 @@ import {
   filterSafeDisplayName,
   getMarketPriceBounds,
   isTradableCosmeticItem,
+  sanitizePublicAvatarUrl,
 } from '../data/education';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { getCurrentWeekKey } from './storage';
@@ -39,7 +40,7 @@ export const SAMPLE_LEADERBOARD: LeaderboardEntry[] = [
   {
     userId: 'sample_1',
     displayName: 'Ngọc Lan (MẪU)',
-    avatarUrl: '/src/assets/images/anime_magic_portrait_1798389485462.jpg',
+    avatarUrl: '/src/assets/images/anime_magic_portrait_1798389485462.webp',
     level: 12,
     totalTingles: 18450,
     wins: 14,
@@ -51,7 +52,7 @@ export const SAMPLE_LEADERBOARD: LeaderboardEntry[] = [
   {
     userId: 'sample_2',
     displayName: 'Minh Thư (MẪU)',
-    avatarUrl: '/src/assets/images/pixar_mai_portrait_1798388492186.jpg',
+    avatarUrl: '/src/assets/images/pixar_mai_portrait_1798388492186.webp',
     level: 9,
     totalTingles: 12300,
     wins: 8,
@@ -63,7 +64,7 @@ export const SAMPLE_LEADERBOARD: LeaderboardEntry[] = [
   {
     userId: 'sample_3',
     displayName: 'Bảo Vy (MẪU)',
-    avatarUrl: '/src/assets/images/anime_elf_portrait_1798389485199.jpg',
+    avatarUrl: '/src/assets/images/anime_elf_portrait_1798389485199.webp',
     level: 7,
     totalTingles: 8920,
     wins: 5,
@@ -265,7 +266,7 @@ export async function syncLeaderboardEntry(
       {
         userId: uid,
         displayName: safeName.trim().slice(0, 32),
-        avatarUrl: (avatarUrl || '').slice(0, 260),
+        avatarUrl: sanitizePublicAvatarUrl(avatarUrl),
         level: Math.max(1, Math.min(999, Math.round(state.level))),
         totalTingles: Math.max(0, Math.round(state.totalTingles)),
         wins: Math.max(0, Math.round(state.wins)),

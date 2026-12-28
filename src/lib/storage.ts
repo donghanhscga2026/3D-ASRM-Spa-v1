@@ -5,6 +5,16 @@ import { normalizeViewAngle } from './characterStyles';
 const SAVE_KEY = 'asmr_spa_save_v6';
 const TX_KEY = 'asmr_spa_tx_local_v1';
 
+export function scopedSaveKey(uid?: string | null): string {
+  const clean = typeof uid === 'string' ? uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) : '';
+  return clean ? `${SAVE_KEY}_u_${clean}` : SAVE_KEY;
+}
+
+export function scopedTxKey(uid?: string | null): string {
+  const clean = typeof uid === 'string' ? uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) : '';
+  return clean ? `${TX_KEY}_u_${clean}` : TX_KEY;
+}
+
 export function getTodayKey(): string {
   const d = new Date();
   const y = d.getFullYear();
@@ -70,10 +80,11 @@ function safeFiniteInt(val: unknown, fallback: number, min = 0): number {
   return Math.max(min, Math.round(val));
 }
 
-export function loadState(): GameState {
+export function loadState(uid?: string | null): GameState {
   const base: GameState = JSON.parse(JSON.stringify(DEFAULT_STATE));
   try {
-    const raw = localStorage.getItem(SAVE_KEY);
+    const key = scopedSaveKey(uid);
+    const raw = localStorage.getItem(key);
     if (!raw) return base;
     const parsed = JSON.parse(raw) as Partial<GameState>;
     if (!parsed || typeof parsed !== 'object') return base;
@@ -147,17 +158,17 @@ export function loadState(): GameState {
   }
 }
 
-export function saveState(state: GameState): void {
+export function saveState(state: GameState, uid?: string | null): void {
   try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify(state));
+    localStorage.setItem(scopedSaveKey(uid), JSON.stringify(state));
   } catch {
     // Ignore storage quota or private mode failures
   }
 }
 
-export function loadLocalTransactions(): CoinTransaction[] {
+export function loadLocalTransactions(uid?: string | null): CoinTransaction[] {
   try {
-    const raw = localStorage.getItem(TX_KEY);
+    const raw = localStorage.getItem(scopedTxKey(uid));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -185,11 +196,14 @@ export function loadLocalTransactions(): CoinTransaction[] {
   }
 }
 
-export function appendLocalTransaction(tx: CoinTransaction): CoinTransaction[] {
-  const existing = loadLocalTransactions();
+export function appendLocalTransaction(
+  tx: CoinTransaction,
+  uid?: string | null
+): CoinTransaction[] {
+  const existing = loadLocalTransactions(uid);
   const next = [tx, ...existing].slice(0, 40);
   try {
-    localStorage.setItem(TX_KEY, JSON.stringify(next));
+    localStorage.setItem(scopedTxKey(uid), JSON.stringify(next));
   } catch {
     // Ignore storage error
   }

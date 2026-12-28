@@ -11,8 +11,10 @@ import {
   Star,
   Target,
   Shuffle,
+  ShieldCheck,
 } from 'lucide-react';
 import { CHARACTERS, SHOP_ITEM_MAP } from '../data/gameData';
+import { CHARACTER_SAFETY_CHECKLIST } from '../data/education';
 import {
   getCharacterUnlockProgress,
   getNextLockedCharacter,
@@ -127,6 +129,18 @@ export const CharsScreen: React.FC<CharsScreenProps> = ({
           <p className="mt-1.5 text-[11px] text-slate-500 max-w-2xl mx-auto">
             {CHARACTER_STYLE_META[state.characterStyle]?.desc} · Không xếp hạng hay thưởng theo ngoại hình hay độ tuổi.
           </p>
+
+          <div className="mt-2.5 mx-auto max-w-2xl rounded-2xl border border-emerald-200/80 bg-emerald-50/75 px-3.5 py-2 text-left">
+            <div className="flex items-center gap-1.5 text-[11px] font-extrabold text-emerald-900 mb-1">
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+              Cam kết an toàn chung cho cả 3 phong cách (nhân vật hư cấu 10–18 tuổi)
+            </div>
+            <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-0.5 text-[11px] text-emerald-900/90 list-disc pl-4">
+              {CHARACTER_SAFETY_CHECKLIST.map((line, i) => (
+                <li key={i}>{line}</li>
+              ))}
+            </ul>
+          </div>
 
           {/* Viewing Angle Picker + Random Variety Button */}
           <div className="mt-2.5 flex flex-wrap items-center justify-center gap-1.5">

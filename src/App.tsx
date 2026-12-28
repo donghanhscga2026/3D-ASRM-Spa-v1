@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
   EmailAuthProvider,
@@ -25,7 +25,7 @@ import {
 } from './data/characterUnlock';
 import { filterSafeDisplayName } from './data/education';
 import { audioEngine } from './lib/audioEngine';
-import { mapAuthErrorVi, MappedAuthError, UpgradeConflictNotice } from './lib/authHelpers';
+import { mapAuthErrorVi, MappedAuthError, sanitizeUserError, UpgradeConflictNotice } from './lib/authHelpers';
 import {
   ensureCloudSaveExists,
   loadCloudSave,
@@ -43,6 +43,7 @@ import {
   computeDailyRewardMutation,
   computeMultiplayerRewardMutation,
   computePiggyDepositMutation,
+  computePiggySetGoalMutation,
   computePiggyWithdrawMutation,
   computeQuestClaimMutation,
   computeSoloCompleteMutation,
@@ -79,15 +80,42 @@ import { makeIdempotentMatchTxId } from './lib/multiplayerRewards';
 import { AmbientOrbs } from './components/AmbientOrbs';
 import { TopBar } from './components/TopBar';
 import { HomeScreen } from './components/HomeScreen';
-import { RulesScreen } from './components/RulesScreen';
-import { CharsScreen } from './components/CharsScreen';
-import { ShopScreen } from './components/ShopScreen';
-import { GameStage } from './components/GameStage';
-import { AccountModal } from './components/AccountModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { LeaderboardScreen } from './components/LeaderboardScreen';
-import { MultiplayerScreen } from './components/MultiplayerScreen';
-import { MarketScreen } from './components/MarketScreen';
+
+const RulesScreen = lazy(() =>
+  import('./components/RulesScreen').then((m) => ({ default: m.RulesScreen }))
+);
+const CharsScreen = lazy(() =>
+  import('./components/CharsScreen').then((m) => ({ default: m.CharsScreen }))
+);
+const ShopScreen = lazy(() =>
+  import('./components/ShopScreen').then((m) => ({ default: m.ShopScreen }))
+);
+const GameStage = lazy(() =>
+  import('./components/GameStage').then((m) => ({ default: m.GameStage }))
+);
+const AccountModal = lazy(() =>
+  import('./components/AccountModal').then((m) => ({ default: m.AccountModal }))
+);
+const LeaderboardScreen = lazy(() =>
+  import('./components/LeaderboardScreen').then((m) => ({ default: m.LeaderboardScreen }))
+);
+const MultiplayerScreen = lazy(() =>
+  import('./components/MultiplayerScreen').then((m) => ({ default: m.MultiplayerScreen }))
+);
+const MarketScreen = lazy(() =>
+  import('./components/MarketScreen').then((m) => ({ default: m.MarketScreen }))
+);
+
+function ScreenLoadingFallback() {
+  return (
+    <div className="flex-1 flex items-center justify-center p-6 text-center">
+      <div className="rounded-3xl bg-white/90 border border-purple-100 px-6 py-4 shadow-sm text-sm font-bold text-violet-900">
+        Đang mở không gian Spa...
+      </div>
+    </div>
+  );
+}
 
 function hasMeaningfulGuestProgress(s: GameState): boolean {
   return (
@@ -155,6 +183,7 @@ export default function App() {
   const [isCloudBusy, setIsCloudBusy] = useState(false);
   const stateRef = useRef(state);
   const userRef = useRef<User | null>(null);
+  const authGenRef = useRef(0);
   const anonSignInPromiseRef = useRef<Promise<User> | null>(null);
   const isUpgradingRef = useRef(false);
   const pendingTouchesRef = useRef(0);
@@ -165,8 +194,8 @@ export default function App() {
 
   useEffect(() => {
     stateRef.current = state;
-    // Local cache only — NEVER blindly pushed back over the cloud save!
-    saveState(state);
+    // UID-scoped local cache only — isolates accounts on shared devices!
+    saveState(state, userRef.current?.uid || null);
   }, [state]);
 
   useEffect(() => {
@@ -192,11 +221,10 @@ export default function App() {
         const list = await fetchCloudTransactions(targetUid);
         setTransactions(list);
       } else {
-        setTransactions(loadLocalTransactions());
+        setTransactions(loadLocalTransactions(null));
       }
-    } catch (err) {
-      console.warn('Could not refresh transactions:', err);
-      setTransactions(loadLocalTransactions());
+    } catch {
+      setTransactions(loadLocalTransactions(userRef.current?.uid || null));
     }
   }, []);
 
@@ -215,7 +243,7 @@ export default function App() {
         reason,
         createdAt: Date.now(),
       };
-      const localNext = appendLocalTransaction(tx);
+      const localNext = appendLocalTransaction(tx, userRef.current?.uid || null);
       setTransactions(localNext);
     },
     []
@@ -257,6 +285,7 @@ export default function App() {
     };
 
     const unsubscribe = onIdTokenChanged(auth, async (nextUser) => {
+      const gen = ++authGenRef.current;
       detachListeners();
       setUser(nextUser);
       setAuthTick((n) => n + 1);
@@ -265,7 +294,10 @@ export default function App() {
       pendingTouchesRef.current = 0;
 
       if (!nextUser) {
-        setTransactions(loadLocalTransactions());
+        const guestSave = loadState(null);
+        stateRef.current = guestSave;
+        setState(guestSave);
+        setTransactions(loadLocalTransactions(null));
         return;
       }
 
@@ -275,15 +307,17 @@ export default function App() {
         // before seeding a brand-new save document, then attach real-time listeners cleanly.
         const shouldSkipSeed = isUpgradingRef.current;
 
+        const scopedLocal = loadState(nextUser.uid);
         const localPreferredName =
-          stateRef.current.displayName && stateRef.current.displayName !== 'Khách Spa'
-            ? stateRef.current.displayName.trim().slice(0, 32)
+          scopedLocal.displayName && scopedLocal.displayName !== 'Khách Spa'
+            ? scopedLocal.displayName.trim().slice(0, 32)
             : '';
         const seedName = localPreferredName || nextUser.displayName || 'Bạn Nhỏ Spa';
 
         if (!shouldSkipSeed) {
-          const seedState: GameState = { ...stateRef.current, displayName: seedName };
+          const seedState: GameState = { ...scopedLocal, displayName: seedName };
           const authoritative = await ensureCloudSaveExists(nextUser.uid, seedState);
+          if (authGenRef.current !== gen) return;
           stateRef.current = authoritative;
           setState(authoritative);
           seenRemoteSaveRef.current = true;
@@ -300,7 +334,7 @@ export default function App() {
           }
 
           // Only signed-in (non-anonymous) accounts publish to the public honor board.
-          // If an anonymous guest session previously leaked a row, self-delete it automatically.
+          // Never expose Google photoURL publicly — always pass safe empty avatar string!
           if (!isOfficialFirebaseUser(nextUser)) {
             void deleteGuestLeaderboardEntry(nextUser.uid);
           } else {
@@ -308,26 +342,30 @@ export default function App() {
               nextUser.uid,
               authoritative,
               (!isDefaultAuthName ? authName : betterName) || 'Bạn Nhỏ Spa',
-              nextUser.photoURL || ''
+              ''
             );
           }
         }
 
+        if (authGenRef.current !== gen) return;
         // Attach real-time listeners so multiple tabs/devices stay immediately synchronized
         saveUnsubRef.current = subscribeCloudSave(nextUser.uid, (remote) => {
-          if (!remote) return;
+          if (!remote || authGenRef.current !== gen) return;
           stateRef.current = remote;
           setState(remote);
           seenRemoteSaveRef.current = true;
         });
 
         txUnsubRef.current = subscribeCloudTransactions(nextUser.uid, (list) => {
+          if (authGenRef.current !== gen) return;
           setTransactions(list);
         });
       } catch {
-        // Error logged by handleFirestoreError; local cache remains readable
+        // Error handled safely; local UID-scoped cache remains readable
       } finally {
-        setIsCloudBusy(false);
+        if (authGenRef.current === gen) {
+          setIsCloudBusy(false);
+        }
       }
     });
 
@@ -477,7 +515,7 @@ export default function App() {
         targetUser.uid,
         save,
         nameOverride || save.displayName || targetUser.displayName || 'Bạn Nhỏ Spa',
-        targetUser.photoURL || ''
+        ''
       );
     },
     []
@@ -810,7 +848,7 @@ export default function App() {
     if (cleanName !== stateRef.current.displayName) {
       setState((prev) => ({ ...prev, displayName: cleanName }));
       stateRef.current = { ...stateRef.current, displayName: cleanName };
-      saveState(stateRef.current);
+      saveState(stateRef.current, userRef.current?.uid || null);
     }
 
     // Reuse existing authenticated session (Google, Email, OR persisted Anonymous uid!)
@@ -853,7 +891,7 @@ export default function App() {
     return {
       uid: activeUser.uid,
       displayName: cleanName,
-      photoUrl: activeUser.photoURL || '',
+      photoUrl: '',
     };
   }, []);
 
@@ -873,7 +911,7 @@ export default function App() {
   }, [flushTouchesDelta, showToast]);
 
   const handleSaveNow = useCallback(async () => {
-    saveState(stateRef.current);
+    saveState(stateRef.current, user?.uid || null);
     if (!user) {
       showToast('Đã lưu trên thiết bị (chế độ khách). Đăng nhập để đồng bộ đám mây!');
       return;
@@ -891,7 +929,7 @@ export default function App() {
             user.uid,
             latest,
             latest.displayName || user.displayName || 'Bạn Nhỏ Spa',
-            user.photoURL || ''
+            ''
           );
         }
       }
@@ -920,7 +958,7 @@ export default function App() {
             user.uid,
             { ...stateRef.current, displayName: clean },
             clean,
-            user.photoURL || ''
+            ''
           );
         }
       }
@@ -1155,7 +1193,7 @@ export default function App() {
           audioEngine.playChime('click');
           showToast(`Đã rút ${m.meta?.coinsDelta ?? amount} Coin từ Ống heo về ví (không phí)!`);
         } catch (err) {
-          showToast(err instanceof Error ? err.message : 'Chưa rút Coin từ Ống heo được.');
+          showToast(sanitizeUserError(err, 'Chưa rút Coin từ Ống heo được.'));
         }
         return;
       }
@@ -1171,10 +1209,48 @@ export default function App() {
         audioEngine.playChime('click');
         showToast(`Đã rút ${result.meta?.coinsDelta ?? amount} Coin từ Ống heo về ví (không phí)!`);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Chưa rút Coin từ Ống heo được.');
+        showToast(sanitizeUserError(err, 'Chưa rút Coin từ Ống heo được.'));
       }
     },
     [recordLocalOnlyTx, showToast]
+  );
+
+  const handlePiggySetGoal = useCallback(
+    async (goalCoins: number, goalLabel: string, planNote: string) => {
+      const todayKey = getTodayKey();
+      const activeUser = userRef.current;
+
+      if (!activeUser) {
+        const m = computePiggySetGoalMutation(
+          stateRef.current,
+          goalCoins,
+          goalLabel,
+          planNote,
+          todayKey
+        );
+        stateRef.current = m.state;
+        setState(m.state);
+        audioEngine.playChime('click');
+        showToast(`Đã lưu mục tiêu tiết kiệm: ${goalCoins} Coin!`);
+        return;
+      }
+
+      try {
+        const { result } = await runSaveMutation(
+          activeUser.uid,
+          stateRef.current,
+          (server) =>
+            computePiggySetGoalMutation(server, goalCoins, goalLabel, planNote, todayKey)
+        );
+        stateRef.current = result.state;
+        setState(result.state);
+        audioEngine.playChime('click');
+        showToast(`Đã lưu mục tiêu tiết kiệm: ${goalCoins} Coin!`);
+      } catch (err) {
+        showToast(sanitizeUserError(err, 'Chưa lưu được mục tiêu tiết kiệm.'));
+      }
+    },
+    [showToast]
   );
 
   const handleSelectChar = useCallback(
@@ -1453,7 +1529,7 @@ export default function App() {
                 activeUser.uid,
                 result.state,
                 result.state.displayName || activeUser.displayName || 'Bạn Nhỏ Spa',
-                activeUser.photoURL || ''
+                ''
               );
             }
           })
@@ -1639,7 +1715,7 @@ export default function App() {
             activeUser.uid,
             result.state,
             result.state.displayName || activeUser.displayName || 'Bạn Nhỏ Spa',
-            activeUser.photoURL || ''
+            ''
           );
         }
         return {
@@ -1744,6 +1820,7 @@ export default function App() {
           variant="panel"
           onClose={screen !== 'home' ? () => setScreen('home') : undefined}
         >
+        <Suspense fallback={<ScreenLoadingFallback />}>
         {screen === 'home' && (
           <HomeScreen
             state={state}
@@ -1763,6 +1840,9 @@ export default function App() {
             onClaimDailyMission={(id) => void handleClaimDailyMission(id)}
             onPiggyDeposit={(amount) => void handlePiggyDeposit(amount)}
             onPiggyWithdraw={(amount) => void handlePiggyWithdraw(amount)}
+            onPiggySetGoal={(goalCoins, goalLabel, planNote) =>
+              void handlePiggySetGoal(goalCoins, goalLabel, planNote)
+            }
           />
         )}
 
@@ -1821,7 +1901,7 @@ export default function App() {
             state={state}
             userUid={user?.uid || null}
             userDisplayName={displayNameForUI || state.displayName || 'Khách Spa'}
-            userPhotoUrl={user?.photoURL || null}
+            userPhotoUrl={null}
             isPermanentAccount={isPermanentAccount}
             isAnonymous={isGuestSession}
             showSignInInvite={canShowSignInInvite}
@@ -1860,44 +1940,49 @@ export default function App() {
             onNavigate={handleNavigate}
           />
         )}
+        </Suspense>
         </ErrorBoundary>
 
-        <ErrorBoundary
-          scopeName="Hồ sơ & Đăng nhập"
-          variant="modal"
-          onClose={() => setAccountOpen(false)}
-        >
-        <AccountModal
-          open={accountOpen}
-          initialAuthMode={initialAuthMode}
-          onClose={() => setAccountOpen(false)}
-          state={state}
-          userUid={user?.uid || null}
-          userEmail={user?.email || null}
-          userDisplayName={displayNameForUI}
-          userPhotoUrl={user?.photoURL || null}
-          isAnonymous={isGuestSession}
-          emailVerified={emailVerifiedFlag}
-          hasPasswordProvider={hasPasswordProvider}
-          isCloudBusy={isCloudBusy}
-          transactions={transactions}
-          authError={authError}
-          authNotice={authNotice}
-          conflictNotice={conflictNotice}
-          onDismissConflict={() => setConflictNotice(null)}
-          onGoogleSignIn={() => void handleGoogleSignIn()}
-          onEmailSignIn={handleEmailSignIn}
-          onEmailRegister={handleEmailRegister}
-          onSendPasswordReset={handleSendPasswordReset}
-          onResendVerification={handleResendVerification}
-          onRefreshVerification={handleRefreshVerification}
-          onChangePassword={handleChangePassword}
-          onSignOut={() => void handleSignOut()}
-          onSaveNow={() => void handleSaveNow()}
-          onUpdateDisplayName={handleUpdateDisplayName}
-          onRefreshTransactions={() => void refreshTransactions()}
-        />
-        </ErrorBoundary>
+        {accountOpen && (
+          <ErrorBoundary
+            scopeName="Hồ sơ & Đăng nhập"
+            variant="modal"
+            onClose={() => setAccountOpen(false)}
+          >
+          <Suspense fallback={null}>
+          <AccountModal
+            open={accountOpen}
+            initialAuthMode={initialAuthMode}
+            onClose={() => setAccountOpen(false)}
+            state={state}
+            userUid={user?.uid || null}
+            userEmail={user?.email || null}
+            userDisplayName={displayNameForUI}
+            userPhotoUrl={user?.photoURL || null}
+            isAnonymous={isGuestSession}
+            emailVerified={emailVerifiedFlag}
+            hasPasswordProvider={hasPasswordProvider}
+            isCloudBusy={isCloudBusy}
+            transactions={transactions}
+            authError={authError}
+            authNotice={authNotice}
+            conflictNotice={conflictNotice}
+            onDismissConflict={() => setConflictNotice(null)}
+            onGoogleSignIn={() => void handleGoogleSignIn()}
+            onEmailSignIn={handleEmailSignIn}
+            onEmailRegister={handleEmailRegister}
+            onSendPasswordReset={handleSendPasswordReset}
+            onResendVerification={handleResendVerification}
+            onRefreshVerification={handleRefreshVerification}
+            onChangePassword={handleChangePassword}
+            onSignOut={() => void handleSignOut()}
+            onSaveNow={() => void handleSaveNow()}
+            onUpdateDisplayName={handleUpdateDisplayName}
+            onRefreshTransactions={() => void refreshTransactions()}
+          />
+          </Suspense>
+          </ErrorBoundary>
+        )}
       </div>
     </div>
   );

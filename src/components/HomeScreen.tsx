@@ -28,6 +28,7 @@ import {
   getLocalTodayKey,
   normalizeDailyLearning,
   PIGGY_STEP_AMOUNT,
+  PIGGY_WAIT_HOURS,
 } from '../lib/dailyLearning';
 import { CharacterData, DailyMissionId, GameState, QuestDef, ScreenId } from '../types/game';
 import { CharacterAvatar } from './CharacterAvatar';
@@ -51,6 +52,7 @@ interface HomeScreenProps {
   onClaimDailyMission: (id: DailyMissionId) => void;
   onPiggyDeposit: (amount: number) => void;
   onPiggyWithdraw: (amount: number) => void;
+  onPiggySetGoal?: (goalCoins: number, goalLabel: string, planNote: string) => void;
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
@@ -71,9 +73,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onClaimDailyMission,
   onPiggyDeposit,
   onPiggyWithdraw,
+  onPiggySetGoal,
 }) => {
   const [lessonOpen, setLessonOpen] = useState(false);
   const [starterOpen, setStarterOpen] = useState(false);
+  const [piggyGoalOpen, setPiggyGoalOpen] = useState(false);
+  const [goalDraftCoins, setGoalDraftCoins] = useState(
+    String(state.dailyLearning?.piggyGoalCoins || 200)
+  );
+  const [goalDraftLabel, setGoalDraftLabel] = useState(
+    state.dailyLearning?.piggyGoalLabel || 'Mục tiêu tiết kiệm đầu tiên'
+  );
+  const [goalDraftNote, setGoalDraftNote] = useState(
+    state.dailyLearning?.piggyPlanNote || ''
+  );
 
   const todayKey = useMemo(() => getLocalTodayKey(), []);
   const todayTheme = useMemo(() => getTodayTheme(todayKey), [todayKey]);
@@ -101,10 +114,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const nextLocked = getNextLockedCharacter(CHARACTERS, state);
 
   return (
-    <section className="animate-screen-reveal relative z-10 flex-1 w-full max-w-full min-w-0 overflow-y-auto overflow-x-clip px-3.5 py-4 md:px-8 md:py-5 flex items-start lg:items-center justify-center">
-      <div className="grid w-full max-w-[1080px] min-w-0 grid-cols-1 lg:grid-cols-[1.08fr_0.92fr] gap-4 lg:gap-6 items-stretch">
+    <section className="animate-screen-reveal relative z-10 flex-1 w-full max-w-full min-w-0 overflow-y-auto overflow-x-clip px-3 py-3.5 md:px-7 md:py-4 flex items-start lg:items-center justify-center">
+      <div className="grid w-full max-w-[1080px] min-w-0 grid-cols-1 lg:grid-cols-[1.08fr_0.92fr] gap-3.5 lg:gap-5 items-stretch">
         {/* Hero */}
-        <div className="flex flex-col justify-between min-w-0 rounded-3xl bg-white/90 backdrop-blur-md border border-white p-5 md:p-7 shadow-[0_14px_40px_rgba(76,29,149,0.12)]">
+        <div className="flex flex-col justify-between min-w-0 rounded-3xl bg-white/90 backdrop-blur-md border border-white p-4 md:p-6 shadow-[0_14px_40px_rgba(76,29,149,0.12)]">
           <div>
             <p className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-bold text-emerald-800 mb-3">
               <HeartHandshake className="h-3.5 w-3.5" />
@@ -465,33 +478,133 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       </div>
                     )}
 
-                    {/* Mini Piggy Bank controls for Mission (c) */}
-                    {m.id === 'save' && (
-                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50/80 border border-amber-200/80 px-2.5 py-1.5 text-[10px] font-bold text-amber-900">
-                        <span className="inline-flex items-center gap-1 tabular-nums">
-                          <PiggyBank className="h-3.5 w-3.5 text-amber-600" />
-                          Ống heo: {dailyLearning.piggyCoins.toLocaleString('vi-VN')} Coin (nội bộ)
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={state.coins < PIGGY_STEP_AMOUNT}
-                            onClick={() => onPiggyDeposit(PIGGY_STEP_AMOUNT)}
-                            className="rounded-full bg-white border border-amber-300 px-2 py-0.5 text-[10px] font-bold text-amber-900 hover:bg-amber-100 cursor-pointer disabled:opacity-50"
-                          >
-                            +{PIGGY_STEP_AMOUNT}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={dailyLearning.piggyCoins <= 0}
-                            onClick={() => onPiggyWithdraw(PIGGY_STEP_AMOUNT)}
-                            className="rounded-full bg-white border border-slate-300 px-2 py-0.5 text-[10px] font-bold text-slate-700 hover:bg-slate-100 cursor-pointer disabled:opacity-50"
-                          >
-                            Rút {Math.min(PIGGY_STEP_AMOUNT, dailyLearning.piggyCoins || PIGGY_STEP_AMOUNT)}
-                          </button>
+                    {/* Mini Piggy Bank controls for Mission (c) with Goal, Plan & Waiting Period */}
+                    {m.id === 'save' && (() => {
+                      const goalCoins = Math.max(20, dailyLearning.piggyGoalCoins || 200);
+                      const goalPct = Math.min(100, Math.round((dailyLearning.piggyCoins / goalCoins) * 100));
+                      const goalReached = dailyLearning.piggyCoins >= goalCoins;
+                      const waitUntilMs = dailyLearning.piggyWaitUntilMs || 0;
+                      const waitLeftMs = Math.max(0, waitUntilMs - Date.now());
+                      const waitHoursLeft = Math.ceil(waitLeftMs / (60 * 60 * 1000));
+                      const canWithdraw = dailyLearning.piggyCoins > 0 && (goalReached || waitLeftMs <= 0);
+                      return (
+                        <div className="mt-2 space-y-2 rounded-xl bg-amber-50/85 border border-amber-200/80 px-2.5 py-2 text-[10px] font-bold text-amber-900">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1 tabular-nums">
+                              <PiggyBank className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                              Ống heo: {dailyLearning.piggyCoins.toLocaleString('vi-VN')}/{goalCoins.toLocaleString('vi-VN')} Coin
+                            </span>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={state.coins < PIGGY_STEP_AMOUNT}
+                                onClick={() => onPiggyDeposit(PIGGY_STEP_AMOUNT)}
+                                className="rounded-full bg-white border border-amber-300 px-2.5 py-1 text-[10px] font-bold text-amber-900 hover:bg-amber-100 cursor-pointer disabled:opacity-50"
+                              >
+                                +{PIGGY_STEP_AMOUNT}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!canWithdraw}
+                                title={
+                                  canWithdraw
+                                    ? 'Rút Coin từ Ống heo'
+                                    : `Đang giữ thói quen chờ ${PIGGY_WAIT_HOURS}h (còn ~${waitHoursLeft}h) hoặc đạt mục tiêu`
+                                }
+                                onClick={() => onPiggyWithdraw(PIGGY_STEP_AMOUNT)}
+                                className="rounded-full bg-white border border-slate-300 px-2.5 py-1 text-[10px] font-bold text-slate-700 hover:bg-slate-100 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                              >
+                                {canWithdraw
+                                  ? `Rút ${Math.min(PIGGY_STEP_AMOUNT, dailyLearning.piggyCoins)}`
+                                  : waitHoursLeft > 0
+                                    ? `Chờ ${waitHoursLeft}h`
+                                    : 'Rút'}
+                              </button>
+                              {onPiggySetGoal && (
+                                <button
+                                  type="button"
+                                  onClick={() => setPiggyGoalOpen((v) => !v)}
+                                  className="rounded-full bg-white border border-amber-300 px-2 py-1 text-[10px] font-bold text-amber-800 hover:bg-amber-100 cursor-pointer"
+                                >
+                                  {piggyGoalOpen ? 'Đóng' : 'Mục tiêu'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white border border-amber-200">
+                            <div
+                              className={`h-full rounded-full transition-all ${goalReached ? 'bg-emerald-500' : 'bg-amber-400'}`}
+                              style={{ width: `${goalPct}%` }}
+                            />
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] font-medium text-amber-800">
+                            <span className="truncate">
+                              {dailyLearning.piggyGoalLabel || 'Mục tiêu tiết kiệm đầu tiên'}
+                              {dailyLearning.piggyPlanNote ? ` · ${dailyLearning.piggyPlanNote}` : ''}
+                            </span>
+                            <span className="shrink-0 tabular-nums">
+                              {goalReached ? 'Đạt mục tiêu!' : `Còn thiếu ${(goalCoins - dailyLearning.piggyCoins).toLocaleString('vi-VN')}`}
+                            </span>
+                          </div>
+
+                          <div className="text-[10px] font-normal text-amber-900/80">
+                            Lưu ý: Mua sắm ở Cửa hàng không tính là tiết kiệm. Rút sớm có thời gian chờ {PIGGY_WAIT_HOURS}h để luyện tính kiên nhẫn.
+                          </div>
+
+                          {piggyGoalOpen && onPiggySetGoal && (
+                            <div className="pt-1.5 border-t border-amber-200/80 space-y-1.5">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                <input
+                                  type="number"
+                                  min={20}
+                                  max={5000}
+                                  value={goalDraftCoins}
+                                  onChange={(e) => setGoalDraftCoins(e.target.value)}
+                                  placeholder="Số Coin mục tiêu"
+                                  aria-label="Số Coin mục tiêu"
+                                  className="rounded-lg border border-amber-300 bg-white px-2 py-1 text-[11px] font-bold text-amber-950"
+                                />
+                                <input
+                                  type="text"
+                                  maxLength={40}
+                                  value={goalDraftLabel}
+                                  onChange={(e) => setGoalDraftLabel(e.target.value)}
+                                  placeholder="Tên mục tiêu (vd: Nơ hoa)"
+                                  aria-label="Tên mục tiêu"
+                                  className="rounded-lg border border-amber-300 bg-white px-2 py-1 text-[11px] text-slate-800"
+                                />
+                              </div>
+                              <input
+                                type="text"
+                                maxLength={60}
+                                value={goalDraftNote}
+                                onChange={(e) => setGoalDraftNote(e.target.value)}
+                                placeholder="Kế hoạch nhỏ (vd: Mỗi ngày bỏ 20 Coin)"
+                                aria-label="Kế hoạch tiết kiệm"
+                                className="w-full rounded-lg border border-amber-300 bg-white px-2 py-1 text-[11px] text-slate-800"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const num = Math.max(20, Math.min(5000, Math.round(Number(goalDraftCoins) || 200)));
+                                  onPiggySetGoal(
+                                    num,
+                                    goalDraftLabel.trim() || 'Mục tiêu tiết kiệm',
+                                    goalDraftNote.trim()
+                                  );
+                                  setPiggyGoalOpen(false);
+                                }}
+                                className="rounded-full bg-amber-500 px-3 py-1 text-[10px] font-bold text-amber-950 cursor-pointer"
+                              >
+                                Lưu mục tiêu
+                              </button>
+                            </div>
+                          )}
                         </div>
-                      </div>
-                    )}
+                      );
+                    })()}
                   </div>
                 );
               })}

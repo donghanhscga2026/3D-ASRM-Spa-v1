@@ -1,6 +1,7 @@
 import React from 'react';
-import { ArrowLeft, ArrowRight, History } from 'lucide-react';
+import { ArrowLeft, ArrowRight, History, ShieldCheck } from 'lucide-react';
 import { RULES_LIST } from '../data/gameData';
+import { CHARACTER_SAFETY_CHECKLIST } from '../data/education';
 import { BUILD_CHANGELOG, BUILD_LABEL } from '../lib/buildInfo';
 import { ScreenId } from '../types/game';
 
@@ -39,6 +40,19 @@ export const RulesScreen: React.FC<RulesScreenProps> = ({ onNavigate }) => {
               </div>
             </div>
           ))}
+        </div>
+
+        {/* Character & Community Safety Checklist */}
+        <div className="mb-5 rounded-3xl bg-emerald-50/85 border border-emerald-200 p-4 md:p-5 shadow-sm">
+          <h3 className="text-sm md:text-base font-extrabold text-emerald-950 flex items-center gap-1.5 mb-2">
+            <ShieldCheck className="h-4 w-4 text-emerald-600" />
+            Tiêu chuẩn an toàn hình ảnh &amp; cộng đồng (áp dụng cho cả 3 phong cách)
+          </h3>
+          <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-1 text-xs text-emerald-950/90 list-disc pl-4 leading-relaxed">
+            {CHARACTER_SAFETY_CHECKLIST.map((line, i) => (
+              <li key={i}>{line}</li>
+            ))}
+          </ul>
         </div>
 
         {/* In-game kid-friendly Changelog */}

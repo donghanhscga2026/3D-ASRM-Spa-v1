@@ -12,23 +12,30 @@ interface CharacterAvatarProps {
   character: CharacterData;
   style?: CharacterStyle;
   angle?: CharacterViewAngle;
+  size?: 'thumb' | 'full';
 }
 
 export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
   character,
   style = 'realistic',
   angle = 'front',
+  size = 'thumb',
 }) => {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const safeStyle = normalizeCharacterStyle(style);
   const safeAngle = normalizeViewAngle(angle);
 
-  const targetUrl =
+  const fullUrl =
     safeStyle === 'anime2d'
       ? character.animePortraitUrl
       : safeStyle === 'pixar3d'
         ? character.pixarPortraitUrl
         : character.portraitUrl;
+
+  const targetUrl =
+    size === 'thumb' && fullUrl.startsWith('/src/assets/images/') && !fullUrl.includes('/thumbs/')
+      ? fullUrl.replace('/src/assets/images/', '/src/assets/images/thumbs/')
+      : fullUrl;
 
   const targetFilter =
     safeStyle === 'anime2d'
@@ -59,6 +66,8 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
       <img
         src={targetUrl}
         alt={altText}
+        loading="lazy"
+        decoding="async"
         referrerPolicy="no-referrer"
         onError={() => setFailedUrl(targetUrl)}
         className={imgClass}

@@ -204,6 +204,10 @@ export interface DailyLearningState {
   claimed: Record<DailyMissionId, boolean>;
   piggyCoins: number;
   piggyDepositedToday: number;
+  piggyGoalCoins?: number;
+  piggyGoalLabel?: string;
+  piggyPlanNote?: string;
+  piggyWaitUntilMs?: number;
   completedDates: string[];
   streakCount: number;
   graceUsedDate: string | null;
@@ -323,6 +327,7 @@ export interface FinalResultMember {
   expGained: number;
   syncedForMatch: boolean;
   flushed: boolean;
+  dnf?: boolean;
 }
 
 export interface FinalMatchResults {
@@ -351,6 +356,7 @@ export interface RoomDoc {
   closeAfterMs?: number;
   allLeftAtMs?: number;
   participantIds?: string[];
+  memberIds?: string[];
   buildVersion?: string;
   finalResults?: FinalMatchResults | null;
 }

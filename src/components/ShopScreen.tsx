@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, Coins, PiggyBank, ShoppingBag, Store, ShieldCheck } from 'lucide-react';
 import { SHOP_ITEMS } from '../data/gameData';
 import { COIN_DISCLAIMER, FINANCE_TIPS, isTradableCosmeticItem } from '../data/education';
+import { useModalA11y } from '../lib/useModalA11y';
 import { GameState, ScreenId, ShopCategory, ShopItem } from '../types/game';
 
 interface ShopScreenProps {
@@ -27,6 +28,10 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<ShopCategory>('head');
   const [pendingBuyItem, setPendingBuyItem] = useState<ShopItem | null>(null);
+  const buyDialogRef = useModalA11y<HTMLDivElement>(
+    Boolean(pendingBuyItem),
+    () => setPendingBuyItem(null)
+  );
 
   const tip = useMemo(
     () => FINANCE_TIPS[(state.ownedItems.length + state.sessionsCompleted) % FINANCE_TIPS.length],
@@ -102,6 +107,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
           {visibleItems.map((item) => {
             const owned = state.ownedItems.includes(item.id);
             const eq = isEquipped(item);
+            const levelLocked = state.level < Math.max(1, item.reqLevel || 1);
             const canAfford = state.coins >= item.price;
             const cosmeticOnly = isTradableCosmeticItem(item);
             const shortage = Math.max(0, item.price - state.coins);
@@ -111,7 +117,9 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                 className={`flex flex-col justify-between gap-3 rounded-2xl p-5 text-center border-2 transition-all ${
                   eq
                     ? 'bg-gradient-to-b from-white to-emerald-50/90 border-emerald-400 shadow-[0_8px_20px_rgba(16,185,129,0.16)]'
-                    : 'bg-white/94 border-white shadow-[0_6px_18px_rgba(76,29,149,0.08)] hover:-translate-y-0.5'
+                    : levelLocked && !owned
+                      ? 'bg-slate-50/95 border-slate-200'
+                      : 'bg-white/94 border-white shadow-[0_6px_18px_rgba(76,29,149,0.08)] hover:-translate-y-0.5'
                 }`}
               >
                 <div>
@@ -120,10 +128,15 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                   </div>
                   <h3 className="text-base font-bold text-violet-950 mt-1">{item.name}</h3>
                   <p className="mt-1 text-xs leading-relaxed text-slate-600">{item.desc}</p>
+                  {levelLocked && !owned && (
+                    <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-violet-50 border border-violet-200 px-2.5 py-0.5 text-[10px] font-bold text-violet-800">
+                      Yêu cầu Cấp {item.reqLevel} (đang Cấp {state.level})
+                    </span>
+                  )}
                   {!cosmeticOnly && (
                     <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-sky-50 border border-sky-200 px-2.5 py-0.5 text-[10px] font-bold text-sky-800">
                       <ShieldCheck className="h-3 w-3 shrink-0" />
-                      Chơi đơn · Không tăng sức mạnh đấu online
+                      Thuần trang trí · Không tăng sức mạnh
                     </span>
                   )}
                 </div>
@@ -142,7 +155,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                         <div className="text-sm font-black text-amber-700">
                           {item.price.toLocaleString('vi-VN')} Coin
                         </div>
-                        {!canAfford && (
+                        {!canAfford && !levelLocked && (
                           <div className="text-[11px] font-semibold text-slate-500">
                             Tiết kiệm thêm {shortage.toLocaleString('vi-VN')} Coin nhé
                           </div>
@@ -153,15 +166,22 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                   {!owned ? (
                     <button
                       type="button"
+                      disabled={levelLocked}
                       onClick={() => setPendingBuyItem(item)}
-                      className={`w-full inline-flex items-center justify-center gap-1.5 rounded-full py-2.5 text-sm font-bold transition-all cursor-pointer ${
-                        canAfford
-                          ? 'bg-gradient-to-r from-amber-400 to-amber-500 text-amber-950 shadow-sm hover:brightness-105'
-                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      className={`w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-full py-2.5 text-sm font-bold transition-all ${
+                        levelLocked
+                          ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                          : canAfford
+                            ? 'bg-gradient-to-r from-amber-400 to-amber-500 text-amber-950 shadow-sm hover:brightness-105 cursor-pointer'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200 cursor-pointer'
                       }`}
                     >
                       <Coins className="h-4 w-4" />
-                      {canAfford ? 'Mua bằng Coin' : 'Xem giá & mục tiêu'}
+                      {levelLocked
+                        ? `Mở ở Cấp ${item.reqLevel}`
+                        : canAfford
+                          ? 'Mua bằng Coin'
+                          : 'Xem giá & mục tiêu'}
                     </button>
                   ) : eq ? (
                     <button
@@ -222,7 +242,10 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
           aria-modal="true"
           aria-label="Xác nhận mua phụ kiện"
         >
-          <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl border-2 border-purple-100 text-center space-y-4">
+          <div
+            ref={buyDialogRef}
+            className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl border-2 border-purple-100 text-center space-y-4"
+          >
             <div className="text-5xl select-none">{pendingBuyItem.icon}</div>
             <div>
               <h3 className="text-lg font-extrabold text-violet-950">
@@ -268,19 +291,22 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
               <button
                 type="button"
                 onClick={() => setPendingBuyItem(null)}
-                className="flex-1 rounded-full border-2 border-slate-200 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                className="flex-1 min-h-[42px] rounded-full border-2 border-slate-200 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
               >
                 Để sau
               </button>
               <button
                 type="button"
-                disabled={state.coins < pendingBuyItem.price}
+                disabled={
+                  state.coins < pendingBuyItem.price ||
+                  state.level < Math.max(1, pendingBuyItem.reqLevel || 1)
+                }
                 onClick={() => {
                   const id = pendingBuyItem.id;
                   setPendingBuyItem(null);
                   onBuyItem(id);
                 }}
-                className="flex-1 rounded-full bg-gradient-to-r from-amber-400 to-amber-500 py-2.5 text-xs font-bold text-amber-950 shadow-sm hover:brightness-105 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                className="flex-1 min-h-[42px] rounded-full bg-gradient-to-r from-amber-400 to-amber-500 py-2.5 text-xs font-bold text-amber-950 shadow-sm hover:brightness-105 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 Xác nhận mua
               </button>

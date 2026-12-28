@@ -25,6 +25,7 @@ import { BUILD_CHANGELOG, BUILD_LABEL } from '../lib/buildInfo';
 import { MappedAuthError, UpgradeConflictNotice } from '../lib/authHelpers';
 import { CoinTransaction, GameState } from '../types/game';
 import { expNeededFor } from '../lib/storage';
+import { useModalA11y } from '../lib/useModalA11y';
 import { ErrorBoundary } from './ErrorBoundary';
 
 function safeInt(val: unknown, fallback = 0): number {
@@ -155,6 +156,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialAuthMode]);
 
+  const modalRef = useModalA11y<HTMLDivElement>(open, onClose);
+
   if (!open) return null;
 
   const isPermanentAccount = Boolean(userUid && !isAnonymous);
@@ -249,7 +252,10 @@ export const AccountModal: React.FC<AccountModalProps> = ({
       aria-modal="true"
       aria-label="Hồ sơ & Tài khoản người chơi"
     >
-      <div className="relative flex w-full max-w-[560px] max-h-[90dvh] flex-col overflow-hidden rounded-3xl bg-white border border-purple-100 shadow-2xl">
+      <div
+        ref={modalRef}
+        className="relative flex w-full max-w-[560px] max-h-[90dvh] flex-col overflow-hidden rounded-3xl bg-white border border-purple-100 shadow-2xl"
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 bg-gradient-to-r from-pink-50 via-purple-50 to-sky-50 border-b border-purple-100">
           <div className="flex items-center gap-2.5">
@@ -271,7 +277,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Đóng"
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-slate-500 hover:bg-purple-100 hover:text-violet-900 cursor-pointer"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-slate-500 hover:bg-purple-100 hover:text-violet-900 cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>

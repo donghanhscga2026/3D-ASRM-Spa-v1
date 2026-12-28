@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { BookOpen, Download, Share2, Loader2, ShieldCheck } from 'lucide-react';
-import { DailyLesson } from '../data/education';
+import { DailyLesson, PARENT_SHARE_WARNING_TEXT } from '../data/education';
+import { sanitizeUserError } from '../lib/authHelpers';
 import {
   generateBeforeAfterCardBlob,
   shareBeforeAfterCard,
@@ -55,6 +56,7 @@ export const BeforeAfterCard: React.FC<BeforeAfterCardProps> = ({
   const [slider, setSlider] = useState(50);
   const [busyAction, setBusyAction] = useState<'download' | 'share' | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [confirmShareOpen, setConfirmShareOpen] = useState(false);
 
   const safeStyle = normalizeCharacterStyle(characterStyle);
   const safeAngle = normalizeViewAngle(viewAngle);
@@ -83,13 +85,14 @@ export const BeforeAfterCard: React.FC<BeforeAfterCardProps> = ({
       triggerBlobDownload(blob);
       setNotice('Đã tải ảnh thẻ Trước / Sau!');
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : 'Chưa tải được ảnh.');
+      setNotice(sanitizeUserError(err, 'Chưa tải được ảnh lúc này.'));
     } finally {
       setBusyAction(null);
     }
   };
 
-  const handleShare = async () => {
+  const handleShareConfirmed = async () => {
+    setConfirmShareOpen(false);
     setBusyAction('share');
     setNotice(null);
     try {
@@ -97,7 +100,7 @@ export const BeforeAfterCard: React.FC<BeforeAfterCardProps> = ({
       const res = await shareBeforeAfterCard(blob, buildInput());
       setNotice(res.message);
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : 'Chưa chia sẻ được ảnh.');
+      setNotice(sanitizeUserError(err, 'Chưa chia sẻ được ảnh lúc này.'));
     } finally {
       setBusyAction(null);
     }
@@ -220,7 +223,7 @@ export const BeforeAfterCard: React.FC<BeforeAfterCardProps> = ({
         <button
           type="button"
           disabled={busyAction !== null}
-          onClick={() => void handleShare()}
+          onClick={() => setConfirmShareOpen(true)}
           className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border border-pink-300 bg-white px-3.5 py-2 text-xs font-bold text-pink-800 hover:bg-pink-50 cursor-pointer disabled:opacity-60"
         >
           {busyAction === 'share' ? (
@@ -231,6 +234,27 @@ export const BeforeAfterCard: React.FC<BeforeAfterCardProps> = ({
           Chia sẻ
         </button>
       </div>
+      {confirmShareOpen && (
+        <div className="mt-2 rounded-xl border border-amber-300 bg-amber-50 p-2.5 text-[11px] text-amber-950 space-y-2">
+          <p className="leading-snug font-semibold">{PARENT_SHARE_WARNING_TEXT}</p>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setConfirmShareOpen(false)}
+              className="flex-1 rounded-full border border-slate-300 bg-white py-1.5 text-[11px] font-bold text-slate-700 cursor-pointer"
+            >
+              Hủy
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleShareConfirmed()}
+              className="flex-1 rounded-full bg-amber-500 py-1.5 text-[11px] font-bold text-amber-950 hover:bg-amber-600 cursor-pointer"
+            >
+              Đã hiểu &amp; Chia sẻ
+            </button>
+          </div>
+        </div>
+      )}
       {notice && (
         <div className="mt-2 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-[11px] font-semibold text-emerald-900">
           {notice}

@@ -1,5 +1,6 @@
 import { FinalMatchResults, FinalResultMember, RoomDoc, RoomMember } from '../types/game';
 import { normalizeCharacterStyle, normalizeViewAngle } from './characterStyles';
+import { sanitizePublicAvatarUrl } from '../data/education';
 
 export const RANKING_RULE_TEXT =
   'Xếp hạng theo Điểm — % hoàn thành chỉ dùng khi bằng điểm';
@@ -151,25 +152,32 @@ export function buildFinalResultsSnapshot(
   room: RoomDoc,
   rawMembers: RoomMember[],
   finalizedBy: string,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  options?: { allowDnfForUnsynced?: boolean }
 ): FinalMatchResults {
+  const allowDnf = Boolean(options?.allowDnfForUnsynced);
   const matchKey = makeMatchKey(room.roomCode, room.startedAtMs);
   const humanMembers = rawMembers.filter((m) => !m.isBot);
 
   const normalized = humanMembers.map((m) => {
     const syncedForMatch = m.matchKey === matchKey;
     const flushed = m.flushedForMatchKey === matchKey;
-    const score = syncedForMatch ? sanitizeScore(m.score) : 0;
-    const progress = syncedForMatch ? sanitizeProgress(m.progress) : 0;
-    const combo = syncedForMatch ? sanitizeCombo(m.combo) : 1;
-    const spotsCleared = syncedForMatch ? sanitizeSpots(m.spotsCleared) : 0;
-    const challengeCount = syncedForMatch ? sanitizeChallengeCount(m.challengeCount ?? 0) : 0;
-    const challengeDone = syncedForMatch ? Boolean(m.challengeDone) : false;
-    const finishedAtMs = syncedForMatch ? sanitizeTimestamp(m.finishedAtMs) : 0;
+    const isDnf = allowDnf && (!syncedForMatch || !flushed);
+    const score = isDnf ? 0 : syncedForMatch ? sanitizeScore(m.score) : 0;
+    const progress = isDnf ? 0 : syncedForMatch ? sanitizeProgress(m.progress) : 0;
+    const combo = isDnf ? 1 : syncedForMatch ? sanitizeCombo(m.combo) : 1;
+    const spotsCleared = isDnf ? 0 : syncedForMatch ? sanitizeSpots(m.spotsCleared) : 0;
+    const challengeCount = isDnf
+      ? 0
+      : syncedForMatch
+        ? sanitizeChallengeCount(m.challengeCount ?? 0)
+        : 0;
+    const challengeDone = isDnf ? false : syncedForMatch ? Boolean(m.challengeDone) : false;
+    const finishedAtMs = isDnf ? 0 : syncedForMatch ? sanitizeTimestamp(m.finishedAtMs) : 0;
     return {
       memberId: m.memberId,
       displayName: (m.displayName || 'Người chơi').slice(0, 28),
-      avatarUrl: (m.avatarUrl || '').slice(0, 260),
+      avatarUrl: sanitizePublicAvatarUrl(m.avatarUrl),
       charId: m.charId || 'mai',
       charStyle: normalizeCharacterStyle(m.charStyle),
       viewAngle: normalizeViewAngle(m.viewAngle),
@@ -180,15 +188,43 @@ export function buildFinalResultsSnapshot(
       challengeCount,
       challengeDone,
       finishedAtMs,
-      syncedForMatch,
-      flushed,
+      syncedForMatch: isDnf ? false : syncedForMatch,
+      flushed: isDnf ? false : flushed,
+      ...(isDnf ? { dnf: true } : {}),
     };
   });
 
-  const sorted = sortMembersByScoreThenProgress(normalized);
+  const sorted = [...normalized].sort((a, b) => {
+    const dnfA = Boolean(a.dnf);
+    const dnfB = Boolean(b.dnf);
+    if (dnfA !== dnfB) return dnfA ? 1 : -1;
+    const scoreA = sanitizeScore(a.score);
+    const scoreB = sanitizeScore(b.score);
+    if (scoreB !== scoreA) return scoreB - scoreA;
+    const progA = sanitizeProgress(a.progress);
+    const progB = sanitizeProgress(b.progress);
+    if (progB !== progA) return progB - progA;
+    const finA = a.finishedAtMs > 0 ? a.finishedAtMs : Number.MAX_SAFE_INTEGER;
+    const finB = b.finishedAtMs > 0 ? b.finishedAtMs : Number.MAX_SAFE_INTEGER;
+    if (finA !== finB) return finA - finB;
+    return a.memberId.localeCompare(b.memberId);
+  });
+
+  let activeRank = 0;
   const rankedMembers: FinalResultMember[] = sorted.map((m, idx) => {
+    if (m.dnf) {
+      return {
+        ...m,
+        rank: Math.min(4, Math.max(1, idx + 1)),
+        rankCoins: 0,
+        challengeCoins: 0,
+        totalCoins: 0,
+        expGained: 0,
+      };
+    }
+    activeRank += 1;
     const rw = computeMatchRewardBreakdown(
-      idx + 1,
+      activeRank,
       m.challengeDone,
       room.challenge.bonusCoins
     );
@@ -236,6 +272,21 @@ export function isCompleteFinalResults(
     seenIds.add(m.memberId);
 
     if (typeof m.displayName !== 'string' || !m.displayName.trim()) return false;
+    if (m.dnf === true) {
+      // Honest DNF entry: must NEVER fabricate scores, progress, Coin, or XP
+      if (
+        m.score !== 0 ||
+        m.progress !== 0 ||
+        m.rankCoins !== 0 ||
+        m.challengeCoins !== 0 ||
+        m.totalCoins !== 0 ||
+        m.expGained !== 0 ||
+        m.challengeDone !== false
+      ) {
+        return false;
+      }
+      continue;
+    }
     if (m.syncedForMatch !== true || m.flushed !== true) return false;
     if (typeof m.challengeDone !== 'boolean') return false;
 

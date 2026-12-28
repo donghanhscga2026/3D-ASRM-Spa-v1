@@ -9,6 +9,7 @@ import {
   applyDailyMissionProgress,
   DAILY_MISSION_CONFIGS,
   normalizeDailyLearning,
+  PIGGY_WAIT_HOURS,
 } from './dailyLearning';
 import { expNeededFor, getCurrentWeekKey, getTodayKey } from './storage';
 
@@ -248,6 +249,12 @@ export function computeBuyShopItemMutation(
     };
   }
 
+  if (server.level < Math.max(1, item.reqLevel || 1)) {
+    throw new Error(
+      `Món đồ này mở ở Cấp ${item.reqLevel} (bạn đang ở Cấp ${server.level}). Hãy chơi thêm để lên cấp nhé!`
+    );
+  }
+
   const cleanPrice = Math.max(0, Math.round(item.price));
   if (server.coins < cleanPrice) {
     throw new Error(
@@ -267,17 +274,11 @@ export function computeBuyShopItemMutation(
       ? Array.from(new Set([...server.equipped.decor, item.id])).slice(0, 20)
       : server.equipped.decor;
 
-  const { next: nextDailyLearning, streakMessage } = applyDailyMissionProgress(
-    server.dailyLearning,
-    'save',
-    getTodayKey()
-  );
-
+  // P0-3: Buying items in the shop NEVER counts toward the daily savings mission!
   const nextState: GameState = {
     ...server,
     coins: nextCoins,
     ownedItems: nextOwned,
-    dailyLearning: nextDailyLearning,
     equipped: {
       head: nextHead,
       skin: nextSkin,
@@ -293,7 +294,6 @@ export function computeBuyShopItemMutation(
     patch: {
       coins: nextCoins,
       ownedItems: nextOwned,
-      dailyLearning: nextDailyLearning,
       equippedHead: nextHead || '',
       equippedSkin: nextSkin || '',
       equippedCostume: nextCostume || '',
@@ -307,7 +307,7 @@ export function computeBuyShopItemMutation(
       balanceAfter: nextCoins,
       reason: `Mua Cửa hàng: ${item.name}`,
     },
-    meta: { coinsDelta: -cleanPrice, streakMessage },
+    meta: { coinsDelta: -cleanPrice },
   };
 }
 
@@ -384,15 +384,17 @@ export function computeSoloCompleteMutation(
     weekKey?: string;
   }
 ): MutationResult {
-  const costumeScoreMul = server.equipped.costume === 'cos_sakura' ? 1.1 : 1;
-  const costumeCoinMul = server.equipped.costume === 'cos_star' ? 1.15 : 1;
-  const boostedScore = Math.max(0, Math.round(params.score * costumeScoreMul));
-  const starBonus = (params.spotsCleared >= 4 ? 1 : 0) + (params.usedFavTool ? 1 : 0);
+  // P0-3: Purely cosmetic costumes — zero score or Coin multipliers!
+  const boostedScore = Math.max(0, Math.round(params.score));
+  // P0-4: Stars reward process, patience/rhythm, and learning (fav tool / care steps)
+  const starBonus =
+    (params.spotsCleared >= 4 ? 1 : 0) +
+    (params.usedFavTool || params.finalCombo >= 3 ? 1 : 0);
   const stars = Math.min(3, 1 + starBonus);
   const rwCoins = Math.round(
-    (95 + server.level * 15 + params.spotsCleared * 12) * params.charCoinMul * costumeCoinMul
+    (95 + server.level * 15 + params.spotsCleared * 12) * params.charCoinMul
   );
-  const rwExp = Math.round((65 + params.finalCombo * 5 + stars * 12) * params.charExpMul);
+  const rwExp = Math.round((65 + Math.min(10, params.finalCombo) * 5 + stars * 12) * params.charExpMul);
 
   const { exp: nextExp, level: nextLevel, leveledUp } = advanceExpAndLevel(
     server.exp,
@@ -718,6 +720,11 @@ export function computePiggyDepositMutation(
     ...progressed,
     piggyCoins: clampInt(progressed.piggyCoins + cleanAmount, 0, 10000000),
     piggyDepositedToday: clampInt(progressed.piggyDepositedToday + cleanAmount, 0, 10000000),
+    // Start a gentle 24h waiting period on first deposit if none active yet
+    piggyWaitUntilMs:
+      progressed.piggyWaitUntilMs && progressed.piggyWaitUntilMs > Date.now()
+        ? progressed.piggyWaitUntilMs
+        : Date.now() + PIGGY_WAIT_HOURS * 3600 * 1000,
   };
   const nextState: GameState = {
     ...server,
@@ -742,16 +749,57 @@ export function computePiggyDepositMutation(
 }
 
 /**
+ * Sets an educational Piggy Bank savings goal, plan note, and gentle waiting period.
+ */
+export function computePiggySetGoalMutation(
+  server: GameState,
+  goalCoins: number,
+  goalLabel: string,
+  planNote: string,
+  todayKey = getTodayKey()
+): MutationResult {
+  const cur = normalizeDailyLearning(server.dailyLearning, todayKey);
+  const safeGoal = clampInt(goalCoins, 20, 100000);
+  const safeLabel = (goalLabel || 'Mục tiêu tiết kiệm đầu tiên').trim().slice(0, 60) || 'Mục tiêu tiết kiệm đầu tiên';
+  const safeNote = (planNote || '').trim().slice(0, 120);
+  const nextDaily = {
+    ...cur,
+    piggyGoalCoins: safeGoal,
+    piggyGoalLabel: safeLabel,
+    piggyPlanNote: safeNote,
+    piggyWaitUntilMs:
+      cur.piggyWaitUntilMs && cur.piggyWaitUntilMs > Date.now()
+        ? cur.piggyWaitUntilMs
+        : Date.now() + PIGGY_WAIT_HOURS * 3600 * 1000,
+  };
+  return {
+    state: { ...server, dailyLearning: nextDaily },
+    patch: { dailyLearning: nextDaily },
+  };
+}
+
+/**
  * Moves internal Coin back from Piggy Bank to wallet with zero fee and zero penalty.
+ * Respects waiting period unless the savings goal has been reached!
  */
 export function computePiggyWithdrawMutation(
   server: GameState,
   amount: number,
-  todayKey = getTodayKey()
+  todayKey = getTodayKey(),
+  nowMs = Date.now()
 ): MutationResult {
   const cur = normalizeDailyLearning(server.dailyLearning, todayKey);
   if (cur.piggyCoins <= 0) {
     throw new Error('Ống heo đang trống — hãy bỏ thêm Coin trước nhé!');
+  }
+  const goal = cur.piggyGoalCoins || 200;
+  const reachedGoal = cur.piggyCoins >= goal;
+  const waitUntil = cur.piggyWaitUntilMs || 0;
+  if (!reachedGoal && waitUntil > nowMs) {
+    const hrsLeft = Math.max(1, Math.ceil((waitUntil - nowMs) / 3600000));
+    throw new Error(
+      `Ống heo đang trong thời gian chờ rèn tính kiên nhẫn (còn khoảng ${hrsLeft} giờ nữa hoặc đạt mục tiêu ${goal} Coin).`
+    );
   }
   const take = Math.max(1, Math.min(cur.piggyCoins, Math.round(amount)));
   const nextCoins = clampInt(server.coins + take, 0, 10000000);

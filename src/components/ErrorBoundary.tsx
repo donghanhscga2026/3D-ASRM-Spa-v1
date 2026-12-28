@@ -84,10 +84,10 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
         <div className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-left text-[11px] text-rose-800 break-words">
           <div className="font-semibold">
-            {this.state.errorMessage || 'Không thể hiển thị giao diện lúc này.'}
+            Không thể hiển thị phần này lúc này. Bạn hãy thử bấm Thử lại hoặc quay về Trang chủ nhé!
           </div>
           <div className="mt-0.5 text-[10px] font-mono text-rose-500">
-            Mã hỗ trợ: {this.state.errorCode || 'RENDER_ERROR'}
+            Mã hỗ trợ: {(this.state.errorCode || 'RENDER_ERROR').replace(/[^A-Z0-9_-]/gi, '').slice(0, 24)}
           </div>
         </div>
 

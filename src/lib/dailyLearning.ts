@@ -1,6 +1,7 @@
 import { DailyLearningState, DailyMissionId } from '../types/game';
 
 export const PIGGY_STEP_AMOUNT = 20;
+export const PIGGY_WAIT_HOURS = 24;
 export const MAX_GRACE_CHARGES = 2;
 
 export interface DailyMissionConfig {
@@ -29,8 +30,8 @@ export const DAILY_MISSION_CONFIGS: DailyMissionConfig[] = [
   {
     id: 'save',
     emoji: '🐷',
-    title: 'Tiết kiệm hoặc chia sẻ Coin nội bộ',
-    desc: 'Bỏ Coin vào Ống heo tiết kiệm, mua phụ kiện hoặc đăng bán trên Chợ.',
+    title: 'Tiết kiệm vào Ống heo hôm nay',
+    desc: 'Bỏ Coin nội bộ vào Ống heo tiết kiệm để đạt mục tiêu (mua sắm không tính nhiệm vụ này).',
     reward: 35,
   },
 ];
@@ -87,6 +88,10 @@ export function createDefaultDailyLearning(todayKey = getLocalTodayKey()): Daily
     claimed: { play: false, learn: false, save: false },
     piggyCoins: 0,
     piggyDepositedToday: 0,
+    piggyGoalCoins: 200,
+    piggyGoalLabel: 'Mục tiêu tiết kiệm đầu tiên',
+    piggyPlanNote: '',
+    piggyWaitUntilMs: 0,
     completedDates: [],
     streakCount: 0,
     graceUsedDate: null,
@@ -148,6 +153,14 @@ export function normalizeDailyLearning(
     },
     piggyCoins: safeNonNegInt(r.piggyCoins, 0, 10000000),
     piggyDepositedToday: sameDay ? safeNonNegInt(r.piggyDepositedToday, 0, 10000000) : 0,
+    piggyGoalCoins: Math.max(20, safeNonNegInt(r.piggyGoalCoins, 200, 100000)),
+    piggyGoalLabel:
+      typeof r.piggyGoalLabel === 'string' && r.piggyGoalLabel.trim()
+        ? r.piggyGoalLabel.trim().slice(0, 60)
+        : 'Mục tiêu tiết kiệm đầu tiên',
+    piggyPlanNote:
+      typeof r.piggyPlanNote === 'string' ? r.piggyPlanNote.trim().slice(0, 120) : '',
+    piggyWaitUntilMs: safeNonNegInt(r.piggyWaitUntilMs, 0, 4102444800000),
     completedDates,
     streakCount: safeNonNegInt(r.streakCount, 0, 9999),
     graceUsedDate,

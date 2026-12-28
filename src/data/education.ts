@@ -14,17 +14,46 @@ export const COIN_DISCLAIMER =
 export const MARKET_ABS_MIN_PRICE = 10;
 export const MARKET_ABS_MAX_PRICE = 1000;
 
+export const PARENT_SHARE_WARNING_TEXT =
+  'Lưu ý phụ huynh: Hãy kiểm tra nội dung trước khi chia sẻ ra ngoài. Trò chơi không gắn tên thật, email, ảnh Google hay thông tin cá nhân vào thẻ ảnh hoặc mã mời.';
+
+export const CHARACTER_SAFETY_CHECKLIST = [
+  'Nhân vật hư cấu minh họa (không dùng ảnh người thật hay trẻ em thật).',
+  'Độ tuổi giả định 10–18 tuổi, trang phục kín đáo phù hợp lứa tuổi.',
+  'Cả 3 phong cách (Tả thực, Anime 2D, 3D Pixar) giữ chung chuẩn an toàn học đường.',
+  'Không xếp hạng hay thưởng điểm dựa trên ngoại hình, độ tuổi hay giới tính.',
+];
+
+export function isSafePublicAvatarUrl(url: unknown): boolean {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  // Allow only bundled in-project illustration paths — never expose Google photoURL publicly!
+  return trimmed.startsWith('/src/assets/images/') && !trimmed.includes('..');
+}
+
+export function sanitizePublicAvatarUrl(url: unknown): string {
+  return isSafePublicAvatarUrl(url) ? String(url).trim().slice(0, 260) : '';
+}
+
 export function getMarketPriceBounds(basePrice: number): { min: number; max: number; suggested: number } {
-  const safeBase = Math.max(20, Math.round(basePrice || 100));
-  const min = MARKET_ABS_MIN_PRICE;
-  const max = Math.min(MARKET_ABS_MAX_PRICE, Math.max(200, Math.round(safeBase * 2)));
-  const suggested = Math.max(min, Math.min(max, Math.round(safeBase * 0.85)));
+  const safeBase = Math.max(20, Math.min(MARKET_ABS_MAX_PRICE, Math.round(basePrice || 100)));
+  // Cap strictly at shop price so kids never overpay above store value on the safe market
+  const max = safeBase;
+  const min = Math.max(MARKET_ABS_MIN_PRICE, Math.min(max, Math.round(safeBase * 0.6)));
+  const suggested = Math.max(min, Math.min(max, Math.round(safeBase * 0.8)));
   return { min, max, suggested };
 }
 
 export function isTradableCosmeticItem(item: { cat: string; id: string }): boolean {
-  // No selling online-match power! Accessories, costumes, decor, and visual effects only.
-  return item.cat !== 'skill' && item.id !== 'fx_boost';
+  // Strictly cosmetic items only: accessories, room decor, visual effects, costumes.
+  return (
+    (item.cat === 'head' ||
+      item.cat === 'decor' ||
+      item.cat === 'skin' ||
+      item.cat === 'costume') &&
+    item.id !== 'fx_boost'
+  );
 }
 
 export const STEP_TIPS: Record<SpaStepId, { icon: string; text: string }> = {
@@ -311,7 +340,13 @@ function normalizeForFilter(input: string): string {
 }
 
 export function isInappropriateName(raw: string): boolean {
-  const norm = normalizeForFilter(raw);
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  // Block personal contact info (emails, links, 8+ digit phone numbers) in public display names
+  if (trimmed.includes('@') || /https?:\/\/|www\./i.test(trimmed) || /\d{8,}/.test(trimmed.replace(/[\s\-().]/g, ''))) {
+    return true;
+  }
+  const norm = normalizeForFilter(trimmed);
   if (!norm) return false;
   const tokens = norm.split(' ');
   for (const word of BLOCKED_TERMS) {

@@ -1,12 +1,18 @@
 import { ToolId } from '../types/game';
 
+const MAX_VOICES = 12;
+
 class AsmrAudioEngine {
   private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private limiter: DynamicsCompressorNode | null = null;
   private pinkBuffer: AudioBuffer | null = null;
   private rainSource: AudioBufferSourceNode | null = null;
   private rainGain: GainNode | null = null;
   private padTimer: number | null = null;
   private padStep = 0;
+  private activeVoices = 0;
+  private volume = 0.85;
   private isMuted = false;
   private isRainOn = false;
   private isPadOn = false;
@@ -20,6 +26,16 @@ class AsmrAudioEngine {
 
     if (!this.ctx) {
       this.ctx = new AudioCtx();
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = this.isMuted ? 0 : this.volume;
+      this.limiter = this.ctx.createDynamicsCompressor();
+      this.limiter.threshold.value = -10;
+      this.limiter.knee.value = 12;
+      this.limiter.ratio.value = 8;
+      this.limiter.attack.value = 0.004;
+      this.limiter.release.value = 0.12;
+      this.masterGain.connect(this.limiter);
+      this.limiter.connect(this.ctx.destination);
       const len = this.ctx.sampleRate * 2;
       this.pinkBuffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
       const out = this.pinkBuffer.getChannelData(0);
@@ -48,8 +64,43 @@ class AsmrAudioEngine {
     }
   }
 
+  private getOutputNode(): AudioNode | null {
+    return this.masterGain || this.ctx?.destination || null;
+  }
+
+  private canSpawnVoice(): boolean {
+    return this.activeVoices < MAX_VOICES;
+  }
+
+  private trackVoice(durationSec: number): void {
+    this.activeVoices += 1;
+    const ms = Math.max(80, Math.round((durationSec + 0.06) * 1000));
+    window.setTimeout(() => {
+      this.activeVoices = Math.max(0, this.activeVoices - 1);
+    }, ms);
+  }
+
+  public getVolume(): number {
+    return this.volume;
+  }
+
+  public setVolume(v: number): void {
+    const clamped = Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.85;
+    this.volume = clamped;
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(this.isMuted ? 0 : clamped, this.ctx.currentTime, 0.03);
+    }
+  }
+
+  public getMuted(): boolean {
+    return this.isMuted;
+  }
+
   public setMuted(muted: boolean): void {
     this.isMuted = muted;
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(muted ? 0 : this.volume, this.ctx.currentTime, 0.03);
+    }
     if (muted) {
       if (this.isRainOn) this.stopRain();
       if (this.isPadOn) this.stopPad();
@@ -100,9 +151,11 @@ class AsmrAudioEngine {
       gain.gain.setValueAtTime(0.001, t);
       gain.gain.linearRampToValueAtTime(deepMode ? 0.52 : 0.4, t + 0.6);
 
+      const outNode = this.getOutputNode();
+      if (!outNode) return false;
       src.connect(filter);
       filter.connect(gain);
-      gain.connect(this.ctx.destination);
+      gain.connect(outNode);
       src.start();
 
       this.rainSource = src;
@@ -160,7 +213,9 @@ class AsmrAudioEngine {
     volume: number,
     filterType: BiquadFilterType = 'lowpass'
   ): void {
-    if (!this.ctx || !this.pinkBuffer) return;
+    const outNode = this.getOutputNode();
+    if (!this.ctx || !this.pinkBuffer || !outNode || !this.canSpawnVoice()) return;
+    this.trackVoice(duration);
     const src = this.ctx.createBufferSource();
     src.buffer = this.pinkBuffer;
     src.loop = true;
@@ -179,7 +234,7 @@ class AsmrAudioEngine {
 
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(outNode);
     src.start(t, offset, duration + 0.02);
   }
 
@@ -190,7 +245,9 @@ class AsmrAudioEngine {
     type: OscillatorType = 'sine',
     delay = 0
   ): void {
-    if (!this.ctx) return;
+    const outNode = this.getOutputNode();
+    if (!this.ctx || !outNode || !this.canSpawnVoice()) return;
+    this.trackVoice(duration + delay);
     const osc = this.ctx.createOscillator();
     osc.type = type;
     const t = this.ctx.currentTime + delay;
@@ -203,7 +260,7 @@ class AsmrAudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, t + duration);
 
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(outNode);
     osc.start(t);
     osc.stop(t + duration + 0.03);
   }
@@ -212,7 +269,9 @@ class AsmrAudioEngine {
     if (this.isMuted) return;
     try {
       this.init();
-      if (!this.ctx) return;
+      const outNode = this.getOutputNode();
+      if (!this.ctx || !outNode || !this.canSpawnVoice()) return;
+      this.trackVoice(0.14);
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       const t = this.ctx.currentTime;
@@ -226,7 +285,7 @@ class AsmrAudioEngine {
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
 
       osc.connect(gain);
-      gain.connect(this.ctx.destination);
+      gain.connect(outNode);
       osc.start(t);
       osc.stop(t + 0.13);
       // Tiny crisp bubble fizz

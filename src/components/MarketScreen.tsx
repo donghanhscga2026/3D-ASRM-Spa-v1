@@ -25,6 +25,8 @@ import {
   createMarketListing,
   fetchMarketListings,
 } from '../lib/socialService';
+import { sanitizeUserError } from '../lib/authHelpers';
+import { useModalA11y } from '../lib/useModalA11y';
 import { GameState, MarketListing, ScreenId } from '../types/game';
 
 interface MarketScreenProps {
@@ -56,6 +58,18 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
   const [sellPrice, setSellPrice] = useState('120');
   const [pendingBuyListing, setPendingBuyListing] = useState<MarketListing | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const buyDialogRef = useModalA11y<HTMLDivElement>(
+    Boolean(pendingBuyListing),
+    () => setPendingBuyListing(null)
+  );
+  const sellDialogRef = useModalA11y<HTMLDivElement>(
+    Boolean(sellItemId),
+    () => {
+      setSellItemId(null);
+      setSellStep('edit');
+    }
+  );
 
   const financeTip = useMemo(
     () => FINANCE_TIPS[(listings.length + state.ownedItems.length) % FINANCE_TIPS.length],
@@ -106,7 +120,7 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
       );
       await loadMarket();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Mua vật phẩm chưa thành công.');
+      setErrorMsg(sanitizeUserError(err, 'Mua vật phẩm chưa thành công.'));
     } finally {
       setBusyId(null);
     }
@@ -124,7 +138,7 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
       );
       await loadMarket();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể hủy tin rao.');
+      setErrorMsg(sanitizeUserError(err, 'Không thể hủy tin rao.'));
     } finally {
       setBusyId(null);
     }
@@ -147,7 +161,7 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
       );
       await loadMarket();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Chưa thể nhận tiền bán.');
+      setErrorMsg(sanitizeUserError(err, 'Chưa thể nhận tiền bán.'));
     } finally {
       setBusyId(null);
     }
@@ -186,7 +200,7 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
       setSellStep('edit');
       await loadMarket();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Đăng bán chưa thành công.');
+      setErrorMsg(sanitizeUserError(err, 'Đăng bán chưa thành công.'));
     } finally {
       setBusyId(null);
     }
@@ -253,9 +267,9 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
           <div className="flex items-start gap-2 rounded-2xl border border-emerald-200 bg-emerald-50/90 px-3.5 py-2.5 text-xs text-emerald-950">
             <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
             <div>
-              <div className="font-bold">Chợ an toàn · Có trần giá & chống lừa đảo</div>
+              <div className="font-bold">Chợ an toàn · Trần giá ≤ giá gốc Cửa hàng</div>
               <div className="text-[11px] text-emerald-800 mt-0.5">
-                Không bán vật phẩm tăng sức mạnh online. Luôn có bước xác nhận & so sánh giá gốc Cửa hàng.
+                Chỉ trao đổi phụ kiện trang trí (không bán vật phẩm tăng sức mạnh). Luôn có bước xác nhận &amp; so sánh giá gốc.
               </div>
             </div>
           </div>
@@ -523,7 +537,10 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
             aria-modal="true"
             aria-label="Xác nhận mua trên Chợ trao đổi"
           >
-            <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl border-2 border-purple-100 text-center space-y-4">
+            <div
+              ref={buyDialogRef}
+              className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl border-2 border-purple-100 text-center space-y-4"
+            >
               <div className="text-5xl select-none">{buyItemDef?.icon || '🎁'}</div>
               <div>
                 <h3 className="text-lg font-extrabold text-violet-950">
@@ -588,7 +605,7 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => setPendingBuyListing(null)}
-                  className="flex-1 rounded-full border-2 border-slate-200 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  className="flex-1 min-h-[42px] rounded-full border-2 border-slate-200 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
                   Để sau
                 </button>
@@ -596,7 +613,7 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
                   type="button"
                   disabled={state.coins < pendingBuyListing.price}
                   onClick={() => void handleConfirmBuy()}
-                  className="flex-1 rounded-full bg-gradient-to-r from-amber-400 to-amber-500 py-2.5 text-xs font-bold text-amber-950 shadow-sm hover:brightness-105 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  className="flex-1 min-h-[42px] rounded-full bg-gradient-to-r from-amber-400 to-amber-500 py-2.5 text-xs font-bold text-amber-950 shadow-sm hover:brightness-105 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   Xác nhận mua
                 </button>
@@ -613,7 +630,10 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
             aria-modal="true"
             aria-label="Đăng bán phụ kiện trên Chợ"
           >
-            <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl border-2 border-purple-100">
+            <div
+              ref={sellDialogRef}
+              className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl border-2 border-purple-100"
+            >
               <div className="text-center mb-3">
                 <div className="text-4xl mb-1">{sellItemDef.icon}</div>
                 <h3 className="text-base font-extrabold text-violet-950">
@@ -627,8 +647,8 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
               {sellStep === 'edit' ? (
                 <>
                   <p className="text-xs text-slate-600 mb-3 bg-purple-50 rounded-xl p-2.5">
-                    Mức giá an toàn cho món này là <strong>{sellBounds.min} – {sellBounds.max} Coin</strong> (gợi ý:{' '}
-                    <strong>{sellBounds.suggested} Coin</strong> để bạn bè dễ sưu tầm).
+                    Mức giá an toàn (không cao hơn giá gốc Cửa hàng): <strong>{sellBounds.min} – {sellBounds.max} Coin</strong> (gợi ý:{' '}
+                    <strong>{sellBounds.suggested} Coin</strong>).
                   </p>
                   <label className="block text-xs font-bold text-violet-900 mb-1">
                     Nhập giá muốn bán ({sellBounds.min} – {sellBounds.max} Coin)

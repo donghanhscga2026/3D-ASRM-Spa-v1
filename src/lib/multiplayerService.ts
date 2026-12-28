@@ -29,6 +29,7 @@ import {
   ToolId,
 } from '../types/game';
 import { ROOM_CHALLENGES } from '../data/gameData';
+import { sanitizePublicAvatarUrl } from '../data/education';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { BUILD_VERSION } from './buildInfo';
 import { normalizeCharacterStyle, normalizeViewAngle } from './characterStyles';
@@ -70,62 +71,86 @@ export async function createRoom(
   charStyle: CharacterStyle,
   viewAngle: CharacterViewAngle = 'front'
 ): Promise<string> {
-  const roomCode = generateRoomCode();
-  const roomPath = `${ROOMS_COL}/${roomCode}`;
-  const now = Date.now();
-  try {
-    await setDoc(doc(db, ROOMS_COL, roomCode), {
-      roomCode,
-      hostId: hostUid,
-      status: 'lobby',
-      challenge: randomChallenge(),
-      matchDurationSec: 75,
-      startedAtMs: 0,
-      endsAtMs: 0,
-      rematchCount: 0,
-      hostLeft: false,
-      hostLeftAtMs: 0,
-      closeAfterMs: 0,
-      allLeftAtMs: 0,
-      participantIds: [],
-      buildVersion: BUILD_VERSION,
-      finalResults: null,
-      updatedAtMs: now,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+  const safeAvatar = sanitizePublicAvatarUrl(avatarUrl);
+  const maxAttempts = 5;
+  let lastError: unknown = null;
+  let lastPath = `${ROOMS_COL}/CREATE`;
 
-    await setDoc(doc(db, ROOMS_COL, roomCode, 'members', hostUid), {
-      memberId: hostUid,
-      displayName: (displayName || 'Chủ phòng').trim().slice(0, 28),
-      avatarUrl: (avatarUrl || '').slice(0, 260),
-      charId,
-      charStyle: normalizeCharacterStyle(charStyle),
-      viewAngle: normalizeViewAngle(viewAngle),
-      isBot: false,
-      ready: true,
-      buildVersion: BUILD_VERSION,
-      matchKey: '',
-      progress: 0,
-      score: 0,
-      combo: 1,
-      spotsCleared: 0,
-      challengeCount: 0,
-      challengeDone: false,
-      flushedForMatchKey: '',
-      flushedAtMs: 0,
-      mood: 'idle',
-      activeTool: 'foam',
-      slowedUntilMs: 0,
-      lastHeartbeatMs: now,
-      finishedAtMs: 0,
-      rank: 0,
-      rematchVote: 'none',
-    });
-    return roomCode;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, roomPath);
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const roomCode = generateRoomCode();
+    const roomRef = doc(db, ROOMS_COL, roomCode);
+    const memberRef = doc(db, ROOMS_COL, roomCode, 'members', hostUid);
+    lastPath = `${ROOMS_COL}/${roomCode}`;
+    const now = Date.now();
+    try {
+      const created = await runTransaction(db, async (txn) => {
+        const existing = await txn.get(roomRef);
+        if (existing.exists()) {
+          return false;
+        }
+        txn.set(roomRef, {
+          roomCode,
+          hostId: hostUid,
+          status: 'lobby',
+          challenge: randomChallenge(),
+          matchDurationSec: 75,
+          startedAtMs: 0,
+          endsAtMs: 0,
+          rematchCount: 0,
+          hostLeft: false,
+          hostLeftAtMs: 0,
+          closeAfterMs: 0,
+          allLeftAtMs: 0,
+          memberIds: [hostUid],
+          participantIds: [],
+          buildVersion: BUILD_VERSION,
+          finalResults: null,
+          updatedAtMs: now,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+
+        txn.set(memberRef, {
+          memberId: hostUid,
+          displayName: (displayName || 'Chủ phòng').trim().slice(0, 28),
+          avatarUrl: safeAvatar,
+          charId,
+          charStyle: normalizeCharacterStyle(charStyle),
+          viewAngle: normalizeViewAngle(viewAngle),
+          isBot: false,
+          ready: true,
+          buildVersion: BUILD_VERSION,
+          matchKey: '',
+          progress: 0,
+          score: 0,
+          combo: 1,
+          spotsCleared: 0,
+          challengeCount: 0,
+          challengeDone: false,
+          flushedForMatchKey: '',
+          flushedAtMs: 0,
+          mood: 'idle',
+          activeTool: 'foam',
+          slowedUntilMs: 0,
+          lastHeartbeatMs: now,
+          finishedAtMs: 0,
+          rank: 0,
+          rematchVote: 'none',
+        });
+        return true;
+      });
+      if (created) return roomCode;
+    } catch (error) {
+      lastError = error;
+      if (attempt === maxAttempts - 1) {
+        handleFirestoreError(error, OperationType.CREATE, lastPath);
+      }
+    }
   }
+  if (lastError) {
+    handleFirestoreError(lastError, OperationType.CREATE, lastPath);
+  }
+  throw new Error('Không thể tạo mã phòng mới lúc này. Bạn hãy thử lại nhé!');
 }
 
 export async function joinRoom(
@@ -175,7 +200,17 @@ export async function joinRoom(
       return room;
     }
 
-    if (!memberSnap.exists() && !preAlreadyIn && preSize >= 4) {
+    const hasMemberIds = Array.isArray(room.memberIds);
+    const currentMemberIds = hasMemberIds
+      ? Array.from(new Set(room.memberIds!.filter((id) => Boolean(id))))
+      : [];
+
+    // Transactional last-slot race guard: NEVER exceed 4 human players!
+    if (hasMemberIds) {
+      if (!currentMemberIds.includes(uid) && currentMemberIds.length >= 4) {
+        throw new Error('Phòng đã đủ tối đa 4 người chơi!');
+      }
+    } else if (!memberSnap.exists() && !preAlreadyIn && preSize >= 4) {
       throw new Error('Phòng đã đủ tối đa 4 người chơi!');
     }
 
@@ -183,11 +218,20 @@ export async function joinRoom(
     const keepReady = memberSnap.exists()
       ? Boolean((memberSnap.data() as Record<string, unknown>).ready)
       : room.hostId === uid;
+    const nextMemberIds = hasMemberIds
+      ? Array.from(new Set([...currentMemberIds, uid]))
+      : Array.from(new Set([...preMembersSnap.docs.map((d) => d.id), uid]));
+
+    txn.update(roomRef, {
+      memberIds: nextMemberIds,
+      updatedAtMs: now,
+      updatedAt: serverTimestamp(),
+    });
 
     txn.set(memberRef, {
       memberId: uid,
       displayName: (displayName || 'Người chơi').trim().slice(0, 28),
-      avatarUrl: (avatarUrl || '').slice(0, 260),
+      avatarUrl: sanitizePublicAvatarUrl(avatarUrl),
       charId,
       charStyle: normalizeCharacterStyle(charStyle),
       viewAngle: normalizeViewAngle(viewAngle),
@@ -212,7 +256,7 @@ export async function joinRoom(
       rematchVote: 'none',
     });
 
-    return room;
+    return { ...room, memberIds: nextMemberIds };
   });
 }
 
@@ -464,6 +508,15 @@ export async function startMatch(
       );
     }
 
+    const mismatched = verifiedParticipants.filter(
+      (m) => m.buildVersion && m.buildVersion !== BUILD_VERSION
+    );
+    if (mismatched.length > 0) {
+      throw new Error(
+        `Chưa thể bắt đầu — phiên bản chưa khớp (${mismatched.map((m) => m.displayName).join(', ')}). Hãy nhờ bạn tải lại trang nhé!`
+      );
+    }
+
     const now = Date.now();
     const challenge = randomChallenge();
     txn.update(roomRef, {
@@ -618,19 +671,20 @@ export type FinalizeRoomResult =
 export async function finalizeRoomResults(
   roomCode: string,
   expectedStartedAtMs: number,
-  finalizedBy: string
+  finalizedBy: string,
+  options?: { allowTimeoutDnf?: boolean }
 ): Promise<FinalizeRoomResult> {
   const roomRef = doc(db, ROOMS_COL, roomCode);
   const expectedKey = makeMatchKey(roomCode, expectedStartedAtMs);
+  const allowTimeoutDnf = Boolean(options?.allowTimeoutDnf);
 
-  // Pull authoritative server state for all members BEFORE attempting to lock the snapshot
-  let freshMembers: RoomMember[] = [];
+  // Pull fallback member list only for legacy rooms lacking participantIds
+  let preMembers: RoomMember[] = [];
   try {
-    freshMembers = await fetchFreshRoomMembers(roomCode);
+    preMembers = await fetchFreshRoomMembers(roomCode);
   } catch {
     return { status: 'error' };
   }
-  const humanMembers = freshMembers.filter((m) => !m.isBot);
 
   try {
     return await runTransaction(db, async (txn) => {
@@ -638,33 +692,72 @@ export async function finalizeRoomResults(
       if (!snap.exists()) return { status: 'missing_room' as const };
       const room = mapRoomDoc(snap.data());
       if (room.startedAtMs !== expectedStartedAtMs) {
-        // Stale call from a previous rematch — never overwrite!
         return { status: 'missing_room' as const };
       }
       if (
         room.finalResults &&
         isCompleteFinalResults(room.finalResults, expectedKey)
       ) {
-        // Already frozen canonically by another device — return exact stored snapshot!
         return { status: 'finalized' as const, canonical: room.finalResults };
       }
 
-      // Restrict canonical results strictly to frozen participantIds when present (blocks late joiners!)
       const hasParticipantsList =
         Array.isArray(room.participantIds) && room.participantIds.length > 0;
-      const eligibleMembers = hasParticipantsList
-        ? humanMembers.filter((m) => room.participantIds!.includes(m.memberId))
-        : humanMembers;
+      const targetIds = hasParticipantsList
+        ? Array.from(new Set(room.participantIds!))
+        : preMembers.filter((m) => !m.isBot).map((m) => m.memberId);
+
+      if (targetIds.length === 0) {
+        return { status: 'waiting' as const, pendingNames: [] };
+      }
+
+      // Read EVERY participant member doc INSIDE the transaction for atomic consistency!
+      const eligibleMembers: RoomMember[] = [];
+      for (const uid of targetIds) {
+        const mSnap = await txn.get(doc(db, ROOMS_COL, roomCode, 'members', uid));
+        if (mSnap.exists()) {
+          const mapped = mapMemberDoc(mSnap.id, mSnap.data());
+          if (!mapped.isBot) eligibleMembers.push(mapped);
+        } else if (allowTimeoutDnf) {
+          // Honest DNF stub when participant left/disconnected before timeout
+          const prev = preMembers.find((p) => p.memberId === uid);
+          eligibleMembers.push({
+            memberId: uid,
+            displayName: prev?.displayName || 'Bạn đã rời trận',
+            avatarUrl: '',
+            charId: prev?.charId || 'mai',
+            charStyle: prev?.charStyle || 'realistic',
+            viewAngle: prev?.viewAngle || 'front',
+            isBot: false,
+            ready: false,
+            matchKey: '',
+            progress: 0,
+            score: 0,
+            combo: 1,
+            spotsCleared: 0,
+            challengeCount: 0,
+            challengeDone: false,
+            flushedForMatchKey: '',
+            flushedAtMs: 0,
+            mood: 'idle',
+            activeTool: 'foam',
+            slowedUntilMs: 0,
+            lastHeartbeatMs: 0,
+            finishedAtMs: 0,
+            rank: 0,
+            rematchVote: 'none',
+          });
+        }
+      }
 
       if (eligibleMembers.length === 0) {
         return { status: 'waiting' as const, pendingNames: [] };
       }
 
-      // STRICT GUARD: every eligible human member MUST have flushed final score/progress/challenge for this matchKey!
       const notFlushed = eligibleMembers.filter(
         (m) => m.matchKey !== expectedKey || m.flushedForMatchKey !== expectedKey
       );
-      if (notFlushed.length > 0) {
+      if (notFlushed.length > 0 && !allowTimeoutDnf) {
         return {
           status: 'waiting' as const,
           pendingNames: notFlushed.map((m) => m.displayName || 'Người chơi'),
@@ -672,7 +765,13 @@ export async function finalizeRoomResults(
       }
 
       const now = Date.now();
-      const canonical = buildFinalResultsSnapshot(room, eligibleMembers, finalizedBy, now);
+      const canonical = buildFinalResultsSnapshot(
+        room,
+        eligibleMembers,
+        finalizedBy,
+        now,
+        { allowDnfForUnsynced: allowTimeoutDnf }
+      );
       if (
         !isCompleteFinalResults(
           canonical,
@@ -755,10 +854,28 @@ export async function triggerRematch(
 }
 
 export async function leaveRoom(roomCode: string, uid: string): Promise<void> {
+  const roomRef = doc(db, ROOMS_COL, roomCode);
+  const memberRef = doc(db, ROOMS_COL, roomCode, 'members', uid);
   try {
-    await deleteDoc(doc(db, ROOMS_COL, roomCode, 'members', uid));
+    await runTransaction(db, async (txn) => {
+      const snap = await txn.get(roomRef);
+      if (snap.exists()) {
+        const room = mapRoomDoc(snap.data());
+        if (room.status === 'lobby' && Array.isArray(room.memberIds)) {
+          txn.update(roomRef, {
+            memberIds: room.memberIds.filter((id) => id !== uid),
+            updatedAtMs: Date.now(),
+          });
+        }
+      }
+      txn.delete(memberRef);
+    });
   } catch {
-    // Ignore if already removed
+    try {
+      await deleteDoc(memberRef);
+    } catch {
+      // Ignore if already removed
+    }
   }
 }
 
@@ -773,7 +890,7 @@ function mapFinalResultMember(raw: unknown): FinalResultMember | null {
   const displayName = typeof d.displayName === 'string' ? d.displayName.trim().slice(0, 28) : '';
   if (!memberId || !displayName) return null;
 
-  // Strictly reject missing or invalid numeric/boolean fields — never default missing results to 0!
+  const isDnf = d.dnf === true;
   if (
     !isFiniteNum(d.score) ||
     !isFiniteNum(d.progress) ||
@@ -782,10 +899,11 @@ function mapFinalResultMember(raw: unknown): FinalResultMember | null {
     !isFiniteNum(d.challengeCoins) ||
     !isFiniteNum(d.totalCoins) ||
     !isFiniteNum(d.expGained) ||
-    typeof d.challengeDone !== 'boolean' ||
-    d.syncedForMatch !== true ||
-    d.flushed !== true
+    typeof d.challengeDone !== 'boolean'
   ) {
+    return null;
+  }
+  if (!isDnf && (d.syncedForMatch !== true || d.flushed !== true)) {
     return null;
   }
 
@@ -796,6 +914,19 @@ function mapFinalResultMember(raw: unknown): FinalResultMember | null {
   const challengeCoins = Math.round(d.challengeCoins);
   const totalCoins = Math.round(d.totalCoins);
   const expGained = Math.round(d.expGained);
+
+  if (
+    isDnf &&
+    (score !== 0 ||
+      progress !== 0 ||
+      rankCoins !== 0 ||
+      challengeCoins !== 0 ||
+      totalCoins !== 0 ||
+      expGained !== 0 ||
+      d.challengeDone !== false)
+  ) {
+    return null;
+  }
 
   if (
     score < 0 ||
@@ -817,7 +948,7 @@ function mapFinalResultMember(raw: unknown): FinalResultMember | null {
   return {
     memberId,
     displayName,
-    avatarUrl: typeof d.avatarUrl === 'string' ? d.avatarUrl.slice(0, 260) : '',
+    avatarUrl: sanitizePublicAvatarUrl(typeof d.avatarUrl === 'string' ? d.avatarUrl : ''),
     charId: typeof d.charId === 'string' && d.charId ? d.charId : 'mai',
     charStyle: normalizeCharacterStyle(d.charStyle),
     viewAngle: normalizeViewAngle(d.viewAngle),
@@ -833,8 +964,9 @@ function mapFinalResultMember(raw: unknown): FinalResultMember | null {
     challengeCoins,
     totalCoins,
     expGained,
-    syncedForMatch: true,
-    flushed: true,
+    syncedForMatch: isDnf ? false : true,
+    flushed: isDnf ? false : true,
+    ...(isDnf ? { dnf: true } : {}),
   };
 }
 
@@ -882,7 +1014,7 @@ function mapMemberDoc(id: string, data: Record<string, unknown>): RoomMember {
   return {
     memberId: id,
     displayName: String(data.displayName || 'Người chơi').slice(0, 28),
-    avatarUrl: String(data.avatarUrl || '').slice(0, 260),
+    avatarUrl: sanitizePublicAvatarUrl(String(data.avatarUrl || '')),
     charId: String(data.charId || 'mai'),
     charStyle: normalizeCharacterStyle(data.charStyle),
     viewAngle: normalizeViewAngle(data.viewAngle),
@@ -931,6 +1063,9 @@ function mapRoomDoc(data: Record<string, unknown>): RoomDoc {
     hostLeftAtMs: sanitizeTimestamp(data.hostLeftAtMs),
     closeAfterMs: sanitizeTimestamp(data.closeAfterMs),
     allLeftAtMs: sanitizeTimestamp(data.allLeftAtMs),
+    memberIds: Array.isArray(data.memberIds)
+      ? data.memberIds.filter((x): x is string => typeof x === 'string' && x.length > 0)
+      : undefined,
     participantIds: Array.isArray(data.participantIds)
       ? data.participantIds.filter((x): x is string => typeof x === 'string' && x.length > 0)
       : undefined,

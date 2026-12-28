@@ -1,7 +1,7 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.2-2026.12.28';
+export const BUILD_VERSION = 'B5.3-2026.12.28';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
 
 export interface BuildChangelogEntry {
@@ -12,6 +12,16 @@ export interface BuildChangelogEntry {
 }
 
 export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.3-2026.12.28',
+    date: '28/12/2026',
+    title: 'Sửa xong đăng nhập Google & đồng bộ hồ sơ đám mây',
+    items: [
+      'Khắc phục lỗi đăng nhập Google (auth/permission-denied-on-the-service) bằng cách hoàn thiện giới hạn địa chỉ web hợp lệ (HTTP-referrer) cho khóa Firebase Browser API: gồm tên miền trò chơi, tên miền AI Studio & bản xem trước, và tên miền xử lý đăng nhập Firebase.',
+      'Vẫn giữ chặt giới hạn quyền API chỉ dùng cho Cloud Firestore, Firebase Installations, Identity Toolkit và Token Service để bảo vệ an toàn tài khoản.',
+      'Đã kiểm tra đăng xuất / đăng nhập lại bằng Google và tải đúng hồ sơ lưu trên đám mây trực tiếp trên trang web đang chạy.',
+    ],
+  },
   {
     version: 'B5.2-2026.12.28',
     date: '28/12/2026',
