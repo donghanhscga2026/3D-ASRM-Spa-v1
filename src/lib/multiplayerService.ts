@@ -36,9 +36,11 @@ import { normalizeCharacterStyle, normalizeViewAngle } from './characterStyles';
 import {
   buildFinalResultsSnapshot,
   isCompleteFinalResults,
+  isNewerOrEqualMemberProgress,
   makeMatchKey,
   sanitizeChallengeCount,
   sanitizeCombo,
+  sanitizeFlushSeq,
   sanitizeProgress,
   sanitizeScore,
   sanitizeSpots,
@@ -129,6 +131,7 @@ export async function createRoom(
           challengeDone: false,
           flushedForMatchKey: '',
           flushedAtMs: 0,
+          flushSeq: 0,
           mood: 'idle',
           activeTool: 'foam',
           slowedUntilMs: 0,
@@ -229,6 +232,7 @@ export async function joinRoom(
           challengeDone: false,
           flushedForMatchKey: '',
           flushedAtMs: 0,
+          flushSeq: 0,
           mood: 'idle',
           activeTool: 'foam',
           slowedUntilMs: 0,
@@ -288,6 +292,7 @@ export async function joinRoom(
       challengeDone: false,
       flushedForMatchKey: '',
       flushedAtMs: 0,
+      flushSeq: 0,
       mood: 'idle',
       activeTool: 'foam',
       slowedUntilMs: 0,
@@ -637,6 +642,7 @@ export async function resetOwnMemberForMatch(
     challengeDone: false,
     flushedForMatchKey: '',
     flushedAtMs: 0,
+    flushSeq: 0,
     mood: 'idle',
     slowedUntilMs: 0,
     finishedAtMs: 0,
@@ -681,6 +687,7 @@ export async function syncMemberProgress(
     challengeDone?: boolean;
     flushedForMatchKey?: string;
     flushedAtMs?: number;
+    flushSeq?: number;
     mood: MoodId;
     activeTool: ToolId;
     finishedAtMs?: number;
@@ -693,11 +700,27 @@ export async function syncMemberProgress(
 ): Promise<boolean> {
   const memberRef = doc(db, ROOMS_COL, roomCode, 'members', memberId);
   const now = Date.now();
+  const safeProgress = sanitizeProgress(payload.progress);
+  const safeScore = sanitizeScore(payload.score);
+  const safeCombo = sanitizeCombo(payload.combo);
+  const safeSpots = sanitizeSpots(payload.spotsCleared);
+  const safeChallengeCount =
+    payload.challengeCount !== undefined ? sanitizeChallengeCount(payload.challengeCount) : undefined;
+  const safeChallengeDone =
+    payload.challengeDone !== undefined ? Boolean(payload.challengeDone) : undefined;
+  const safeFlushSeq =
+    payload.flushSeq !== undefined ? sanitizeFlushSeq(payload.flushSeq) : undefined;
+  const safeFlushedAtMs = payload.flushedForMatchKey
+    ? payload.flushedAtMs
+      ? sanitizeTimestamp(payload.flushedAtMs)
+      : now
+    : undefined;
+
   const updatePayload: Record<string, unknown> = {
-    progress: sanitizeProgress(payload.progress),
-    score: sanitizeScore(payload.score),
-    combo: sanitizeCombo(payload.combo),
-    spotsCleared: sanitizeSpots(payload.spotsCleared),
+    progress: safeProgress,
+    score: safeScore,
+    combo: safeCombo,
+    spotsCleared: safeSpots,
     mood: payload.mood,
     activeTool: payload.activeTool,
     lastHeartbeatMs: now,
@@ -705,15 +728,18 @@ export async function syncMemberProgress(
   if (payload.matchKey) {
     updatePayload.matchKey = payload.matchKey;
   }
-  if (payload.challengeCount !== undefined) {
-    updatePayload.challengeCount = sanitizeChallengeCount(payload.challengeCount);
+  if (safeChallengeCount !== undefined) {
+    updatePayload.challengeCount = safeChallengeCount;
   }
-  if (payload.challengeDone !== undefined) {
-    updatePayload.challengeDone = Boolean(payload.challengeDone);
+  if (safeChallengeDone !== undefined) {
+    updatePayload.challengeDone = safeChallengeDone;
   }
   if (payload.flushedForMatchKey) {
     updatePayload.flushedForMatchKey = payload.flushedForMatchKey;
-    updatePayload.flushedAtMs = payload.flushedAtMs ? sanitizeTimestamp(payload.flushedAtMs) : now;
+    updatePayload.flushedAtMs = safeFlushedAtMs;
+  }
+  if (safeFlushSeq !== undefined) {
+    updatePayload.flushSeq = safeFlushSeq;
   }
   if (payload.finishedAtMs && Number.isFinite(payload.finishedAtMs)) {
     updatePayload.finishedAtMs = sanitizeTimestamp(payload.finishedAtMs);
@@ -721,6 +747,71 @@ export async function syncMemberProgress(
   if (payload.slowedUntilMs !== undefined && Number.isFinite(payload.slowedUntilMs)) {
     updatePayload.slowedUntilMs = sanitizeTimestamp(payload.slowedUntilMs);
   }
+
+  const createFallbackDoc = (extra: Record<string, unknown>) => ({
+    memberId,
+    displayName: filterSafeDisplayName(payload.displayName || '', 'Bạn Nhỏ Spa').name.slice(0, 28),
+    avatarUrl: '',
+    charId: payload.charId || 'mai',
+    charStyle: normalizeCharacterStyle(payload.charStyle),
+    viewAngle: normalizeViewAngle(payload.viewAngle),
+    isBot: false,
+    ready: true,
+    buildVersion: BUILD_VERSION,
+    ...extra,
+  });
+
+  // Use a monotonic transaction for flush writes or sequenced writes so an older delayed
+  // snapshot (e.g. first 100% write) can never overwrite a newer score/challenge snapshot.
+  if (payload.flushedForMatchKey || safeFlushSeq !== undefined) {
+    try {
+      await runTransaction(db, async (txn) => {
+        const snap = await txn.get(memberRef);
+        if (!snap.exists()) {
+          txn.set(memberRef, createFallbackDoc(updatePayload), { merge: true });
+          return;
+        }
+        const existing = mapMemberDoc(memberId, snap.data());
+        const incoming = {
+          matchKey: payload.matchKey || existing.matchKey,
+          flushSeq: safeFlushSeq,
+          flushedAtMs: safeFlushedAtMs,
+          score: safeScore,
+          progress: safeProgress,
+          challengeCount: safeChallengeCount ?? existing.challengeCount ?? 0,
+          challengeDone: safeChallengeDone ?? Boolean(existing.challengeDone),
+        };
+        const isAllowed = isNewerOrEqualMemberProgress(existing, incoming);
+        if (!isAllowed) {
+          // Existing doc is strictly newer for this match; only stamp heartbeat if needed
+          // and never regress score/progress/challenge fields.
+          if (payload.flushedForMatchKey && existing.flushedForMatchKey !== payload.flushedForMatchKey) {
+            txn.update(memberRef, {
+              flushedForMatchKey: payload.flushedForMatchKey,
+              flushedAtMs: Math.max(now, sanitizeTimestamp(existing.flushedAtMs)),
+              lastHeartbeatMs: now,
+            });
+          }
+          return;
+        }
+        const mergedPayload: Record<string, unknown> = { ...updatePayload };
+        if (payload.flushedForMatchKey) {
+          mergedPayload.flushedAtMs = Math.max(
+            safeFlushedAtMs || now,
+            sanitizeTimestamp(existing.flushedAtMs)
+          );
+        }
+        if (safeFlushSeq !== undefined) {
+          mergedPayload.flushSeq = Math.max(safeFlushSeq, sanitizeFlushSeq(existing.flushSeq));
+        }
+        txn.update(memberRef, mergedPayload);
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   try {
     await updateDoc(memberRef, updatePayload);
     return true;
@@ -728,22 +819,7 @@ export async function syncMemberProgress(
     const code = (err as { code?: unknown } | null)?.code;
     if (code === 'not-found' || /no document to update/i.test(String(err))) {
       try {
-        await setDoc(
-          memberRef,
-          {
-            memberId,
-            displayName: filterSafeDisplayName(payload.displayName || '', 'Bạn Nhỏ Spa').name.slice(0, 28),
-            avatarUrl: '',
-            charId: payload.charId || 'mai',
-            charStyle: normalizeCharacterStyle(payload.charStyle),
-            viewAngle: normalizeViewAngle(payload.viewAngle),
-            isBot: false,
-            ready: true,
-            buildVersion: BUILD_VERSION,
-            ...updatePayload,
-          },
-          { merge: true }
-        );
+        await setDoc(memberRef, createFallbackDoc(updatePayload), { merge: true });
         return true;
       } catch {
         return false;
@@ -1151,6 +1227,7 @@ function mapMemberDoc(id: string, data: Record<string, unknown>): RoomMember {
     flushedForMatchKey:
       typeof data.flushedForMatchKey === 'string' ? data.flushedForMatchKey : '',
     flushedAtMs: sanitizeTimestamp(data.flushedAtMs),
+    flushSeq: sanitizeFlushSeq(data.flushSeq),
     mood: (data.mood as MoodId) || 'idle',
     activeTool: (data.activeTool as ToolId) || 'foam',
     slowedUntilMs: sanitizeTimestamp(data.slowedUntilMs),

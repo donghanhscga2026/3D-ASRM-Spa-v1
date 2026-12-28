@@ -67,6 +67,7 @@ import {
   resolveFrozenPanelMembers,
   sanitizeChallengeCount,
   sanitizeCombo,
+  sanitizeFlushSeq,
   sanitizeProgress,
   sanitizeProgressFloat,
   sanitizeScore,
@@ -268,7 +269,6 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   const [lobbyError, setLobbyError] = useState<string | null>(null);
   const [lookBusy, setLookBusy] = useState(false);
   const [arenaTab, setArenaTab] = useState<'tools' | 'skills' | 'beds'>('tools');
-  const [arenaGuideOpen, setArenaGuideOpen] = useState(false);
   const [arenaDockCollapsed, setArenaDockCollapsed] = useState(false);
   const [resultsTab, setResultsTab] = useState<'summary' | 'card'>('summary');
 
@@ -306,9 +306,11 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   const isLeavingSelfRef = useRef(false);
   const matchEndedRef = useRef(false);
   const flushedMatchKeyRef = useRef<string | null>(null);
+  const localStateSeqRef = useRef(0);
+  const flushedStateSeqRef = useRef(0);
   const finalizingStartedAtRef = useRef<number | null>(null);
   const finalizeInFlightRef = useRef(false);
-  const flushInFlightRef = useRef<{ matchKey: string; promise: Promise<boolean> } | null>(null);
+  const flushInFlightRef = useRef<{ matchKey: string; seq: number; promise: Promise<boolean> } | null>(null);
   const activeToolRef = useRef<ToolId>('foam');
   const lastLivePayloadRef = useRef<{
     matchKey: string;
@@ -416,67 +418,99 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   );
 
   // Immediately flush own latest state & mark flushedForMatchKey so other players wait cleanly and get exact final stats.
-  // Deduplicates concurrent callers so finalize always awaits the exact in-flight flush promise.
+  // NEVER short-circuits when newer local state (score/progress/challenge) was produced after an earlier 100% flush!
+  // Re-flushes in a loop if localStateSeqRef advances while a write is in flight.
   const flushOwnFinalProgress = useCallback(
     async (code: string, matchKey: string, markFinishedNow = false): Promise<boolean> => {
       if (!userUid || !code || !matchKey) return false;
-      if (flushInFlightRef.current?.matchKey === matchKey) {
-        return flushInFlightRef.current.promise;
-      }
+
       if (trailingSyncTimerRef.current !== null) {
         window.clearTimeout(trailingSyncTimerRef.current);
         trailingSyncTimerRef.current = null;
       }
-      const p = lastLivePayloadRef.current;
-      const now = Date.now();
-      const finishedAtMs =
-        p.finishedAtMs > 0
-          ? p.finishedAtMs
-          : p.progress >= 100 || markFinishedNow
-            ? now
-            : 0;
-      if (finishedAtMs > 0 && p.finishedAtMs === 0) {
-        lastLivePayloadRef.current = { ...p, finishedAtMs };
+
+      const inFlight = flushInFlightRef.current;
+      if (inFlight && inFlight.matchKey === matchKey) {
+        // Wait for the current write first; if newer local state arrived while it was in flight, fall through to flush it!
+        const firstOk = await inFlight.promise;
+        if (
+          flushedMatchKeyRef.current === matchKey &&
+          flushedStateSeqRef.current >= localStateSeqRef.current
+        ) {
+          return firstOk;
+        }
       }
+
       const myCharIdHint = myMember?.charId || state.selectedChar;
       const myStyleHint = normalizeCharacterStyle(myMember?.charStyle ?? state.characterStyle);
       const myAngleHint = normalizeViewAngle(myMember?.viewAngle ?? state.viewAngle);
-      const promise = syncMemberProgress(code, userUid, {
-        matchKey,
-        progress: p.progress,
-        score: p.score,
-        combo: p.combo,
-        spotsCleared: p.spotsCleared,
-        challengeCount: p.challengeCount,
-        challengeDone: p.challengeDone,
-        flushedForMatchKey: matchKey,
-        flushedAtMs: now,
-        mood: p.mood,
-        activeTool: p.activeTool,
-        displayName: myDisplayName,
-        charId: myCharIdHint,
-        charStyle: myStyleHint,
-        viewAngle: myAngleHint,
-        ...(finishedAtMs > 0 ? { finishedAtMs } : {}),
-      })
-        .then((ok) => {
-          if (ok) {
-            flushedMatchKeyRef.current = matchKey;
+
+      const runLoop = async (): Promise<boolean> => {
+        let lastOk = false;
+        // Max 4 iterations guards against pathological thrashing while catching pops/skills right after 100%
+        for (let attempt = 0; attempt < 4; attempt++) {
+          const p = lastLivePayloadRef.current;
+          const now = Date.now();
+          const sentSeq = Math.max(1, localStateSeqRef.current);
+          if (localStateSeqRef.current < sentSeq) {
+            localStateSeqRef.current = sentSeq;
           }
-          return ok;
-        })
-        .finally(() => {
-          if (flushInFlightRef.current?.matchKey === matchKey) {
-            flushInFlightRef.current = null;
+          const finishedAtMs =
+            p.finishedAtMs > 0
+              ? p.finishedAtMs
+              : p.progress >= 100 || markFinishedNow
+                ? now
+                : 0;
+          if (finishedAtMs > 0 && p.finishedAtMs === 0) {
+            lastLivePayloadRef.current = { ...p, finishedAtMs };
           }
-        });
-      flushInFlightRef.current = { matchKey, promise };
+          const ok = await syncMemberProgress(code, userUid, {
+            matchKey,
+            progress: p.progress,
+            score: p.score,
+            combo: p.combo,
+            spotsCleared: p.spotsCleared,
+            challengeCount: p.challengeCount,
+            challengeDone: p.challengeDone,
+            flushedForMatchKey: matchKey,
+            flushedAtMs: now,
+            flushSeq: sentSeq,
+            mood: p.mood,
+            activeTool: p.activeTool,
+            displayName: myDisplayName,
+            charId: myCharIdHint,
+            charStyle: myStyleHint,
+            viewAngle: myAngleHint,
+            ...(finishedAtMs > 0 ? { finishedAtMs } : {}),
+          });
+          lastOk = ok;
+          if (!ok) {
+            break;
+          }
+          flushedMatchKeyRef.current = matchKey;
+          flushedStateSeqRef.current = Math.max(flushedStateSeqRef.current, sentSeq);
+          // If no newer local changes occurred while sending, we are fully up to date!
+          if (localStateSeqRef.current <= flushedStateSeqRef.current) {
+            break;
+          }
+        }
+        return lastOk;
+      };
+
+      const startSeq = Math.max(1, localStateSeqRef.current);
+      const promise = runLoop().finally(() => {
+        if (flushInFlightRef.current?.promise === promise) {
+          flushInFlightRef.current = null;
+        }
+      });
+      flushInFlightRef.current = { matchKey, seq: startSeq, promise };
       return promise;
     },
     [userUid, myMember?.charId, myMember?.charStyle, myMember?.viewAngle, state.selectedChar, state.characterStyle, state.viewAngle, myDisplayName]
   );
 
   // Keep local ref synced with latest own match stats for immediate/trailing flushes.
+  // Bumps localStateSeqRef whenever any gameplay field changes (even if progress >= 100!).
   // Once time-up lock engages (matchEndedRef / frozenResultsRef / finalResults / clock expired), NEVER mutate lastLivePayloadRef!
   useEffect(() => {
     const curKey = room ? makeMatchKey(room.roomCode, room.startedAtMs) : '';
@@ -492,18 +526,39 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     ) {
       return;
     }
-    lastLivePayloadRef.current = {
-      ...lastLivePayloadRef.current,
-      matchKey: curKey,
-      progress: sanitizeProgressFloat(myProgress),
-      score: sanitizeScore(myScore),
-      combo: sanitizeCombo(myCombo),
-      spotsCleared: clearedSpots.length,
-      challengeCount: sanitizeChallengeCount(challengeCount),
-      challengeDone: Boolean(challengeDone),
-      mood: myMood,
-      activeTool,
-    };
+    const prev = lastLivePayloadRef.current;
+    const nextProg = sanitizeProgressFloat(myProgress);
+    const nextScore = sanitizeScore(myScore);
+    const nextCombo = sanitizeCombo(myCombo);
+    const nextSpots = clearedSpots.length;
+    const nextChallengeCount = sanitizeChallengeCount(challengeCount);
+    const nextChallengeDone = Boolean(challengeDone);
+    const changed =
+      prev.matchKey !== curKey ||
+      prev.progress !== nextProg ||
+      prev.score !== nextScore ||
+      prev.combo !== nextCombo ||
+      prev.spotsCleared !== nextSpots ||
+      prev.challengeCount !== nextChallengeCount ||
+      prev.challengeDone !== nextChallengeDone ||
+      prev.mood !== myMood ||
+      prev.activeTool !== activeTool;
+
+    if (changed) {
+      localStateSeqRef.current += 1;
+      lastLivePayloadRef.current = {
+        ...prev,
+        matchKey: curKey,
+        progress: nextProg,
+        score: nextScore,
+        combo: nextCombo,
+        spotsCleared: nextSpots,
+        challengeCount: nextChallengeCount,
+        challengeDone: nextChallengeDone,
+        mood: myMood,
+        activeTool,
+      };
+    }
   }, [
     room?.roomCode,
     room?.startedAtMs,
@@ -637,23 +692,60 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     return unsub;
   }, [roomCode, applyCanonicalFrozen]);
 
-  // Heartbeat in lobby, playing, and finished so disconnect/closed tab is caught within seconds
+  // Heartbeat in lobby, playing, and finished so disconnect/closed tab is caught within seconds.
+  // During playing, also piggyback a progress flush whenever local state is ahead of last flushed seq.
   useEffect(() => {
     if (!roomCode || !userUid || !room) return;
-    void sendMemberHeartbeat(roomCode, userUid);
-    const hb = window.setInterval(() => {
+    const tick = () => {
       void sendMemberHeartbeat(roomCode, userUid);
-    }, HEARTBEAT_INTERVAL_MS);
+      const curRoom = lastRoomRef.current;
+      if (
+        curRoom &&
+        curRoom.status === 'playing' &&
+        !frozenResultsRef.current &&
+        curRoom.startedAtMs > 0
+      ) {
+        const curKey = makeMatchKey(curRoom.roomCode, curRoom.startedAtMs);
+        if (
+          lastLivePayloadRef.current.matchKey === curKey &&
+          localStateSeqRef.current > flushedStateSeqRef.current
+        ) {
+          void flushOwnFinalProgress(roomCode, curKey, false);
+        }
+      }
+    };
+    tick();
+    const hb = window.setInterval(tick, HEARTBEAT_INTERVAL_MS);
     return () => window.clearInterval(hb);
-  }, [roomCode, userUid, room?.status]);
+  }, [roomCode, userUid, room?.status, flushOwnFinalProgress]);
 
-  // Best-effort cleanup when user closes tab/window.
+  // Best-effort flush on visibilitychange (hidden) / pagehide / beforeunload, plus lobby cleanup.
   // CRITICAL: NEVER delete members/{uid} during 'playing' or 'finished'!
   // Only delete in 'lobby' — mid-match tab close/reload must keep the player's doc alive
   // so their score, progress, challenge counter, name, and style survive rejoin!
   useEffect(() => {
     if (!roomCode || !userUid) return;
+    const flushPendingIfActive = () => {
+      const curRoom = lastRoomRef.current;
+      if (!curRoom || frozenResultsRef.current || curRoom.startedAtMs <= 0) return;
+      if (curRoom.status === 'playing' || curRoom.status === 'finished') {
+        const curKey = makeMatchKey(curRoom.roomCode, curRoom.startedAtMs);
+        if (
+          lastLivePayloadRef.current.matchKey === curKey &&
+          (flushedMatchKeyRef.current !== curKey ||
+            localStateSeqRef.current > flushedStateSeqRef.current)
+        ) {
+          void flushOwnFinalProgress(roomCode, curKey, false);
+        }
+      }
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPendingIfActive();
+      }
+    };
     const handleUnload = () => {
+      flushPendingIfActive();
       const curStatus = lastRoomRef.current?.status;
       if (isHost && curStatus === 'lobby') {
         void deleteRoom(roomCode);
@@ -664,13 +756,15 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         void leaveRoom(roomCode, userUid);
       }
     };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('pagehide', handleUnload);
     window.addEventListener('beforeunload', handleUnload);
     return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pagehide', handleUnload);
       window.removeEventListener('beforeunload', handleUnload);
     };
-  }, [roomCode, userUid, isHost]);
+  }, [roomCode, userUid, isHost, flushOwnFinalProgress]);
 
   // Track peers leaving or declining rematch for clear Vietnamese notices
   useEffect(() => {
@@ -751,6 +845,8 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         setFinalizeTimedOut(false);
         rewardedMatchKeyRef.current = null;
         flushedMatchKeyRef.current = null;
+        localStateSeqRef.current = 0;
+        flushedStateSeqRef.current = 0;
         finalizingStartedAtRef.current = null;
         finalizeInFlightRef.current = false;
         matchEndedRef.current = false;
@@ -792,6 +888,8 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       setFinalizeTimedOut(false);
       rewardedMatchKeyRef.current = null;
       flushedMatchKeyRef.current = null;
+      localStateSeqRef.current = 0;
+      flushedStateSeqRef.current = 0;
       finalizingStartedAtRef.current = null;
       finalizeInFlightRef.current = false;
       matchEndedRef.current = false;
@@ -829,6 +927,9 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
           if (rejoin.displayName && rejoin.displayName !== 'Bạn Nhỏ Spa') {
             setGuestNameInput(rejoin.displayName);
           }
+          const restoredSeq = sanitizeFlushSeq(member?.flushSeq);
+          localStateSeqRef.current = Math.max(1, restoredSeq);
+          flushedStateSeqRef.current = restoredSeq;
           lastLivePayloadRef.current = {
             matchKey,
             progress: rejoin.progress,
@@ -987,6 +1088,8 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       const res = await ensureOwnFlushedBeforeFinalize({
         matchKey,
         getFlushedMatchKey: () => flushedMatchKeyRef.current,
+        getLocalSeq: () => localStateSeqRef.current,
+        getFlushedSeq: () => flushedStateSeqRef.current,
         flushNow: () => flushOwnFinalProgress(roomCode, matchKey, false),
         force,
         lastAttemptMs: lastFlushAttemptMs,
@@ -1538,6 +1641,8 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     hostLeftStickyRef.current = false;
     roomClosedStickyRef.current = false;
     flushedMatchKeyRef.current = null;
+    localStateSeqRef.current = 0;
+    flushedStateSeqRef.current = 0;
     finalizingStartedAtRef.current = null;
     finalizeInFlightRef.current = false;
     matchEndedRef.current = false;
@@ -1605,19 +1710,10 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     }
   };
 
-  // Fast progress sync (~350ms) with trailing flush AND immediate send on challenge completion / 100%
+  // Fast progress sync (~900ms) with trailing flush AND immediate send on challenge completion / 100%.
+  // ALWAYS reads the truly latest lastLivePayloadRef + localStateSeqRef at send time so older closures never downgrade newer data.
   const pushProgressThrottled = useCallback(
-    (
-      matchKey: string,
-      nextProg: number,
-      nextScore: number,
-      nextCombo: number,
-      spots: number,
-      nextChallengeCount: number,
-      nextChallengeDone: boolean,
-      nextMood: MoodId,
-      forceImmediate = false
-    ) => {
+    (matchKey: string, forceImmediate = false) => {
       if (
         !roomCode ||
         !userUid ||
@@ -1633,7 +1729,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         return;
       }
       const now = Date.now();
-      const sendNow = () => {
+      const sendLatestNow = () => {
         if (
           isMatchInputLocked({
             status: lastRoomRef.current?.status ?? null,
@@ -1645,14 +1741,19 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         ) {
           return;
         }
-        lastSyncRef.current = Date.now();
         const latest = lastLivePayloadRef.current;
         if (latest.matchKey !== matchKey) return;
+        const sendTime = Date.now();
+        lastSyncRef.current = sendTime;
+        const sentSeq = Math.max(1, localStateSeqRef.current);
+        if (localStateSeqRef.current < sentSeq) {
+          localStateSeqRef.current = sentSeq;
+        }
         const finAt =
           latest.finishedAtMs > 0
             ? latest.finishedAtMs
             : latest.progress >= 100
-              ? Date.now()
+              ? sendTime
               : 0;
         if (finAt > 0 && latest.finishedAtMs === 0) {
           lastLivePayloadRef.current = { ...latest, finishedAtMs: finAt };
@@ -1665,6 +1766,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
           spotsCleared: latest.spotsCleared,
           challengeCount: latest.challengeCount,
           challengeDone: latest.challengeDone,
+          flushSeq: sentSeq,
           mood: latest.mood,
           activeTool: latest.activeTool,
           displayName: myDisplayName,
@@ -1672,53 +1774,34 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
           charStyle: normalizeCharacterStyle(myMember?.charStyle ?? state.characterStyle),
           viewAngle: normalizeViewAngle(myMember?.viewAngle ?? state.viewAngle),
           ...(finAt > 0 ? { finishedAtMs: finAt } : {}),
+        }).then((ok) => {
+          if (ok && sentSeq > flushedStateSeqRef.current) {
+            // Note: do NOT set flushedMatchKeyRef here (only flushOwnFinalProgress stamps flushedForMatchKey).
+            flushedStateSeqRef.current = Math.max(flushedStateSeqRef.current, 0);
+          }
         });
       };
 
+      const latestProg = lastLivePayloadRef.current.progress;
       if (
         forceImmediate ||
-        nextProg >= 100 ||
+        latestProg >= 100 ||
         now - lastSyncRef.current >= PROGRESS_SYNC_THROTTLE_MS
       ) {
         if (trailingSyncTimerRef.current !== null) {
           window.clearTimeout(trailingSyncTimerRef.current);
           trailingSyncTimerRef.current = null;
         }
-        lastSyncRef.current = now;
-        const finAt =
-          lastLivePayloadRef.current.finishedAtMs > 0
-            ? lastLivePayloadRef.current.finishedAtMs
-            : nextProg >= 100
-              ? now
-              : 0;
-        if (finAt > 0 && lastLivePayloadRef.current.finishedAtMs === 0) {
-          lastLivePayloadRef.current = { ...lastLivePayloadRef.current, finishedAtMs: finAt };
-        }
-        void syncMemberProgress(roomCode, userUid, {
-          matchKey,
-          progress: nextProg,
-          score: nextScore,
-          combo: nextCombo,
-          spotsCleared: spots,
-          challengeCount: nextChallengeCount,
-          challengeDone: nextChallengeDone,
-          mood: nextMood,
-          activeTool,
-          displayName: myDisplayName,
-          charId: myMember?.charId || state.selectedChar,
-          charStyle: normalizeCharacterStyle(myMember?.charStyle ?? state.characterStyle),
-          viewAngle: normalizeViewAngle(myMember?.viewAngle ?? state.viewAngle),
-          ...(finAt > 0 ? { finishedAtMs: finAt } : {}),
-        });
+        sendLatestNow();
       } else if (trailingSyncTimerRef.current === null) {
         const delay = Math.max(80, PROGRESS_SYNC_THROTTLE_MS - (now - lastSyncRef.current));
         trailingSyncTimerRef.current = window.setTimeout(() => {
           trailingSyncTimerRef.current = null;
-          sendNow();
+          sendLatestNow();
         }, delay);
       }
     },
-    [roomCode, userUid, activeTool, myDisplayName, myMember?.charId, myMember?.charStyle, myMember?.viewAngle, state.selectedChar, state.characterStyle, state.viewAngle]
+    [roomCode, userUid, myDisplayName, myMember?.charId, myMember?.charStyle, myMember?.viewAngle, state.selectedChar, state.characterStyle, state.viewAngle]
   );
 
   // Clean up trailing sync timer
@@ -1866,6 +1949,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     setMyCombo(nextCombo);
     setMyScore(nextScore);
     setMyMood(nextMood);
+    localStateSeqRef.current += 1;
     lastLivePayloadRef.current = {
       matchKey,
       progress: nextProg,
@@ -1880,17 +1964,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     };
 
     audioEngine.playTool(activeTool);
-    pushProgressThrottled(
-      matchKey,
-      nextProg,
-      nextScore,
-      nextCombo,
-      clearedSpots.length,
-      nextChallengeCount,
-      nextChallengeDone,
-      nextMood,
-      justCompletedChallenge || nextProg >= 100
-    );
+    pushProgressThrottled(matchKey, justCompletedChallenge || nextProg >= 100);
 
     if (nextProg >= 100 && roomCode) {
       void flushOwnFinalProgress(roomCode, matchKey, true).then(() => {
@@ -1970,6 +2044,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     setMyProgress(nextProg);
     setMyScore(nextScore);
     setMyMood('tickle');
+    localStateSeqRef.current += 1;
     lastLivePayloadRef.current = {
       matchKey,
       progress: nextProg,
@@ -1984,17 +2059,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     };
     audioEngine.playPop();
 
-    pushProgressThrottled(
-      matchKey,
-      nextProg,
-      nextScore,
-      myCombo,
-      nextSpots.length,
-      nextChallengeCount,
-      nextChallengeDone,
-      'tickle',
-      justCompletedChallenge || nextProg >= 100
-    );
+    pushProgressThrottled(matchKey, justCompletedChallenge || nextProg >= 100);
 
     if (nextProg >= 100 && roomCode) {
       void flushOwnFinalProgress(roomCode, matchKey, true).then(() => {
@@ -2098,33 +2163,38 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
 
   if ((!roomCode || !room) && !frozenResults) {
     return (
-      <section className="animate-screen-reveal relative z-10 flex-1 w-full max-w-full min-w-0 overflow-y-auto overflow-x-clip px-3 py-3 md:px-6 md:py-4 flex flex-col items-center justify-start">
-        <div className="w-full max-w-[980px] min-w-0 rounded-3xl bg-white/95 border border-white p-4 sm:p-5 md:p-6 shadow-[0_14px_38px_rgba(76,29,149,0.12)]">
-          {/* Compact header — never clipped at top */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5 mb-3.5 pb-3 border-b border-purple-100">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-pink-500 to-violet-500 text-white shadow-sm">
-                <Users className="h-5 w-5" />
-              </div>
+      <section className="animate-screen-reveal relative z-10 flex-1 w-full max-w-full min-w-0 overflow-y-auto overflow-x-clip px-2.5 py-2 md:px-5 md:py-3 flex flex-col items-center justify-start">
+        <div className="w-full max-w-[980px] min-w-0 rounded-3xl bg-white/95 border border-white p-3 sm:p-4 md:p-5 shadow-[0_14px_38px_rgba(76,29,149,0.12)]">
+          {/* Compact header with Back button so Entry actions stay above the fold on phone portrait & desktop */}
+          <div className="flex items-center justify-between gap-2 mb-2.5 pb-2 border-b border-purple-100">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => onNavigate('home')}
+                aria-label="Quay lại Trang chủ"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-purple-200 bg-purple-50 text-violet-900 hover:bg-purple-100 cursor-pointer"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </button>
               <div className="min-w-0">
                 <h2
-                  className="text-xl sm:text-2xl font-bold text-violet-950 leading-tight"
+                  className="text-base sm:text-xl font-bold text-violet-950 leading-tight"
                   style={{ fontFamily: 'var(--font-display)' }}
                 >
                   Chơi cùng bạn (Mã phòng riêng tư)
                 </h2>
-                <p className="text-[11px] sm:text-xs text-slate-600 leading-snug">
-                  Chỉ vào bằng mã mời riêng tư · Không ghép ngẫu nhiên với người lạ · {RANKING_RULE_TEXT}
+                <p className="text-[10.5px] sm:text-xs text-slate-600 leading-snug">
+                  Chỉ vào bằng mã mời · Không ghép người lạ · {RANKING_RULE_TEXT}
                 </p>
               </div>
             </div>
-            <span className="rounded-md bg-purple-50 border border-purple-200 px-2.5 py-0.5 font-mono text-[10px] font-bold text-violet-800 shrink-0">
+            <span className="hidden sm:inline-block rounded-md bg-purple-50 border border-purple-200 px-2 py-0.5 font-mono text-[10px] font-bold text-violet-800 shrink-0">
               {BUILD_LABEL}
             </span>
           </div>
 
           {roomDeletedNotice && (
-            <div className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-950">
+            <div className="mb-2 flex flex-wrap items-center gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-950">
               <AlertCircle className="h-4 w-4 text-amber-600 shrink-0" />
               <span className="flex-1 min-w-0">{roomDeletedNotice}</span>
               <button
@@ -2133,7 +2203,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                   resetRoomLocal();
                   setRoomDeletedNotice(null);
                 }}
-                className="rounded-full bg-amber-200 px-3 py-1 text-[11px] font-bold text-amber-950 cursor-pointer"
+                className="rounded-full bg-amber-200 px-3 py-0.5 text-[11px] font-bold text-amber-950 cursor-pointer"
               >
                 Đóng
               </button>
@@ -2141,42 +2211,89 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
           )}
 
           {inviteNotice && (
-            <div className="mb-3 rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2 text-xs font-bold text-emerald-900">
+            <div className="mb-2 rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-[11px] font-bold text-emerald-900">
               {inviteNotice}
             </div>
           )}
 
           {errorMsg && (
-            <div className="mb-3 rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2 text-xs font-semibold text-rose-700 break-words">
+            <div className="mb-2 rounded-xl bg-rose-50 border border-rose-200 px-3 py-1.5 text-[11px] font-semibold text-rose-700 break-words">
               {errorMsg}
             </div>
           )}
 
-          {/* 2-column desktop layout so Entry fits cleanly on ONE desktop screen */}
-          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] gap-3.5 items-stretch min-w-0">
-            {/* LEFT COLUMN: Safe Name + Style/Character/Angle Picker */}
-            <div className="flex flex-col gap-3 min-w-0">
-              <div className="rounded-2xl border border-sky-200 bg-sky-50/90 p-3 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Create + Join come FIRST on phone portrait (order-1) so BOTH buttons are above the fold without scrolling,
+              and stay on the RIGHT column on desktop (lg:order-2) for balanced 2-column fit on 1024x600 & 1366x768. */}
+          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.12fr)_minmax(0,0.88fr)] gap-2.5 sm:gap-3 items-stretch min-w-0">
+            {/* ACTIONS: Create Room + Join Room ("Vào phòng") — ALWAYS visible above the fold */}
+            <div className="order-1 lg:order-2 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2 min-w-0">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleCreateRoom}
+                className="flex flex-col items-center justify-center gap-1 rounded-2xl bg-gradient-to-br from-pink-500 to-violet-500 px-3 py-2.5 sm:py-3.5 text-white shadow-md hover:-translate-y-0.5 transition-all cursor-pointer min-h-[78px] lg:flex-1"
+              >
+                <div className="flex items-center gap-1.5">
+                  <Plus className="h-5 w-5 shrink-0" />
+                  <span className="text-base sm:text-lg font-extrabold leading-tight">Tạo phòng mới</span>
+                </div>
+                <span className="text-[10.5px] opacity-95 text-center leading-snug">
+                  2–4 người chơi · Giường trống để trống (không BOT)
+                </span>
+              </button>
+
+              <form
+                onSubmit={handleJoinRoom}
+                className="flex flex-col justify-center gap-1.5 rounded-2xl border-2 border-purple-100 bg-purple-50/70 p-2.5 sm:p-3"
+              >
+                <div className="text-xs sm:text-sm font-extrabold text-violet-950 flex items-center gap-1.5 leading-tight">
+                  <LogIn className="h-4 w-4 text-violet-600 shrink-0" />
+                  Vào phòng bằng mã mời
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={joinCodeInput}
+                    onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                    maxLength={8}
+                    placeholder="VD: AB12CD"
+                    aria-label="Mã phòng mời"
+                    className="min-w-0 flex-1 min-h-[42px] rounded-xl border border-purple-200 bg-white px-2.5 py-1.5 text-center text-sm sm:text-base font-black tracking-widest text-violet-950 uppercase focus:outline-none focus:ring-2 focus:ring-pink-400"
+                  />
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="min-h-[42px] shrink-0 rounded-xl bg-violet-600 px-3.5 sm:px-4 text-xs sm:text-sm font-bold text-white hover:bg-violet-700 cursor-pointer whitespace-nowrap"
+                  >
+                    {busy ? 'Đang vào...' : 'Vào phòng'}
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            {/* CUSTOMIZATION: Safe Name + Style/Character/Angle Picker */}
+            <div className="order-2 lg:order-1 flex flex-col gap-2 min-w-0">
+              <div className="rounded-2xl border border-sky-200 bg-sky-50/90 p-2.5 space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <label
                     htmlFor="guest-mp-name"
-                    className="text-xs font-extrabold text-sky-950"
+                    className="text-[11px] font-extrabold text-sky-950"
                   >
-                    Tên dễ thương của bạn {isGuestView && '(Chơi khách, không bắt buộc đăng nhập)'}
+                    Tên dễ thương {isGuestView && '(Khách, không cần đăng nhập)'}
                   </label>
                   {isGuestView && (
                     <button
                       type="button"
                       onClick={onRequestAuth}
-                      className="text-[11px] font-bold text-violet-700 hover:underline cursor-pointer"
+                      className="text-[10.5px] font-bold text-violet-700 hover:underline cursor-pointer"
                     >
-                      Đăng nhập Google / Email (tùy chọn)
+                      Đăng nhập (tùy chọn)
                     </button>
                   )}
                 </div>
                 {isGuestView && (
-                  <p className="rounded-xl bg-amber-50 border border-amber-200 px-2.5 py-1 text-[11px] font-semibold text-amber-900">
-                    Chơi khách chỉ để thử vui — KHÔNG lưu lên Bảng vinh danh chính thức.
+                  <p className="rounded-xl bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-semibold text-amber-900 leading-snug">
+                    Chơi khách KHÔNG lưu lên Bảng vinh danh chính thức.
                   </p>
                 )}
                 <input
@@ -2195,9 +2312,9 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                   }}
                   maxLength={28}
                   placeholder="Chọn tên gợi ý hoặc nhập tên thân thiện..."
-                  className="w-full rounded-xl border border-sky-200 bg-white px-3 py-1.5 text-sm font-bold text-violet-950 focus:outline-none focus:ring-2 focus:ring-pink-400"
+                  className="w-full min-h-[38px] rounded-xl border border-sky-200 bg-white px-2.5 py-1 text-sm font-bold text-violet-950 focus:outline-none focus:ring-2 focus:ring-pink-400"
                 />
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-1">
                   {SAFE_SUGGESTED_NAMES.slice(0, 8).map((sn) => (
                     <button
                       key={sn}
@@ -2206,17 +2323,12 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                         setGuestNameInput(sn);
                         onUpdateDisplayName(sn);
                       }}
-                      className="rounded-full border border-sky-200 bg-white px-2.5 py-0.5 text-[11px] font-bold text-sky-900 hover:bg-sky-100 cursor-pointer"
+                      className="rounded-full border border-sky-200 bg-white px-2 py-0.5 text-[10.5px] font-bold text-sky-900 hover:bg-sky-100 cursor-pointer"
                     >
                       {sn}
                     </button>
                   ))}
                 </div>
-                {isGuestView && (
-                  <p className="text-[10px] text-sky-800 leading-snug">
-                    An toàn cho bạn nhỏ: không chat tự do với người lạ, chỉ có nút gửi lời cổ vũ có sẵn.
-                  </p>
-                )}
               </div>
 
               {/* Entry Style / Character / Angle Picker */}
@@ -2227,17 +2339,17 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                   CHARACTERS.find((c) => c.id === state.selectedChar) || CHARACTERS[0];
                 const unlockedPool = CHARACTERS.filter((c) => state.unlockedChars.includes(c.id));
                 return (
-                  <div className="rounded-2xl border border-pink-200 bg-pink-50/60 p-3 space-y-2 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-                      <div className="h-12 w-12 rounded-2xl overflow-hidden border-2 border-white shadow-sm shrink-0">
+                  <div className="rounded-2xl border border-pink-200 bg-pink-50/60 p-2.5 space-y-1.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <div className="h-10 w-10 rounded-xl overflow-hidden border-2 border-white shadow-sm shrink-0">
                         <CharacterAvatar character={entryChar} style={entryStyle} angle={entryAngle} />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="text-xs font-extrabold text-violet-950 truncate">
+                        <div className="text-[11px] font-extrabold text-violet-950 leading-tight">
                           {entryChar.name} · {getStyleShortLabel(entryStyle)} · {getAngleShortLabel(entryAngle)}
                         </div>
-                        <div className="text-[10px] text-slate-600 leading-snug">
-                          Minh họa hư cấu an toàn · không phải ảnh người thật · không xếp hạng ngoại hình
+                        <div className="text-[9.5px] text-slate-600 leading-snug">
+                          Minh họa hư cấu an toàn · không phải ảnh người thật
                         </div>
                       </div>
                       <button
@@ -2250,20 +2362,20 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                           });
                           void handleApplyLook(pick.charId, pick.charStyle, pick.viewAngle);
                         }}
-                        className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100 cursor-pointer shrink-0"
+                        className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-1 text-[10.5px] font-bold text-amber-900 hover:bg-amber-100 cursor-pointer shrink-0"
                       >
-                        <Shuffle className="h-3.5 w-3.5" />
+                        <Shuffle className="h-3 w-3" />
                         Ngẫu nhiên
                       </button>
                     </div>
 
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-1">
                       {CHARACTER_STYLE_LIST.map((stId) => (
                         <button
                           key={stId}
                           type="button"
                           onClick={() => void handleApplyLook(state.selectedChar, stId, entryAngle)}
-                          className={`rounded-full px-2.5 py-1 text-[11px] font-bold cursor-pointer border whitespace-nowrap ${
+                          className={`rounded-full px-2 py-0.5 text-[10.5px] font-bold cursor-pointer border whitespace-nowrap ${
                             entryStyle === stId
                               ? 'bg-violet-600 text-white border-violet-600'
                               : 'bg-white text-violet-900 border-purple-200 hover:bg-purple-50'
@@ -2274,14 +2386,14 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                       ))}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[10px] font-bold text-slate-600">Góc nhìn:</span>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="text-[10px] font-bold text-slate-600">Góc:</span>
                       {CHARACTER_VIEW_ANGLES.map((ang) => (
                         <button
                           key={ang.id}
                           type="button"
                           onClick={() => void handleApplyLook(state.selectedChar, entryStyle, ang.id)}
-                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold cursor-pointer border whitespace-nowrap ${
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold cursor-pointer border whitespace-nowrap ${
                             entryAngle === ang.id
                               ? 'bg-pink-500 text-white border-pink-500'
                               : 'bg-white text-slate-700 border-purple-200 hover:bg-purple-50'
@@ -2297,7 +2409,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                           onChange={(e) =>
                             void handleApplyLook(e.target.value, entryStyle, entryAngle)
                           }
-                          className="rounded-full border border-purple-200 bg-white px-2.5 py-0.5 text-[10px] font-bold text-violet-950 focus:outline-none"
+                          className="rounded-full border border-purple-200 bg-white px-2 py-0.5 text-[10px] font-bold text-violet-950 focus:outline-none"
                         >
                           {unlockedPool.map((c) => (
                             <option key={c.id} value={c.id}>
@@ -2310,57 +2422,11 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                   </div>
                 );
               })()}
-            </div>
 
-            {/* RIGHT COLUMN: Create / Join Room Actions */}
-            <div className="flex flex-col justify-between gap-3 min-w-0">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={handleCreateRoom}
-                className="flex flex-1 flex-col items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-br from-pink-500 to-violet-500 p-5 text-white shadow-md hover:-translate-y-0.5 transition-all cursor-pointer"
-              >
-                <Plus className="h-7 w-7" />
-                <span className="text-lg font-extrabold">Tạo phòng mới</span>
-                <span className="text-xs opacity-90 text-center">
-                  Tối đa 4 người · Tối thiểu 2 người bắt đầu · Giường trống để trống (không BOT)
+              <div className="sm:hidden text-center pt-0.5">
+                <span className="inline-block rounded-md bg-purple-50 border border-purple-200 px-2 py-0.5 font-mono text-[9.5px] font-bold text-violet-800">
+                  {BUILD_LABEL}
                 </span>
-              </button>
-
-              <form
-                onSubmit={handleJoinRoom}
-                className="flex flex-col justify-between gap-2.5 rounded-2xl border-2 border-purple-100 bg-purple-50/70 p-4"
-              >
-                <div className="text-sm font-extrabold text-violet-950 flex items-center gap-1.5">
-                  <LogIn className="h-4 w-4 text-violet-600" />
-                  Vào phòng bằng mã mời
-                </div>
-                <input
-                  type="text"
-                  value={joinCodeInput}
-                  onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-                  maxLength={8}
-                  placeholder="VD: AB12CD"
-                  className="w-full rounded-xl border border-purple-200 bg-white px-3 py-2 text-center text-base font-black tracking-widest text-violet-950 uppercase focus:outline-none focus:ring-2 focus:ring-pink-400"
-                />
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="w-full rounded-full bg-violet-600 py-2.5 text-sm font-bold text-white hover:bg-violet-700 cursor-pointer"
-                >
-                  {busy ? 'Đang vào phòng...' : 'Vào phòng'}
-                </button>
-              </form>
-
-              <div className="flex items-center justify-center pt-0.5">
-                <button
-                  type="button"
-                  onClick={() => onNavigate('home')}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-purple-200 bg-white px-5 py-2 text-xs font-bold text-violet-900 hover:bg-purple-50 cursor-pointer"
-                >
-                  <ArrowLeft className="h-4 w-4" />
-                  Quay lại Trang chủ
-                </button>
               </div>
             </div>
           </div>
@@ -2827,12 +2893,12 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
           return (
             <div
               key={`empty_${slotIdx}`}
-              className="rounded-xl border border-dashed border-purple-200/90 bg-purple-50/40 px-1.5 py-1 flex items-center gap-1.5 text-purple-400 min-w-0"
+              className="rounded-xl border border-dashed border-purple-200/90 bg-purple-50/40 px-1.5 py-1 flex items-center gap-1.5 text-purple-500 min-w-0"
             >
-              <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-purple-100 text-[9px] font-black text-purple-400 tabular-nums">
+              <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-purple-100 text-[9px] font-black text-purple-500 tabular-nums">
                 {slotIdx + 1}
               </span>
-              <span className="text-[10px] font-bold truncate">Giường {slotIdx + 1} · Trống</span>
+              <span className="text-[10px] font-bold leading-tight break-words">Giường {slotIdx + 1} · Trống</span>
             </div>
           );
         }
@@ -2844,15 +2910,15 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         return (
           <div
             key={m.memberId}
-            className={`rounded-xl border px-1.5 py-1 min-w-0 ${
+            className={`rounded-xl border px-1.5 py-0.5 min-w-0 ${
               isMe ? 'bg-pink-50 border-pink-300' : stale ? 'bg-rose-50/40 border-rose-200' : 'bg-purple-50/40 border-purple-100'
             }`}
           >
-            <div className="flex items-center gap-1.5 mb-0.5 min-w-0">
+            <div className="flex items-center gap-1 mb-0.5 min-w-0">
               <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-violet-600 text-[9px] font-black text-white tabular-nums">
                 {displayRank}
               </span>
-              <div className={`h-6 w-6 rounded-lg overflow-hidden border border-white shrink-0 ${stale ? 'grayscale opacity-75' : ''}`}>
+              <div className={`h-5 w-5 rounded-md overflow-hidden border border-white shrink-0 ${stale ? 'grayscale opacity-75' : ''}`}>
                 <CharacterAvatar
                   character={ch}
                   style={normalizeCharacterStyle(m.charStyle)}
@@ -2860,15 +2926,15 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                 />
               </div>
               <div className="min-w-0 flex-1">
-                <div className="text-[10px] font-extrabold text-violet-950 truncate flex items-center gap-1 min-w-0 leading-tight">
-                  <span className="truncate">{m.displayName}</span>
+                <div className="text-[9.5px] font-extrabold text-violet-950 flex items-center gap-0.5 min-w-0 leading-tight break-words">
+                  <span className="break-words leading-tight">{m.displayName}</span>
                   {stale && (
                     <span className="inline-flex shrink-0 text-rose-600" title="Mất kết nối">
                       <WifiOff className="h-2.5 w-2.5" />
                     </span>
                   )}
                 </div>
-                <div className="text-[9.5px] text-slate-600 tabular-nums font-semibold truncate leading-tight">
+                <div className="text-[9px] text-slate-600 tabular-nums font-semibold leading-tight break-words">
                   {m.isMissingDoc && !frozenResults ? (
                     <span className="text-rose-600 font-bold">Mất kết nối</span>
                   ) : isClockUpUnfrozen ? (
@@ -2879,7 +2945,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                     <>
                       {frozenResults ? '🔒 ' : `${mpEmoji} ${TOOL_MAP[m.activeTool]?.icon || '🫧'} `}
                       <strong className="text-violet-900">{m.score.toLocaleString('vi-VN')}đ</strong>
-                      {m.challengeDone && <span className="ml-1 text-emerald-700 font-bold">✓</span>}
+                      {m.challengeDone && <span className="ml-0.5 text-emerald-700 font-bold">✓</span>}
                     </>
                   ) : (
                     <span className="text-slate-400">Đồng bộ...</span>
@@ -2987,14 +3053,14 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
           </div>
         </div>
 
-        {/* ================= LANDSCAPE LEFT VERTICAL COLUMN (Match Info + Tools) ================= */}
+        {/* ================= LANDSCAPE LEFT VERTICAL COLUMN (Match Info + Tools — fits 1024x600 & 1366x768, no scroll, no ellipsis) ================= */}
         <aside
-          className="multi-area-left rounded-2xl bg-white/95 border border-purple-100 p-2 gap-2 shadow-sm"
+          className="multi-area-left rounded-2xl bg-white/95 border border-purple-100 p-1.5 gap-1.5 shadow-sm"
           aria-label="Thông tin trận và dụng cụ"
         >
-          <div className="space-y-1.5 border-b border-purple-100 pb-2">
-            <div className="flex items-center justify-between gap-1 text-[11px] font-extrabold">
-              <span className="rounded-lg bg-pink-100 px-2 py-0.5 text-pink-800 whitespace-nowrap">
+          <div className="space-y-1 border-b border-purple-100 pb-1.5">
+            <div className="flex items-center justify-between gap-1 text-[10.5px] font-extrabold">
+              <span className="rounded-lg bg-pink-100 px-1.5 py-0.5 text-pink-800 whitespace-nowrap">
                 {activeRoomCode}
               </span>
               <span
@@ -3005,18 +3071,18 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                 ⏱ {isResultsVisible ? '0s' : `${timeLeft}s`}
               </span>
             </div>
-            <div className="text-[10px] font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 truncate">
-              <Target className="h-3 w-3 inline mr-1" />
+            <div className="text-[9.5px] font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-1.5 py-1 leading-tight break-words">
+              <Target className="h-3 w-3 inline mr-0.5 -mt-0.5 shrink-0" />
               {activeChallenge.title} ({challengeProgressText})
             </div>
-            <div className="space-y-1">
+            <div className="space-y-0.5">
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-purple-100">
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-pink-400 to-amber-300 transition-[width] duration-150"
                   style={{ width: `${Math.min(100, shownMyProgress)}%` }}
                 />
               </div>
-              <div className="flex items-center justify-between text-[10px] font-black text-pink-700 tabular-nums">
+              <div className="flex items-center justify-between text-[9.5px] font-black text-pink-700 tabular-nums">
                 <span>{isClockUpUnfrozen ? 'Đang chốt…' : `${shownMyScore.toLocaleString('vi-VN')}đ`}</span>
                 <span>
                   {isClockUpUnfrozen
@@ -3029,22 +3095,22 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
               <button
                 type="button"
                 onClick={() => void handleCopyInviteLink(activeRoomCode)}
-                className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1 rounded-xl bg-sky-100 border border-sky-200 text-[10px] font-bold text-sky-900 cursor-pointer"
+                className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1 rounded-xl bg-sky-100 border border-sky-200 px-1 text-[9.5px] font-bold text-sky-900 leading-tight cursor-pointer"
               >
-                {copiedLink ? <Check className="h-3.5 w-3.5" /> : <Link2 className="h-3.5 w-3.5" />}
+                {copiedLink ? <Check className="h-3.5 w-3.5 shrink-0" /> : <Link2 className="h-3.5 w-3.5 shrink-0" />}
                 <span>{copiedLink ? 'Đã chép' : 'Link mời'}</span>
               </button>
               <button
                 type="button"
                 onClick={() => void handleLeave()}
-                className="min-h-[40px] rounded-xl border border-rose-200 bg-rose-50 px-2.5 text-[10px] font-bold text-rose-700 cursor-pointer"
+                className="min-h-[40px] rounded-xl border border-rose-200 bg-rose-50 px-2.5 text-[9.5px] font-bold text-rose-700 cursor-pointer shrink-0"
               >
                 Rời
               </button>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-1.5">
+          <div className="grid grid-cols-2 gap-1">
             {TOOLS.map((t) => (
               <button
                 key={t.id}
@@ -3054,30 +3120,21 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                   if (isArenaInputLocked) return;
                   setActiveTool(t.id);
                 }}
-                className={`flex flex-col items-center justify-center min-h-[42px] rounded-xl border-2 px-1 py-1 text-[10px] font-bold leading-tight cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed ${
+                className={`flex flex-col items-center justify-center min-h-[44px] rounded-xl border-2 px-1 py-1 text-[9.5px] font-bold leading-tight text-center cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed ${
                   activeTool === t.id
                     ? 'bg-pink-50 border-pink-400 text-pink-900 shadow-sm'
                     : 'bg-purple-50/80 border-transparent text-violet-900 hover:bg-purple-100'
                 }`}
               >
-                <span className="text-base leading-none">{t.icon}</span>
-                <span className="mt-0.5 truncate max-w-full">{t.label}</span>
+                <span className="text-sm leading-none">{t.icon}</span>
+                <span className="mt-0.5 break-words">{t.label}</span>
               </button>
             ))}
           </div>
 
-          <button
-            type="button"
-            onClick={() => setArenaGuideOpen((v) => !v)}
-            className="mt-auto w-full rounded-xl bg-sky-50 border border-sky-200 px-2 py-1.5 text-left text-[10px] font-semibold text-sky-900 cursor-pointer"
-          >
-            <div className="flex items-center gap-1 min-w-0">
-              <span className={arenaGuideOpen ? 'leading-snug' : 'truncate'}>
-                {arenaGuideOpen ? RANKING_RULE_TEXT : 'Luật chấm điểm'}
-              </span>
-              <span className="ml-auto shrink-0">{arenaGuideOpen ? '▲' : '▼'}</span>
-            </div>
-          </button>
+          <div className="mt-auto w-full rounded-xl bg-sky-50 border border-sky-200 px-1.5 py-1 text-left text-[9.5px] font-semibold text-sky-900 leading-tight break-words">
+            {RANKING_RULE_TEXT}
+          </div>
         </aside>
 
         {/* ================= CENTER UNOBSTRUCTED CHARACTER BED ================= */}
@@ -3212,22 +3269,22 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                           if (isArenaInputLocked) return;
                           setActiveTool(t.id);
                         }}
-                        className={`flex flex-col items-center justify-center min-w-0 min-h-[44px] rounded-xl border-2 px-1 py-0.5 text-[10px] font-bold leading-tight cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed ${
+                        className={`flex flex-col items-center justify-center min-w-0 min-h-[44px] rounded-xl border-2 px-1 py-0.5 text-[9.5px] font-bold leading-tight text-center cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed ${
                           activeTool === t.id
                             ? 'bg-pink-50 border-pink-400 text-pink-900'
                             : 'bg-purple-50/70 border-transparent text-violet-900'
                         }`}
                       >
                         <span className="text-sm leading-none">{t.icon}</span>
-                        <span className="mt-0.5 truncate max-w-full">{t.label}</span>
+                        <span className="mt-0.5 break-words">{t.label}</span>
                       </button>
                     ))}
                   </div>
-                  <div className="rounded-xl bg-sky-50 border border-sky-200 px-2 py-1 text-[10px] font-semibold text-sky-900 truncate">
+                  <div className="rounded-xl bg-sky-50 border border-sky-200 px-2 py-1 text-[9.5px] font-semibold text-sky-900 leading-tight break-words">
                     {isClockUpUnfrozen
                       ? 'Đang khóa giờ & chờ đồng bộ kết quả…'
                       : frozenResults
-                        ? 'Đã chốt kết quả chung — xem tab Giường hoặc hộp kết quả.'
+                        ? 'Đã chốt kết quả chung — xem tab Giường.'
                         : `${RANKING_RULE_TEXT}`}
                   </div>
                 </>
@@ -3242,7 +3299,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                           type="button"
                           disabled={cd > 0 || isArenaInputLocked}
                           onClick={() => handleUseSkill(sk.id)}
-                          className={`min-h-[34px] min-w-0 truncate rounded-xl px-1.5 text-[10px] font-extrabold text-white shadow-sm cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed bg-gradient-to-r ${sk.color}`}
+                          className={`min-h-[34px] min-w-0 rounded-xl px-1.5 py-0.5 text-[9.5px] font-extrabold leading-tight text-white shadow-sm cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed bg-gradient-to-r ${sk.color}`}
                         >
                           {sk.icon} {sk.name}
                           {cd > 0 ? ` ${cd}s` : ''}
@@ -3263,7 +3320,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                           setEffectToast(`Bạn đã gửi: ${text}`);
                           window.setTimeout(() => setEffectToast(null), 1800);
                         }}
-                        className="min-h-[30px] min-w-0 truncate rounded-full border border-pink-200 bg-pink-50 px-1.5 text-[9.5px] font-bold text-pink-800 cursor-pointer"
+                        className="min-h-[30px] min-w-0 rounded-xl border border-pink-200 bg-pink-50 px-1 py-0.5 text-[9px] font-bold leading-tight text-pink-800 cursor-pointer"
                       >
                         {cp.emoji} {cp.label}
                       </button>
@@ -3276,16 +3333,16 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
             </div>
           )}
 
-          {/* Landscape Right Column: Live 4 Beds + Support Skills + Cheers */}
-          <div className="landscape-play-only flex-col gap-2 min-w-0">
+          {/* Landscape Right Column: Live 4 Beds + Support Skills + Cheers (fits 1024x600 & 1366x768, no scroll, no ellipsis) */}
+          <div className="landscape-play-only flex-col gap-1.5 min-w-0">
             <div>
-              <div className="text-[11px] font-extrabold text-violet-950 mb-1 flex items-center justify-between gap-1">
-                <span className="flex items-center gap-1 truncate">
+              <div className="text-[10.5px] font-extrabold text-violet-950 mb-1 flex items-center justify-between gap-1">
+                <span className="flex items-center gap-1 leading-tight">
                   <Trophy className="h-3.5 w-3.5 text-amber-500 shrink-0" />
-                  <span className="truncate">4 giường trực tiếp</span>
+                  <span>4 giường</span>
                 </span>
-                <span className="text-[10px] font-bold text-slate-500 tabular-nums shrink-0">
-                  {frozenResults ? 'Đã chốt' : 'Trực tuyến'}{' '}
+                <span className="text-[9.5px] font-bold text-slate-600 tabular-nums shrink-0 whitespace-nowrap">
+                  {frozenResults ? 'Đã chốt' : 'Online'}{' '}
                   {frozenResults
                     ? rankedMembers.filter((m) => !m.isMissingDoc).length
                     : rankedMembers.filter((m) => !m.isMissingDoc && isMemberConnected(m)).length}
@@ -3295,8 +3352,8 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
               {renderLiveBedsList()}
             </div>
 
-            <div className="pt-1.5 border-t border-purple-100">
-              <div className="text-[10px] font-extrabold text-violet-800 mb-1">Thẻ hỗ trợ &amp; cổ vũ</div>
+            <div className="pt-1 border-t border-purple-100">
+              <div className="text-[9.5px] font-extrabold text-violet-800 mb-1">Thẻ hỗ trợ &amp; cổ vũ</div>
               <div className="grid grid-cols-2 gap-1">
                 {SKILLS.map((sk) => {
                   const cd = skillCooldowns[sk.id];
@@ -3308,8 +3365,8 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                       onClick={() => handleUseSkill(sk.id)}
                       className={`min-h-[38px] rounded-xl px-1.5 py-1 text-left text-white shadow-sm cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed bg-gradient-to-r ${sk.color}`}
                     >
-                      <div className="flex items-center justify-between text-[10px] font-extrabold gap-0.5">
-                        <span className="truncate">
+                      <div className="flex items-center justify-between text-[9.5px] font-extrabold leading-tight gap-0.5">
+                        <span className="break-words">
                           {sk.icon} {sk.name}
                         </span>
                         {cd > 0 && <span className="tabular-nums shrink-0">{cd}s</span>}
@@ -3320,9 +3377,9 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
               </div>
             </div>
 
-            <div className="pt-1.5 border-t border-purple-100">
-              <div className="text-[10px] font-extrabold text-pink-700 mb-1">Cổ vũ nhanh</div>
-              <div className="flex flex-wrap gap-1">
+            <div className="pt-1 border-t border-purple-100">
+              <div className="text-[9.5px] font-extrabold text-pink-700 mb-1">Cổ vũ nhanh</div>
+              <div className="grid grid-cols-2 gap-1">
                 {CHEER_PHRASES.map((cp) => (
                   <button
                     key={cp.id}
@@ -3335,7 +3392,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                       setEffectToast(`Bạn đã gửi: ${text}`);
                       window.setTimeout(() => setEffectToast(null), 1800);
                     }}
-                    className="min-h-[40px] rounded-full border border-pink-200 bg-pink-50 px-2.5 text-[10px] font-bold text-pink-800 hover:bg-pink-100 cursor-pointer whitespace-nowrap"
+                    className="min-h-[34px] rounded-xl border border-pink-200 bg-pink-50 px-1.5 py-0.5 text-[9.5px] font-bold leading-tight text-pink-800 hover:bg-pink-100 cursor-pointer text-center"
                   >
                     {cp.emoji} {cp.label}
                   </button>

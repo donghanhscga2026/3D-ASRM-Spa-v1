@@ -88,21 +88,96 @@ export function isMatchInputLocked(params: {
   return isMatchClockExpired(params.endsAtMs, params.nowMs);
 }
 
+export function sanitizeFlushSeq(val: unknown): number {
+  const n = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.floor(n);
+}
+
+/**
+ * Monotonic snapshot guard so delayed/out-of-order writes can never downgrade
+ * a newer score, progress, or challenge count written for the same matchKey.
+ */
+export function isNewerOrEqualMemberProgress(
+  existing: {
+    matchKey?: string;
+    flushSeq?: number;
+    flushedAtMs?: number;
+    score?: number;
+    progress?: number;
+    challengeCount?: number;
+    challengeDone?: boolean;
+  } | null | undefined,
+  incoming: {
+    matchKey?: string;
+    flushSeq?: number;
+    flushedAtMs?: number;
+    score?: number;
+    progress?: number;
+    challengeCount?: number;
+    challengeDone?: boolean;
+  }
+): boolean {
+  if (!existing) return true;
+  const exKey = existing.matchKey || '';
+  const inKey = incoming.matchKey || '';
+  // Different matchKey (e.g. rematch or first sync for a new match) -> allow incoming
+  if (inKey && exKey && exKey !== inKey) return true;
+  if (inKey && !exKey) return true;
+  if (!inKey && exKey) return false;
+
+  const exSeq = sanitizeFlushSeq(existing.flushSeq);
+  const inSeq = sanitizeFlushSeq(incoming.flushSeq);
+  if (inSeq > 0 || exSeq > 0) {
+    if (inSeq !== exSeq) return inSeq > exSeq;
+  }
+
+  const exScore = sanitizeScore(existing.score);
+  const inScore = sanitizeScore(incoming.score);
+  const exProg = sanitizeProgress(existing.progress);
+  const inProg = sanitizeProgress(incoming.progress);
+  const exCh = sanitizeChallengeCount(existing.challengeCount);
+  const inCh = sanitizeChallengeCount(incoming.challengeCount);
+  const exDone = Boolean(existing.challengeDone);
+  const inDone = Boolean(incoming.challengeDone);
+
+  // Never downgrade score, progress, or challenge completion within the same matchKey
+  if (inScore < exScore) return false;
+  if (inProg < exProg) return false;
+  if (inCh < exCh) return false;
+  if (!inDone && exDone) return false;
+
+  const exAt = sanitizeTimestamp(existing.flushedAtMs);
+  const inAt = sanitizeTimestamp(incoming.flushedAtMs);
+  if (inAt > 0 && exAt > 0 && inAt < exAt && inScore === exScore && inProg === exProg && inCh === exCh && inDone === exDone) {
+    return false;
+  }
+  return true;
+}
+
 /**
  * Guarantees own final score/progress/challenge flush is awaited before finalize reads state.
+ * Never short-circuits on matchKey alone when localStateSeq > flushedStateSeq (e.g. pop/skill after 100%).
  * Normal mode respects retry throttle and returns ok=false when not yet flushed (so finalize waits).
  * Timeout mode (force=true) bypasses throttle to make a final best-effort flush before DNF freeze.
  */
 export async function ensureOwnFlushedBeforeFinalize(params: {
   matchKey: string;
   getFlushedMatchKey: () => string | null;
+  getLocalSeq?: () => number;
+  getFlushedSeq?: () => number;
   flushNow: () => Promise<boolean>;
   force?: boolean;
   lastAttemptMs: number;
   retryMs: number;
   nowMs: number;
 }): Promise<{ ok: boolean; lastAttemptMs: number; skippedForThrottle: boolean }> {
-  if (params.matchKey && params.getFlushedMatchKey() === params.matchKey) {
+  const localSeq = params.getLocalSeq ? sanitizeFlushSeq(params.getLocalSeq()) : 0;
+  const flushedSeq = params.getFlushedSeq ? sanitizeFlushSeq(params.getFlushedSeq()) : 0;
+  const hasNewerLocal = params.getLocalSeq && params.getFlushedSeq ? localSeq > flushedSeq : false;
+  const keyMatches = Boolean(params.matchKey && params.getFlushedMatchKey() === params.matchKey);
+
+  if (keyMatches && !hasNewerLocal) {
     return { ok: true, lastAttemptMs: params.lastAttemptMs, skippedForThrottle: false };
   }
   if (!params.force && params.lastAttemptMs > 0 && params.nowMs - params.lastAttemptMs < params.retryMs) {
@@ -110,7 +185,13 @@ export async function ensureOwnFlushedBeforeFinalize(params: {
   }
   try {
     const ok = await params.flushNow();
-    return { ok: Boolean(ok), lastAttemptMs: params.nowMs, skippedForThrottle: false };
+    if (!ok) {
+      return { ok: false, lastAttemptMs: params.nowMs, skippedForThrottle: false };
+    }
+    const postLocalSeq = params.getLocalSeq ? sanitizeFlushSeq(params.getLocalSeq()) : 0;
+    const postFlushedSeq = params.getFlushedSeq ? sanitizeFlushSeq(params.getFlushedSeq()) : 0;
+    const stillDirty = params.getLocalSeq && params.getFlushedSeq ? postLocalSeq > postFlushedSeq : false;
+    return { ok: !stillDirty, lastAttemptMs: params.nowMs, skippedForThrottle: false };
   } catch {
     return { ok: false, lastAttemptMs: params.nowMs, skippedForThrottle: false };
   }

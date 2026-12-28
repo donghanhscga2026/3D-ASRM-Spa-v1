@@ -388,6 +388,7 @@ export interface RoomMember {
   challengeDone?: boolean;
   flushedForMatchKey?: string;
   flushedAtMs?: number;
+  flushSeq?: number;
   mood: MoodId;
   activeTool: ToolId;
   slowedUntilMs: number;

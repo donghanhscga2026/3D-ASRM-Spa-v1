@@ -33,6 +33,7 @@ import {
   extractRejoinMemberState,
   isCompleteFinalResults,
   isMatchInputLocked,
+  isNewerOrEqualMemberProgress,
   makeIdempotentMatchTxId,
   makeMatchKey,
   mergeParticipantsForLivePanel,
@@ -291,7 +292,7 @@ test('B5B character styles keep 3 safe styles & 4 angles with random look helper
 });
 
 test('B5.3.1 version, per-character safety metadata, snapshot name filter, and no auto testConnection', () => {
-  assert.equal(BUILD_VERSION, 'B5.3.4-2026.12.28');
+  assert.equal(BUILD_VERSION, 'B5.3.5-2026.12.28');
   assert.equal(CHARACTERS.length, 10);
   for (const ch of CHARACTERS) {
     assert.ok(ch.ageBand && ch.ageBand.length > 0, `${ch.id} missing ageBand`);
@@ -578,4 +579,147 @@ test('B5.3.4 frozen rankedMembers single-source (live 1655/78 vs frozen 1602/74)
     nowMs: 20000,
   });
   assert.equal(rejectedRes.ok, false);
+});
+
+test('B5.3.5 true latest flush after 100%: pop/skill raises score X -> Y and challenge count, no stale short-circuit or downgrade', async () => {
+  const room = makeRoom({
+    roomCode: 'FLS535',
+    startedAtMs: 1735350000000,
+    endsAtMs: 1735350075000,
+  });
+  const mk = makeMatchKey(room.roomCode, room.startedAtMs);
+
+  // Simulate client state:
+  // Step 1: player hits 100% via strokes -> score X = 1400, challengeCount = 3 (not done), seq = 1, flushed!
+  let flushedKey: string | null = mk;
+  let flushedSeq = 1;
+  let localSeq = 1;
+  let latestLocal = makeMember({
+    memberId: 'u1',
+    score: 1400,
+    progress: 100,
+    challengeCount: 3,
+    challengeDone: false,
+    flushSeq: 1,
+    matchKey: mk,
+    flushedForMatchKey: mk,
+    flushedAtMs: 1735350050000,
+  });
+  let serverDoc: RoomMember = { ...latestLocal };
+  let flushCalls = 0;
+
+  // Step 2: AFTER the 100% flush already ran, player pops a blemish / triggers precision skill ->
+  // score rises X -> Y = 1620, challengeCount = 4, challengeDone = true, localSeq advances to 2!
+  localSeq = 2;
+  latestLocal = {
+    ...latestLocal,
+    score: 1620,
+    progress: 100,
+    challengeCount: 4,
+    challengeDone: true,
+    flushSeq: localSeq,
+    flushedAtMs: 1735350053000,
+  };
+
+  // ensureOwnFlushedBeforeFinalize MUST NOT short-circuit on flushedKey === mk alone!
+  const res = await ensureOwnFlushedBeforeFinalize({
+    matchKey: mk,
+    getFlushedMatchKey: () => flushedKey,
+    getLocalSeq: () => localSeq,
+    getFlushedSeq: () => flushedSeq,
+    flushNow: async () => {
+      flushCalls += 1;
+      const incoming = { ...latestLocal, flushSeq: localSeq, flushedAtMs: 1735350053000 };
+      if (isNewerOrEqualMemberProgress(serverDoc, incoming)) {
+        serverDoc = incoming;
+      }
+      flushedKey = mk;
+      flushedSeq = localSeq;
+      return true;
+    },
+    lastAttemptMs: 0,
+    retryMs: 1500,
+    nowMs: 1735350054000,
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(flushCalls, 1, 'must re-flush newer score Y even after prior 100% flush');
+  assert.equal(serverDoc.score, 1620);
+  assert.equal(serverDoc.challengeCount, 4);
+  assert.equal(serverDoc.challengeDone, true);
+  assert.equal(serverDoc.flushSeq, 2);
+
+  // Delayed/out-of-order earlier 100% write (seq=1, score=1400, challengeCount=3) MUST be rejected
+  assert.equal(
+    isNewerOrEqualMemberProgress(serverDoc, {
+      matchKey: mk,
+      flushSeq: 1,
+      flushedAtMs: 1735350050000,
+      score: 1400,
+      progress: 100,
+      challengeCount: 3,
+      challengeDone: false,
+    }),
+    false
+  );
+
+  // Even without flushSeq, regressing score/challenge within same matchKey MUST be rejected
+  assert.equal(
+    isNewerOrEqualMemberProgress(
+      { matchKey: mk, score: 1620, progress: 100, challengeCount: 4, challengeDone: true, flushedAtMs: 1735350053000 },
+      { matchKey: mk, score: 1400, progress: 100, challengeCount: 3, challengeDone: false, flushedAtMs: 1735350055000 }
+    ),
+    false
+  );
+
+  // Newer write (seq=3, score=1700) MUST be accepted
+  assert.equal(
+    isNewerOrEqualMemberProgress(serverDoc, {
+      matchKey: mk,
+      flushSeq: 3,
+      flushedAtMs: 1735350056000,
+      score: 1700,
+      progress: 100,
+      challengeCount: 4,
+      challengeDone: true,
+    }),
+    true
+  );
+
+  // Finalize MUST freeze score Y = 1620 and latest challengeCount = 4 / challengeDone = true
+  const peer = makeMember({
+    memberId: 'u2',
+    displayName: 'Bạn B',
+    score: 1500,
+    progress: 92,
+    challengeCount: 2,
+    challengeDone: false,
+    matchKey: mk,
+    flushedForMatchKey: mk,
+  });
+  const snap = buildFinalResultsSnapshot(room, [serverDoc, peer], 'u1', 1735350076000);
+  const myRow = snap.rankedMembers.find((m) => m.memberId === 'u1')!;
+  assert.equal(myRow.score, 1620);
+  assert.equal(myRow.progress, 100);
+  assert.equal(myRow.challengeCount, 4);
+  assert.equal(myRow.challengeDone, true);
+  assert.equal(myRow.rank, 1);
+  assert.equal(myRow.challengeCoins, room.challenge.bonusCoins);
+
+  // Confirm calling ensureOwnFlushedBeforeFinalize again when flushedSeq === localSeq skips duplicate write
+  const secondRes = await ensureOwnFlushedBeforeFinalize({
+    matchKey: mk,
+    getFlushedMatchKey: () => flushedKey,
+    getLocalSeq: () => localSeq,
+    getFlushedSeq: () => flushedSeq,
+    flushNow: async () => {
+      flushCalls += 1;
+      return true;
+    },
+    lastAttemptMs: 0,
+    retryMs: 1500,
+    nowMs: 1735350060000,
+  });
+  assert.equal(secondRes.ok, true);
+  assert.equal(flushCalls, 1);
 });

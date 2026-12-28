@@ -1,7 +1,7 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.3.4-2026.12.28';
+export const BUILD_VERSION = 'B5.3.5-2026.12.28';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
 
 export interface BuildChangelogEntry {
@@ -12,6 +12,17 @@ export interface BuildChangelogEntry {
 }
 
 export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.3.5-2026.12.28',
+    date: '28/12/2026',
+    title: 'Luôn gửi điểm mới nhất khi chốt, gọn màn vào phòng & 2 cột vừa khít',
+    items: [
+      'Gửi điểm mới nhất (kèm số thứ tự flushSeq) ngay cả khi tiến độ đã đạt 100% mà bạn vẫn bấm nốt hoặc dùng hỗ trợ tăng điểm/thử thách.',
+      'Tự gửi bù khi chuyển tab, ẩn trang, nhịp heartbeat và chờ gửi xong trước khi chốt kết quả — không ghi đè điểm mới bằng gói cũ đến trễ.',
+      'Thu gọn 2 cột bên trên máy tính (1366×768 & 1024×600): hiển thị trọn vẹn trong một màn hình, không cuộn trong cột và không cắt chữ bằng dấu ….',
+      'Đưa nút Tạo phòng và Vào phòng lên ngay trên màn hình đầu (desktop và điện thoại dọc) không cần cuộn, giữ thanh công cụ điện thoại dọc gọn 34dvh không cuộn.',
+    ],
+  },
   {
     version: 'B5.3.4-2026.12.28',
     date: '28/12/2026',

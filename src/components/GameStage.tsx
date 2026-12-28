@@ -1160,7 +1160,7 @@ export const GameStage: React.FC<GameStageProps> = ({
         }`}
       >
         <Feather className="h-4 w-4 shrink-0" />
-        {!compactIconsOnly && <span className="truncate">Tự do</span>}
+        {!compactIconsOnly && <span>Tự do</span>}
       </button>
       <button
         type="button"
@@ -1189,29 +1189,29 @@ export const GameStage: React.FC<GameStageProps> = ({
         }`}
       >
         <CloudRain className="h-3.5 w-3.5 shrink-0" />
-        {!compactIconsOnly && <span className="truncate">Mưa</span>}
+        {!compactIconsOnly && <span>Mưa</span>}
       </button>
       <button
         type="button"
         onClick={onTogglePad}
         aria-label="Bật/tắt chuông thiền Spa"
         title="Chuông thiền Spa"
-        className={`inline-flex items-center justify-center gap-1 rounded-xl border min-h-[38px] min-w-[34px] px-1.5 text-[11px] font-bold transition-colors cursor-pointer shrink-0 ${
+        className={`inline-flex items-center justify-center gap-1 rounded-xl border min-h-[40px] min-w-[34px] px-1.5 text-[10.5px] font-bold transition-colors cursor-pointer shrink-0 ${
           isPadOn ? 'bg-emerald-500 border-emerald-500 text-white' : subtleBtn
         }`}
       >
         <Music className="h-3.5 w-3.5 shrink-0" />
-        {!compactIconsOnly && <span className="truncate">Thiền</span>}
+        {!compactIconsOnly && <span>Thiền</span>}
       </button>
       <button
         type="button"
         onClick={() => onNavigate('chars')}
         aria-label="Đổi nhân vật"
         title="Đổi nhân vật"
-        className={`inline-flex items-center justify-center gap-1 rounded-xl border min-h-[38px] min-w-[34px] px-1.5 text-[11px] font-bold transition-colors cursor-pointer shrink-0 ${subtleBtn}`}
+        className={`inline-flex items-center justify-center gap-1 rounded-xl border min-h-[40px] min-w-[34px] px-1.5 text-[10.5px] font-bold transition-colors cursor-pointer shrink-0 ${subtleBtn}`}
       >
         <Users className="h-3.5 w-3.5 shrink-0" />
-        {!compactIconsOnly && <span className="truncate">NV</span>}
+        {!compactIconsOnly && <span>NV</span>}
       </button>
     </>
   );
@@ -1231,8 +1231,8 @@ export const GameStage: React.FC<GameStageProps> = ({
           aria-disabled={!unlocked || timeLocked}
           className={`inline-flex items-center gap-1 rounded-xl border font-bold transition-all min-w-0 disabled:opacity-55 disabled:cursor-not-allowed ${
             vertical
-              ? 'w-full min-h-[38px] justify-between px-2 text-[11px] shrink-0'
-              : 'w-full min-h-[30px] justify-center px-1 text-[10px]'
+              ? 'w-full min-h-[40px] justify-between px-2 py-1 text-[10.5px] leading-tight shrink-0'
+              : 'w-full min-h-[30px] justify-center px-1 text-[9.5px] leading-tight'
           } ${
             !unlocked
               ? isDarkTheme
@@ -1247,7 +1247,7 @@ export const GameStage: React.FC<GameStageProps> = ({
                   : `${subtleBtn} cursor-pointer`
           }`}
         >
-          <span className="inline-flex items-center gap-0.5 min-w-0 truncate">
+          <span className="inline-flex items-center gap-1 min-w-0 text-left">
             {done ? (
               <Check className="h-3 w-3 shrink-0" />
             ) : !unlocked ? (
@@ -1255,10 +1255,10 @@ export const GameStage: React.FC<GameStageProps> = ({
             ) : (
               <span className="shrink-0">{step.index}.</span>
             )}
-            <span className="truncate">{step.shortTitle}</span>
+            <span className="break-words">{step.shortTitle}</span>
           </span>
           {vertical && (
-            <span className="text-[10px] opacity-80 tabular-nums shrink-0">{pctStep}%</span>
+            <span className="text-[9.5px] opacity-85 tabular-nums shrink-0">{pctStep}%</span>
           )}
         </button>
       );
@@ -1299,15 +1299,15 @@ export const GameStage: React.FC<GameStageProps> = ({
 
         {/* ================= LANDSCAPE LEFT VERTICAL COLUMN (Outside Canvas) ================= */}
         <aside
-          className={`play-area-left border-r p-2 gap-2 ${panelSurface}`}
+          className={`play-area-left border-r p-1.5 gap-1.5 ${panelSurface}`}
           aria-label="Thanh bước chăm sóc và tiến độ"
         >
           <div className="rounded-2xl border border-purple-200/40 p-2 space-y-1">
-            <div className="text-xs font-extrabold leading-tight truncate">
+            <div className="text-[11px] font-extrabold leading-tight break-words">
               Màn {state.sessionsCompleted + 1} · {character.name}
             </div>
             <div
-              className={`text-[10px] font-semibold truncate ${
+              className={`text-[9.5px] font-semibold leading-tight break-words ${
                 isDarkTheme ? 'text-pink-200' : 'text-pink-700'
               }`}
             >
@@ -1509,7 +1509,7 @@ export const GameStage: React.FC<GameStageProps> = ({
                             {tool.icon}
                             {isFav ? <span className="text-[9px] text-rose-500 ml-0.5">♥</span> : null}
                           </span>
-                          <span className="mt-0.5 truncate max-w-full">{tool.label}</span>
+                          <span className="mt-0.5 break-words">{tool.label}</span>
                         </button>
                       );
                     })}
@@ -1532,7 +1532,7 @@ export const GameStage: React.FC<GameStageProps> = ({
                             setActiveTool(tool.id);
                           }}
                           title={isFav ? `Sở thích của ${character.name}` : tool.label}
-                          className={`flex flex-col items-center justify-center rounded-xl border-2 min-h-[48px] px-1.5 py-1.5 text-[10px] font-bold leading-tight text-center transition-all cursor-pointer ${
+                          className={`flex flex-col items-center justify-center rounded-xl border-2 min-h-[48px] px-1 py-1 text-[9.5px] font-bold leading-tight text-center transition-all cursor-pointer ${
                             active
                               ? 'bg-pink-50 border-pink-400 text-pink-900 shadow-sm'
                               : recommended
@@ -1548,25 +1548,25 @@ export const GameStage: React.FC<GameStageProps> = ({
                             {tool.icon}
                             {isFav ? <span className="text-[9px] text-rose-500 ml-0.5">♥</span> : null}
                           </span>
-                          <span className="mt-0.5 truncate max-w-full">{tool.label}</span>
+                          <span className="mt-0.5 break-words">{tool.label}</span>
                         </button>
                       );
                     })}
                   </div>
 
-                  {/* Short one-line expandable guide */}
+                  {/* Short guide — full readable wrap on desktop, compact 1-line toggle on portrait */}
                   <button
                     type="button"
                     onClick={() => setGuideExpanded((v) => !v)}
-                    className={`w-full rounded-xl border px-2 py-1 min-h-[28px] text-left text-[10px] font-semibold cursor-pointer transition-colors ${
+                    className={`w-full rounded-xl border px-2 py-1 min-h-[28px] text-left text-[9.5px] font-semibold cursor-pointer transition-colors ${
                       isDarkTheme
                         ? 'bg-sky-900/45 border-sky-700/50 text-sky-100'
                         : 'bg-sky-50 border-sky-200/80 text-sky-900'
                     }`}
                   >
-                    <div className="flex items-center gap-1 min-w-0">
+                    <div className="flex items-start gap-1 min-w-0 leading-tight">
                       <span className="shrink-0">{STEP_TIPS[activeStep].icon}</span>
-                      <span className={guideExpanded ? 'leading-snug' : 'truncate'}>
+                      <span className="break-words">
                         {guideExpanded
                           ? `B${currentStepCfg.index}: ${currentStepCfg.hint} — ${STEP_TIPS[activeStep].text}`
                           : `B${currentStepCfg.index}: ${currentStepCfg.hint}`}
@@ -1578,16 +1578,16 @@ export const GameStage: React.FC<GameStageProps> = ({
                   </button>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-1 text-[9.5px] min-w-0">
+                <div className="grid grid-cols-2 gap-1 text-[9px] min-w-0">
                   <div className="min-w-0">
-                    <div className="font-bold opacity-60 mb-0.5 truncate">Góc máy</div>
-                    <div className="grid grid-cols-2 gap-1">
+                    <div className="font-bold opacity-65 mb-0.5 leading-tight">Góc máy</div>
+                    <div className="grid grid-cols-2 gap-0.5">
                       {CAMERA_PRESETS.map((cam) => (
                         <button
                           key={cam.id}
                           type="button"
                           onClick={() => handleSelectCamera(cam.id)}
-                          className={`min-h-[28px] rounded-lg px-1 font-bold cursor-pointer truncate ${
+                          className={`min-h-[23px] rounded-lg px-0.5 py-0.5 font-bold leading-tight cursor-pointer ${
                             cameraPreset === cam.id ? 'bg-pink-500 text-white' : subtleBtn
                           }`}
                         >
@@ -1598,8 +1598,8 @@ export const GameStage: React.FC<GameStageProps> = ({
                   </div>
 
                   <div className="min-w-0">
-                    <div className="font-bold opacity-60 mb-0.5 truncate">Ánh sáng</div>
-                    <div className="grid grid-cols-2 gap-1">
+                    <div className="font-bold opacity-65 mb-0.5 leading-tight">Ánh sáng</div>
+                    <div className="grid grid-cols-2 gap-0.5">
                       {(Object.keys(LIGHTING_PRESETS) as LightingPresetId[]).map((lid) => {
                         const p = LIGHTING_PRESETS[lid];
                         const active = state.lighting === lid;
@@ -1611,7 +1611,7 @@ export const GameStage: React.FC<GameStageProps> = ({
                               audioEngine.playChime('click');
                               onChangeLighting(lid);
                             }}
-                            className={`min-h-[28px] rounded-lg px-1 font-bold cursor-pointer truncate ${
+                            className={`min-h-[23px] rounded-lg px-0.5 py-0.5 font-bold leading-tight cursor-pointer ${
                               active ? 'bg-amber-400 text-amber-950' : subtleBtn
                             }`}
                           >
@@ -1623,7 +1623,7 @@ export const GameStage: React.FC<GameStageProps> = ({
                   </div>
 
                   <div className="col-span-2 min-w-0">
-                    <div className="font-bold opacity-60 mb-0.5 truncate">Phong cách</div>
+                    <div className="font-bold opacity-65 mb-0.5 leading-tight">Phong cách</div>
                     <div className="grid grid-cols-3 gap-1">
                       {(
                         [
@@ -1639,7 +1639,7 @@ export const GameStage: React.FC<GameStageProps> = ({
                             audioEngine.playChime('click');
                             onChangeCharacterStyle(st.id);
                           }}
-                          className={`min-h-[28px] rounded-lg px-1 font-bold cursor-pointer truncate ${
+                          className={`min-h-[24px] rounded-lg px-1 font-bold leading-tight cursor-pointer ${
                             state.characterStyle === st.id ? 'bg-emerald-500 text-white' : subtleBtn
                           }`}
                         >
@@ -1650,8 +1650,32 @@ export const GameStage: React.FC<GameStageProps> = ({
                   </div>
 
                   <div className="col-span-2 min-w-0">
-                    <div className="font-bold opacity-60 mb-0.5 truncate">Biểu cảm</div>
-                    <div className="grid grid-cols-3 gap-1">
+                    <div className="font-bold opacity-65 mb-0.5 leading-tight">Biểu cảm</div>
+                    <div className="portrait-play-grid grid-cols-6 gap-0.5">
+                      {MOOD_PRESETS.slice(0, 6).map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          disabled={timeLocked}
+                          aria-label={preset.shortLabel}
+                          title={preset.shortLabel}
+                          onClick={() => {
+                            if (isSoloInputLocked()) return;
+                            if (idleTimerRef.current !== null) {
+                              window.clearTimeout(idleTimerRef.current);
+                            }
+                            triggerMood(preset.id, preset.pillText);
+                            scheduleSadMood();
+                          }}
+                          className={`min-h-[26px] rounded-lg px-0.5 text-sm leading-none cursor-pointer disabled:opacity-55 ${
+                            mood === preset.id ? 'bg-rose-500 text-white' : subtleBtn
+                          }`}
+                        >
+                          {preset.emoji}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="hidden landscape-play-grid grid-cols-2 gap-1">
                       {MOOD_PRESETS.slice(0, 6).map((preset) => (
                         <button
                           key={preset.id}
@@ -1665,7 +1689,7 @@ export const GameStage: React.FC<GameStageProps> = ({
                             triggerMood(preset.id, preset.pillText);
                             scheduleSadMood();
                           }}
-                          className={`min-h-[26px] rounded-lg px-1 font-bold cursor-pointer truncate disabled:opacity-55 ${
+                          className={`min-h-[30px] rounded-lg px-1 py-0.5 text-[9.5px] font-bold leading-tight cursor-pointer disabled:opacity-55 ${
                             mood === preset.id ? 'bg-rose-500 text-white' : subtleBtn
                           }`}
                         >

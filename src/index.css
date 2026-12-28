@@ -370,10 +370,10 @@
   }
 }
 
-/* Desktop / Tablet Landscape (e.g. 1024x600, 1366x768) — compact side columns */
+/* Desktop / Tablet Landscape (e.g. 1024x600, 1366x768) — side columns fit one screen with NO internal scroll */
 @media (min-width: 900px) and (orientation: landscape) {
   .play-stage-layout {
-    grid-template-columns: 168px minmax(0, 1fr) 184px;
+    grid-template-columns: 184px minmax(0, 1fr) 202px;
     grid-template-rows: minmax(0, 1fr);
     grid-template-areas: "left center right";
     padding-left: env(safe-area-inset-left, 0px);
@@ -388,16 +388,14 @@
     flex-direction: column;
     min-width: 0;
     min-height: 0;
-    overflow-y: auto;
-    overflow-x: hidden;
+    overflow: hidden;
   }
   .play-area-right,
   .play-area-right.play-dock-collapsed {
     grid-area: right;
     height: 100%;
     max-height: none;
-    overflow-y: auto;
-    overflow-x: hidden;
+    overflow: hidden;
     border-top-width: 0 !important;
     border-left-width: 1px !important;
   }
@@ -405,7 +403,7 @@
 
 @media (min-width: 1200px) and (orientation: landscape) {
   .play-stage-layout {
-    grid-template-columns: 184px minmax(0, 1fr) 204px;
+    grid-template-columns: 198px minmax(0, 1fr) 218px;
   }
 }
 
@@ -494,10 +492,10 @@
   }
 }
 
-/* Desktop Landscape (e.g. 1024x600, 1366x768) — compact side columns */
+/* Desktop Landscape (e.g. 1024x600, 1366x768) — side columns fit one screen with NO internal scroll */
 @media (min-width: 900px) and (orientation: landscape) {
   .multi-arena-layout {
-    grid-template-columns: 196px minmax(0, 1fr) 224px;
+    grid-template-columns: 206px minmax(0, 1fr) 236px;
     grid-template-rows: minmax(0, 1fr);
     grid-template-areas: "mleft mcenter mright";
     gap: 0.5rem;
@@ -513,18 +511,22 @@
     flex-direction: column;
     min-width: 0;
     min-height: 0;
-    overflow-y: auto;
-    overflow-x: hidden;
+    overflow: hidden;
   }
   .multi-area-right,
   .multi-area-right.multi-dock-collapsed {
     grid-area: mright;
     height: 100%;
     max-height: none;
-    overflow-y: auto;
-    overflow-x: hidden;
+    overflow: hidden;
     border-top-width: 0 !important;
     border-left-width: 1px !important;
+  }
+}
+
+@media (min-width: 1200px) and (orientation: landscape) {
+  .multi-arena-layout {
+    grid-template-columns: 218px minmax(0, 1fr) 252px;
   }
 }
 
