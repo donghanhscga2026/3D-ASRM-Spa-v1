@@ -203,4 +203,4 @@ export function createFullSceneAlpha(): THREE.CanvasTexture {
   ctx.putImageData(image, 0, 0);
   const tex = new THREE.CanvasTexture(c); tex.needsUpdate = true; return tex;
 }
-export const isFullSpaSceneUrl = (url: string) => url.includes('_spa_scene_b540');
+export const isFullSpaSceneUrl = (url: string) => url.includes('_spa_scene_b540') || url.includes('_topdown_b544');
