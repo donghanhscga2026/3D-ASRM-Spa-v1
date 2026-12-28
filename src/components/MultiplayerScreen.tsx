@@ -964,6 +964,12 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     [liveSyncedMembers]
   );
 
+  // Kept unconditionally above all early returns to preserve React hook order across views.
+  const myFinalEntry: FinalResultMember | null = useMemo(
+    () => (frozenResults ? frozenResults.rankedMembers.find((m) => m.memberId === userUid) || null : null),
+    [frozenResults, userUid]
+  );
+
   // Settle rewards STRICTLY from canonical frozenResults (ONE formula, ONE idempotent credit per player/match!)
   const applyMatchReward = useCallback(
     async (canonical: FinalMatchResults) => {
@@ -1982,10 +1988,6 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   const activeChallenge = frozenResults?.challenge || room!.challenge;
   const isResultsVisible = Boolean(frozenResults || room?.status === 'finished');
   const isPlayingLive = Boolean(room?.status === 'playing' && !frozenResults);
-  const myFinalEntry: FinalResultMember | null = useMemo(
-    () => (frozenResults ? frozenResults.rankedMembers.find((m) => m.memberId === userUid) || null : null),
-    [frozenResults, userUid]
-  );
 
   const myChar = CHARACTERS.find((c) => c.id === state.selectedChar) || CHARACTERS[0];
   const isSlowed = slowedUntilMs > Date.now();
