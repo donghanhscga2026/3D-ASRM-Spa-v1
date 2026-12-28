@@ -252,6 +252,14 @@ export interface CoinTransaction {
   balanceAfter: number;
   reason: string;
   createdAt: number;
+  balanceBefore?: number;
+  rank?: number;
+  rankCoins?: number;
+  challengeCoins?: number;
+  challengeDone?: boolean;
+  expGained?: number;
+  score?: number;
+  matchKey?: string;
 }
 
 export interface LeaderboardEntry {
@@ -291,6 +299,39 @@ export interface RoomChallenge {
   bonusCoins: number;
 }
 
+export interface FinalResultMember {
+  memberId: string;
+  displayName: string;
+  avatarUrl: string;
+  charId: string;
+  charStyle: CharacterStyle;
+  score: number;
+  progress: number;
+  combo: number;
+  spotsCleared: number;
+  challengeCount: number;
+  challengeDone: boolean;
+  finishedAtMs: number;
+  rank: number;
+  rankCoins: number;
+  challengeCoins: number;
+  totalCoins: number;
+  expGained: number;
+  syncedForMatch: boolean;
+  flushed: boolean;
+}
+
+export interface FinalMatchResults {
+  matchKey: string;
+  roomCode: string;
+  startedAtMs: number;
+  rematchCount: number;
+  finalizedAtMs: number;
+  finalizedBy: string;
+  challenge: RoomChallenge;
+  rankedMembers: FinalResultMember[];
+}
+
 export interface RoomDoc {
   roomCode: string;
   hostId: string;
@@ -305,6 +346,7 @@ export interface RoomDoc {
   hostLeftAtMs?: number;
   closeAfterMs?: number;
   allLeftAtMs?: number;
+  finalResults?: FinalMatchResults | null;
 }
 
 export interface RoomMember {
@@ -315,10 +357,15 @@ export interface RoomMember {
   charStyle: CharacterStyle;
   isBot: boolean;
   ready: boolean;
+  matchKey?: string;
   progress: number;
   score: number;
   combo: number;
   spotsCleared: number;
+  challengeCount?: number;
+  challengeDone?: boolean;
+  flushedForMatchKey?: string;
+  flushedAtMs?: number;
   mood: MoodId;
   activeTool: ToolId;
   slowedUntilMs: number;
@@ -331,15 +378,19 @@ export interface RoomMember {
 }
 
 export interface MultiplayerRewardSummary {
+  matchKey?: string;
   rank: number;
   rankCoins: number;
   challengeCoins: number;
+  challengeDone?: boolean;
   totalCoins: number;
   expGained: number;
+  balanceBefore?: number;
   newCoins: number;
   newLevel: number;
   newExp: number;
   alreadyApplied: boolean;
+  pending?: boolean;
   error?: string;
 }
 

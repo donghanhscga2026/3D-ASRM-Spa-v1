@@ -317,7 +317,11 @@ export async function runSaveMutation(
   fallbackState: GameState,
   mutateFn: (serverState: GameState) => MutationResult,
   txDocId?: string
-): Promise<{ result: MutationResult; alreadyApplied: boolean }> {
+): Promise<{
+  result: MutationResult;
+  alreadyApplied: boolean;
+  existingTxData?: Record<string, unknown>;
+}> {
   const path = `${COLLECTION_NAME}/${uid}`;
   const saveRef = doc(db, COLLECTION_NAME, uid);
   const txRef = txDocId
@@ -336,6 +340,7 @@ export async function runSaveMutation(
           return {
             result: { state: curState, patch: {}, meta: { alreadyApplied: true } },
             alreadyApplied: true,
+            existingTxData: existingTx.data() as Record<string, unknown>,
           };
         }
       }
@@ -361,7 +366,7 @@ export async function runSaveMutation(
       }
 
       if (mutation.tx) {
-        txn.set(txRef, {
+        const txPayload: Record<string, unknown> = {
           ownerId: uid,
           type: mutation.tx.type,
           amount: Math.round(mutation.tx.amount),
@@ -369,7 +374,32 @@ export async function runSaveMutation(
           reason: mutation.tx.reason.slice(0, 100),
           createdAtMs: Date.now(),
           createdAt: serverTimestamp(),
-        });
+        };
+        if (typeof mutation.tx.balanceBefore === 'number') {
+          txPayload.balanceBefore = Math.max(0, Math.round(mutation.tx.balanceBefore));
+        }
+        if (typeof mutation.tx.rank === 'number') {
+          txPayload.rank = Math.round(mutation.tx.rank);
+        }
+        if (typeof mutation.tx.rankCoins === 'number') {
+          txPayload.rankCoins = Math.max(0, Math.round(mutation.tx.rankCoins));
+        }
+        if (typeof mutation.tx.challengeCoins === 'number') {
+          txPayload.challengeCoins = Math.max(0, Math.round(mutation.tx.challengeCoins));
+        }
+        if (typeof mutation.tx.challengeDone === 'boolean') {
+          txPayload.challengeDone = mutation.tx.challengeDone;
+        }
+        if (typeof mutation.tx.expGained === 'number') {
+          txPayload.expGained = Math.max(0, Math.round(mutation.tx.expGained));
+        }
+        if (typeof mutation.tx.score === 'number') {
+          txPayload.score = Math.max(0, Math.round(mutation.tx.score));
+        }
+        if (typeof mutation.tx.matchKey === 'string' && mutation.tx.matchKey) {
+          txPayload.matchKey = mutation.tx.matchKey.slice(0, 48);
+        }
+        txn.set(txRef, txPayload);
       }
 
       return { result: mutation, alreadyApplied: false };

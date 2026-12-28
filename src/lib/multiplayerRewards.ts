@@ -1,0 +1,213 @@
+import { FinalMatchResults, FinalResultMember, RoomDoc, RoomMember } from '../types/game';
+
+export const RANKING_RULE_TEXT =
+  'Xếp hạng theo Điểm — % hoàn thành chỉ dùng khi bằng điểm';
+
+/**
+ * Single authoritative reward table for multiplayer matches.
+ * Imported by both UI (MultiplayerScreen) and settlement (App / saveMutations).
+ */
+export const MULTI_RANK_REWARDS: Record<number, { coins: number; exp: number }> = {
+  1: { coins: 180, exp: 110 },
+  2: { coins: 120, exp: 80 },
+  3: { coins: 80, exp: 55 },
+  4: { coins: 50, exp: 40 },
+};
+
+export function sanitizeScore(val: unknown): number {
+  const n = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(n)) return 0;
+  return Math.min(1000000, Math.max(0, Math.round(n)));
+}
+
+export function sanitizeProgress(val: unknown): number {
+  const n = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(n)) return 0;
+  return Math.min(100, Math.max(0, Math.round(n)));
+}
+
+export function sanitizeProgressFloat(val: unknown): number {
+  const n = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(n)) return 0;
+  return Math.min(100, Math.max(0, n));
+}
+
+export function sanitizeCombo(val: unknown): number {
+  const n = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(n)) return 1;
+  return Math.min(20, Math.max(1, Math.round(n)));
+}
+
+export function sanitizeSpots(val: unknown): number {
+  const n = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(n)) return 0;
+  return Math.min(8, Math.max(0, Math.round(n)));
+}
+
+export function sanitizeChallengeCount(val: unknown): number {
+  const n = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(n)) return 0;
+  return Math.min(999, Math.max(0, Math.round(n)));
+}
+
+export function sanitizeTimestamp(val: unknown): number {
+  const n = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.round(n);
+}
+
+export function makeMatchKey(roomCode: string, startedAtMs: number): string {
+  const cleanCode = (roomCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+  const safeStarted = sanitizeTimestamp(startedAtMs);
+  return `${cleanCode}_${safeStarted}`;
+}
+
+/**
+ * Deterministic idempotency key for Firestore transaction ledger:
+ * keyed by roomCode + rematchCount + startedAtMs + uid.
+ * Guarantees reloads, double-clicks, retries, and rematches never double-credit.
+ */
+export function makeIdempotentMatchTxId(
+  roomCode: string,
+  rematchCount: number,
+  startedAtMs: number,
+  uid: string
+): string {
+  const cleanCode = (roomCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+  const safeRematch = Math.max(0, Math.round(Number.isFinite(rematchCount) ? rematchCount : 0));
+  const safeStarted = sanitizeTimestamp(startedAtMs);
+  const cleanUid = (uid || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 36);
+  return `mp_${cleanCode}_r${safeRematch}_${safeStarted}_${cleanUid}`.slice(0, 80);
+}
+
+export interface RewardBreakdown {
+  rank: number;
+  rankCoins: number;
+  challengeCoins: number;
+  challengeDone: boolean;
+  totalCoins: number;
+  expGained: number;
+}
+
+/**
+ * Single authoritative reward formula:
+ * totalCoins = rankCoins + (challengeDone ? challengeBonusCoins : 0)
+ */
+export function computeMatchRewardBreakdown(
+  rank: number,
+  challengeDone: boolean,
+  challengeBonusCoins: number
+): RewardBreakdown {
+  const safeRank = Math.max(1, Math.min(4, Math.round(Number.isFinite(rank) ? rank : 4)));
+  const rw = MULTI_RANK_REWARDS[safeRank] || MULTI_RANK_REWARDS[4];
+  const rankCoins = rw.coins;
+  const isDone = Boolean(challengeDone);
+  const bonus =
+    isDone && Number.isFinite(challengeBonusCoins)
+      ? Math.max(0, Math.round(challengeBonusCoins))
+      : 0;
+  return {
+    rank: safeRank,
+    rankCoins,
+    challengeCoins: bonus,
+    challengeDone: isDone,
+    totalCoins: rankCoins + bonus,
+    expGained: rw.exp,
+  };
+}
+
+/**
+ * Authoritative ranking comparator:
+ * 1) Higher synced score wins
+ * 2) Higher completion % breaks ties ONLY when score is equal
+ * 3) Earlier finish timestamp breaks double ties
+ * 4) Deterministic memberId order ensures every device matches identically
+ */
+export function sortMembersByScoreThenProgress<
+  T extends { memberId: string; score: number; progress: number; finishedAtMs: number }
+>(list: T[]): T[] {
+  return [...list].sort((a, b) => {
+    const scoreA = sanitizeScore(a.score);
+    const scoreB = sanitizeScore(b.score);
+    if (scoreB !== scoreA) return scoreB - scoreA;
+    const progA = sanitizeProgress(a.progress);
+    const progB = sanitizeProgress(b.progress);
+    if (progB !== progA) return progB - progA;
+    const finA = a.finishedAtMs > 0 ? a.finishedAtMs : Number.MAX_SAFE_INTEGER;
+    const finB = b.finishedAtMs > 0 ? b.finishedAtMs : Number.MAX_SAFE_INTEGER;
+    if (finA !== finB) return finA - finB;
+    return a.memberId.localeCompare(b.memberId);
+  });
+}
+
+/**
+ * Builds the canonical FinalMatchResults snapshot stored in rooms/{roomCode}.finalResults
+ * strictly from synced Firestore member documents.
+ * Any member whose doc does not carry the current matchKey is treated as unsynced (0 / false),
+ * preventing stale previous-match scores from ever leaking into a rematch.
+ */
+export function buildFinalResultsSnapshot(
+  room: RoomDoc,
+  rawMembers: RoomMember[],
+  finalizedBy: string,
+  nowMs = Date.now()
+): FinalMatchResults {
+  const matchKey = makeMatchKey(room.roomCode, room.startedAtMs);
+  const humanMembers = rawMembers.filter((m) => !m.isBot);
+
+  const normalized = humanMembers.map((m) => {
+    const syncedForMatch = m.matchKey === matchKey;
+    const flushed = m.flushedForMatchKey === matchKey;
+    const score = syncedForMatch ? sanitizeScore(m.score) : 0;
+    const progress = syncedForMatch ? sanitizeProgress(m.progress) : 0;
+    const combo = syncedForMatch ? sanitizeCombo(m.combo) : 1;
+    const spotsCleared = syncedForMatch ? sanitizeSpots(m.spotsCleared) : 0;
+    const challengeCount = syncedForMatch ? sanitizeChallengeCount(m.challengeCount ?? 0) : 0;
+    const challengeDone = syncedForMatch ? Boolean(m.challengeDone) : false;
+    const finishedAtMs = syncedForMatch ? sanitizeTimestamp(m.finishedAtMs) : 0;
+    return {
+      memberId: m.memberId,
+      displayName: (m.displayName || 'Người chơi').slice(0, 28),
+      avatarUrl: (m.avatarUrl || '').slice(0, 260),
+      charId: m.charId || 'mai',
+      charStyle: m.charStyle,
+      score,
+      progress,
+      combo,
+      spotsCleared,
+      challengeCount,
+      challengeDone,
+      finishedAtMs,
+      syncedForMatch,
+      flushed,
+    };
+  });
+
+  const sorted = sortMembersByScoreThenProgress(normalized);
+  const rankedMembers: FinalResultMember[] = sorted.map((m, idx) => {
+    const rw = computeMatchRewardBreakdown(
+      idx + 1,
+      m.challengeDone,
+      room.challenge.bonusCoins
+    );
+    return {
+      ...m,
+      rank: rw.rank,
+      rankCoins: rw.rankCoins,
+      challengeCoins: rw.challengeCoins,
+      totalCoins: rw.totalCoins,
+      expGained: rw.expGained,
+    };
+  });
+
+  return {
+    matchKey,
+    roomCode: room.roomCode,
+    startedAtMs: room.startedAtMs,
+    rematchCount: room.rematchCount,
+    finalizedAtMs: nowMs,
+    finalizedBy,
+    challenge: { ...room.challenge },
+    rankedMembers,
+  };
+}

@@ -31,12 +31,13 @@ import {
 import {
   createRoom,
   deleteRoom,
+  ensureOwnMemberForMatch,
+  finalizeRoomResults,
   finishRoomMatch,
   joinRoom,
   leaveRoom,
   leaveRoomSafely,
   markHostLeftRoom,
-  resetOwnMemberForMatch,
   sendMemberCheer,
   sendMemberHeartbeat,
   sendSkillEffect,
@@ -48,10 +49,23 @@ import {
   triggerRematch,
   updateMemberDisplayName,
 } from '../lib/multiplayerService';
+import {
+  buildFinalResultsSnapshot,
+  makeMatchKey,
+  RANKING_RULE_TEXT,
+  sanitizeChallengeCount,
+  sanitizeCombo,
+  sanitizeProgress,
+  sanitizeProgressFloat,
+  sanitizeScore,
+  sortMembersByScoreThenProgress,
+} from '../lib/multiplayerRewards';
 import { audioEngine } from '../lib/audioEngine';
 import { copyTextFallback } from '../lib/beforeAfterImage';
 import {
   CharacterStyle,
+  FinalMatchResults,
+  FinalResultMember,
   GameState,
   MoodId,
   MultiplayerRewardSummary,
@@ -87,21 +101,18 @@ interface MultiplayerScreenProps {
   }>;
   onUpdateDisplayName: (displayName: string) => void;
   onRequestAuth: () => void;
-  onFinishMultiplayer: (
-    matchId: string,
-    rank: number,
-    score: number,
-    challengeBonus: number
-  ) => Promise<MultiplayerRewardSummary>;
+  onFinishMultiplayer: (params: {
+    roomCode: string;
+    rematchCount: number;
+    startedAtMs: number;
+    matchKey: string;
+    rank: number;
+    score: number;
+    challengeDone: boolean;
+    challengeBonusCoins: number;
+  }) => Promise<MultiplayerRewardSummary>;
   onNavigate: (screen: ScreenId) => void;
 }
-
-const RANK_REWARDS: Record<number, { coins: number; exp: number }> = {
-  1: { coins: 180, exp: 110 },
-  2: { coins: 120, exp: 80 },
-  3: { coins: 80, exp: 55 },
-  4: { coins: 50, exp: 40 },
-};
 
 const BLEMISH_POSITIONS: { x: number; y: number }[] = [
   { x: 34, y: 28 },
@@ -112,38 +123,17 @@ const BLEMISH_POSITIONS: { x: number; y: number }[] = [
   { x: 64, y: 63 },
 ];
 
-const RANKING_RULE_TEXT =
-  'Xếp hạng theo Điểm — % hoàn thành chỉ dùng khi bằng điểm';
 const HEARTBEAT_INTERVAL_MS = 2500;
 const STALE_LOBBY_MS = 8500;
 const HOST_GONE_MS = 10500;
 const PROGRESS_SYNC_THROTTLE_MS = 350;
+const HOST_FINALIZE_WAIT_MS = 2500;
+const NON_HOST_FINALIZE_WAIT_MS = 4000;
+const NON_HOST_ALL_FLUSHED_WAIT_MS = 1200;
 
-interface FrozenMatchResults {
-  matchKey: string;
-  roomCode: string;
-  startedAtMs: number;
-  rematchCount: number;
-  challenge: RoomDoc['challenge'];
-  hostId: string;
-  hostLeft: boolean;
-  roomClosed: boolean;
-  rankedMembers: RoomMember[];
-  myChallengeDone: boolean;
-  myFinalScore: number;
-  myFinalProgress: number;
-}
-
-function sortMembersByRank(list: RoomMember[]): RoomMember[] {
-  return [...list].sort((a, b) => {
-    if (b.score !== a.score) return b.score - a.score;
-    if (b.progress !== a.progress) return b.progress - a.progress;
-    const finA = a.finishedAtMs || Number.MAX_SAFE_INTEGER;
-    const finB = b.finishedAtMs || Number.MAX_SAFE_INTEGER;
-    if (finA !== finB) return finA - finB;
-    return a.memberId.localeCompare(b.memberId);
-  });
-}
+type DisplayRoomMember = RoomMember & {
+  syncedForMatch: boolean;
+};
 
 export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   state,
@@ -228,13 +218,16 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   const [rewardSummary, setRewardSummary] = useState<MultiplayerRewardSummary | null>(null);
   const [rewardLoading, setRewardLoading] = useState(false);
   const [effectToast, setEffectToast] = useState<string | null>(null);
-  const [frozenResults, setFrozenResults] = useState<FrozenMatchResults | null>(null);
+  const [frozenResults, setFrozenResults] = useState<FinalMatchResults | null>(null);
+  const [frozenHostId, setFrozenHostId] = useState('');
+  const [hostLeftSticky, setHostLeftSticky] = useState(false);
+  const [roomClosedSticky, setRoomClosedSticky] = useState(false);
+  const [finalizingStatus, setFinalizingStatus] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const strokingRef = useRef(false);
   const lastSyncRef = useRef(0);
   const trailingSyncTimerRef = useRef<number | null>(null);
-  const rewardTimerRef = useRef<number | null>(null);
   const rewardedMatchKeyRef = useRef<string | null>(null);
   const seenEffectsRef = useRef<Set<string>>(new Set());
   const seenCheersRef = useRef<Map<string, number>>(new Map());
@@ -243,28 +236,42 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   const prevMatchKeyRef = useRef<string | null>(null);
   const prevPeerNamesRef = useRef<Map<string, string>>(new Map());
   const rematchTriggeredKeyRef = useRef<string | null>(null);
-  const lastBotTickRef = useRef(0);
   const challengeCountRef = useRef(0);
   const challengeDoneRef = useRef(false);
   const lastRoomRef = useRef<RoomDoc | null>(null);
   const lastMembersRef = useRef<RoomMember[]>([]);
-  const frozenResultsRef = useRef<FrozenMatchResults | null>(null);
+  const frozenResultsRef = useRef<FinalMatchResults | null>(null);
+  const frozenHostIdRef = useRef('');
+  const hostLeftStickyRef = useRef(false);
+  const roomClosedStickyRef = useRef(false);
   const isLeavingSelfRef = useRef(false);
-  const departedMembersRef = useRef<Map<string, RoomMember>>(new Map());
+  const matchEndedRef = useRef(false);
+  const flushedMatchKeyRef = useRef<string | null>(null);
+  const finalizingStartedAtRef = useRef<number | null>(null);
+  const finalizeInFlightRef = useRef(false);
+  const activeToolRef = useRef<ToolId>('foam');
   const lastLivePayloadRef = useRef<{
+    matchKey: string;
     progress: number;
     score: number;
     combo: number;
     spotsCleared: number;
+    challengeCount: number;
+    challengeDone: boolean;
     mood: MoodId;
     activeTool: ToolId;
+    finishedAtMs: number;
   }>({
+    matchKey: '',
     progress: 0,
     score: 0,
     combo: 1,
     spotsCleared: 0,
+    challengeCount: 0,
+    challengeDone: false,
     mood: 'idle',
     activeTool: 'foam',
+    finishedAtMs: 0,
   });
 
   const myDisplayName = (
@@ -274,180 +281,182 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     'Khách Spa'
   ).slice(0, 28);
   const isHost = Boolean(
-    userUid && ((room && room.hostId === userUid) || (frozenResults && frozenResults.hostId === userUid))
+    userUid &&
+      ((room && room.hostId === userUid) ||
+        (frozenHostId && frozenHostId === userUid))
+  );
+  const humanMembers = useMemo(
+    () => members.filter((m) => !m.isBot),
+    [members]
   );
   const myMember = useMemo(
-    () => members.find((m) => m.memberId === userUid) || null,
-    [members, userUid]
+    () => humanMembers.find((m) => m.memberId === userUid) || null,
+    [humanMembers, userUid]
   );
 
-  // Mirror latest room, members, and frozenResults into refs for callbacks/listeners
+  // Mirror latest state into refs for callbacks/listeners
   useEffect(() => {
     lastRoomRef.current = room;
   }, [room]);
 
   useEffect(() => {
-    lastMembersRef.current = members;
-  }, [members]);
+    lastMembersRef.current = humanMembers;
+  }, [humanMembers]);
 
   useEffect(() => {
     frozenResultsRef.current = frozenResults;
   }, [frozenResults]);
 
-  // Helper: build/merge a local frozen results snapshot that survives host departure or room close
-  const captureOrMergeFrozenResults = useCallback(
-    (
-      baseRoom: RoomDoc,
-      memberList: RoomMember[],
-      opts?: { hostLeft?: boolean; roomClosed?: boolean }
-    ) => {
-      const matchKey = `${baseRoom.roomCode}_${baseRoom.startedAtMs}`;
-      const hw = highWaterRef.current;
-      const liveSelf = lastLivePayloadRef.current;
-      const mergedMap = new Map<string, RoomMember>();
+  useEffect(() => {
+    frozenHostIdRef.current = frozenHostId;
+  }, [frozenHostId]);
 
-      // Seed with previously captured snapshot for the same match so departing players stay ranked
-      const existing = frozenResultsRef.current;
-      if (existing && existing.matchKey === matchKey) {
-        for (const m of existing.rankedMembers) {
-          mergedMap.set(m.memberId, m);
-        }
+  useEffect(() => {
+    hostLeftStickyRef.current = hostLeftSticky;
+  }, [hostLeftSticky]);
+
+  useEffect(() => {
+    roomClosedStickyRef.current = roomClosedSticky;
+  }, [roomClosedSticky]);
+
+  useEffect(() => {
+    activeToolRef.current = activeTool;
+  }, [activeTool]);
+
+  const applyCanonicalFrozen = useCallback(
+    (canonical: FinalMatchResults, hostIdHint?: string, opts?: { hostLeft?: boolean; roomClosed?: boolean }) => {
+      frozenResultsRef.current = canonical;
+      setFrozenResults(canonical);
+      setFinalizingStatus(null);
+      if (hostIdHint) {
+        frozenHostIdRef.current = hostIdHint;
+        setFrozenHostId(hostIdHint);
       }
-
-      // Seed with known departed members from this match
-      for (const [id, dm] of departedMembersRef.current.entries()) {
-        if (!mergedMap.has(id)) {
-          mergedMap.set(id, dm);
-        }
+      if (opts?.hostLeft) {
+        hostLeftStickyRef.current = true;
+        setHostLeftSticky(true);
       }
-
-      // Merge current live member docs (taking max score/progress so late flushes update cleanly)
-      for (const m of memberList) {
-        const prev = mergedMap.get(m.memberId);
-        const hwEntry = hw.get(m.memberId);
-        const isMe = m.memberId === userUid;
-        const bestScore = Math.max(
-          m.score,
-          prev?.score ?? 0,
-          hwEntry?.score ?? 0,
-          isMe ? liveSelf.score : 0
-        );
-        const bestProg = Math.max(
-          m.progress,
-          prev?.progress ?? 0,
-          hwEntry?.progress ?? 0,
-          isMe ? liveSelf.progress : 0
-        );
-        const bestFin =
-          m.finishedAtMs && prev?.finishedAtMs
-            ? Math.min(m.finishedAtMs, prev.finishedAtMs)
-            : m.finishedAtMs || prev?.finishedAtMs || 0;
-        mergedMap.set(m.memberId, {
-          ...prev,
-          ...m,
-          score: bestScore,
-          progress: bestProg,
-          combo: Math.max(m.combo, prev?.combo ?? 1, isMe ? liveSelf.combo : 1),
-          spotsCleared: Math.max(
-            m.spotsCleared,
-            prev?.spotsCleared ?? 0,
-            isMe ? liveSelf.spotsCleared : 0
-          ),
-          finishedAtMs: bestFin,
-        });
+      if (opts?.roomClosed) {
+        roomClosedStickyRef.current = true;
+        setRoomClosedSticky(true);
       }
-
-      // Guarantee current player is ALWAYS present even if their member doc wasn't returned yet
-      if (userUid && !mergedMap.has(userUid)) {
-        const hwSelf = hw.get(userUid);
-        mergedMap.set(userUid, {
-          memberId: userUid,
-          displayName: myDisplayName,
-          avatarUrl: userPhotoUrl || '',
-          charId: state.selectedChar,
-          charStyle: state.characterStyle,
-          isBot: false,
-          ready: true,
-          progress: Math.max(hwSelf?.progress ?? 0, liveSelf.progress),
-          score: Math.max(hwSelf?.score ?? 0, liveSelf.score),
-          combo: liveSelf.combo,
-          spotsCleared: liveSelf.spotsCleared,
-          mood: liveSelf.mood,
-          activeTool: liveSelf.activeTool,
-          slowedUntilMs: 0,
-          lastHeartbeatMs: Date.now(),
-          finishedAtMs: liveSelf.progress >= 100 ? Date.now() : 0,
-          rank: 0,
-          rematchVote: 'none',
-        });
-      } else if (userUid) {
-        // Ensure own local live score/progress is reflected even before Firestore flush finishes
-        const curSelf = mergedMap.get(userUid)!;
-        const hwSelf = hw.get(userUid);
-        mergedMap.set(userUid, {
-          ...curSelf,
-          score: Math.max(curSelf.score, hwSelf?.score ?? 0, liveSelf.score),
-          progress: Math.max(curSelf.progress, hwSelf?.progress ?? 0, liveSelf.progress),
-          combo: Math.max(curSelf.combo, liveSelf.combo),
-          spotsCleared: Math.max(curSelf.spotsCleared, liveSelf.spotsCleared),
-        });
-      }
-
-      const nextRanked = sortMembersByRank(Array.from(mergedMap.values()));
-      for (const m of nextRanked) {
-        departedMembersRef.current.set(m.memberId, m);
-      }
-
-      const selfFinal = nextRanked.find((m) => m.memberId === userUid);
-      const nextFrozen: FrozenMatchResults = {
-        matchKey,
-        roomCode: baseRoom.roomCode,
-        startedAtMs: baseRoom.startedAtMs,
-        rematchCount: baseRoom.rematchCount,
-        challenge: baseRoom.challenge,
-        hostId: baseRoom.hostId,
-        hostLeft: Boolean(
-          opts?.hostLeft ||
-            baseRoom.hostLeft ||
-            (existing?.matchKey === matchKey && existing.hostLeft)
-        ),
-        roomClosed: Boolean(
-          opts?.roomClosed || (existing?.matchKey === matchKey && existing.roomClosed)
-        ),
-        rankedMembers: nextRanked,
-        myChallengeDone:
-          challengeDoneRef.current ||
-          Boolean(existing?.matchKey === matchKey && existing.myChallengeDone),
-        myFinalScore: Math.max(
-          selfFinal?.score ?? 0,
-          liveSelf.score,
-          existing?.matchKey === matchKey ? existing.myFinalScore : 0
-        ),
-        myFinalProgress: Math.max(
-          selfFinal?.progress ?? 0,
-          liveSelf.progress,
-          existing?.matchKey === matchKey ? existing.myFinalProgress : 0
-        ),
-      };
-
-      frozenResultsRef.current = nextFrozen;
-      setFrozenResults(nextFrozen);
-      return nextFrozen;
     },
-    [userUid, myDisplayName, userPhotoUrl, state.selectedChar, state.characterStyle]
+    []
+  );
+
+  // Fallback snapshot ONLY used if the room was closed/deleted before Firestore finalResults was written.
+  // Built strictly from last synced Firestore member data (never fabricated!).
+  const captureEmergencyFallback = useCallback(
+    (baseRoom: RoomDoc, memberList: RoomMember[], opts?: { hostLeft?: boolean; roomClosed?: boolean }) => {
+      const existing = frozenResultsRef.current;
+      const expectedKey = makeMatchKey(baseRoom.roomCode, baseRoom.startedAtMs);
+      if (existing && existing.matchKey === expectedKey) {
+        if (opts?.hostLeft) {
+          hostLeftStickyRef.current = true;
+          setHostLeftSticky(true);
+        }
+        if (opts?.roomClosed) {
+          roomClosedStickyRef.current = true;
+          setRoomClosedSticky(true);
+        }
+        return existing;
+      }
+      // Build strictly from synced Firestore member docs + own flushed live payload ONLY if own doc wasn't synced yet
+      const humanOnly = memberList.filter((m) => !m.isBot);
+      const patched = humanOnly.map((m) => {
+        if (m.memberId === userUid && lastLivePayloadRef.current.matchKey === expectedKey) {
+          const self = lastLivePayloadRef.current;
+          return {
+            ...m,
+            matchKey: expectedKey,
+            score: Math.max(sanitizeScore(m.score), sanitizeScore(self.score)),
+            progress: Math.max(sanitizeProgress(m.progress), sanitizeProgress(self.progress)),
+            combo: Math.max(sanitizeCombo(m.combo), sanitizeCombo(self.combo)),
+            spotsCleared: Math.max(m.spotsCleared, self.spotsCleared),
+            challengeCount: Math.max(m.challengeCount ?? 0, self.challengeCount),
+            challengeDone: Boolean(m.challengeDone || self.challengeDone),
+            flushedForMatchKey: m.flushedForMatchKey || expectedKey,
+          };
+        }
+        return m;
+      });
+      const fallback = buildFinalResultsSnapshot(baseRoom, patched, userUid || 'local', Date.now());
+      applyCanonicalFrozen(fallback, baseRoom.hostId, opts);
+      return fallback;
+    },
+    [userUid, applyCanonicalFrozen]
+  );
+
+  // Immediately flush own latest state & mark flushedForMatchKey so other players wait cleanly and get exact final stats
+  const flushOwnFinalProgress = useCallback(
+    async (code: string, matchKey: string, markFinishedNow = false): Promise<boolean> => {
+      if (!userUid || !code || !matchKey) return false;
+      if (trailingSyncTimerRef.current !== null) {
+        window.clearTimeout(trailingSyncTimerRef.current);
+        trailingSyncTimerRef.current = null;
+      }
+      const p = lastLivePayloadRef.current;
+      const now = Date.now();
+      const finishedAtMs =
+        p.finishedAtMs > 0
+          ? p.finishedAtMs
+          : p.progress >= 100 || markFinishedNow
+            ? now
+            : 0;
+      if (finishedAtMs > 0 && p.finishedAtMs === 0) {
+        lastLivePayloadRef.current = { ...p, finishedAtMs };
+      }
+      const ok = await syncMemberProgress(code, userUid, {
+        matchKey,
+        progress: p.progress,
+        score: p.score,
+        combo: p.combo,
+        spotsCleared: p.spotsCleared,
+        challengeCount: p.challengeCount,
+        challengeDone: p.challengeDone,
+        flushedForMatchKey: matchKey,
+        flushedAtMs: now,
+        mood: p.mood,
+        activeTool: p.activeTool,
+        ...(finishedAtMs > 0 ? { finishedAtMs } : {}),
+      });
+      if (ok) {
+        flushedMatchKeyRef.current = matchKey;
+      }
+      return ok;
+    },
+    [userUid]
   );
 
   // Keep local ref synced with latest own match stats for immediate/trailing flushes
   useEffect(() => {
+    const curKey = room ? makeMatchKey(room.roomCode, room.startedAtMs) : '';
+    if (!curKey || room?.status !== 'playing') return;
     lastLivePayloadRef.current = {
-      progress: myProgress,
-      score: myScore,
-      combo: myCombo,
+      ...lastLivePayloadRef.current,
+      matchKey: curKey,
+      progress: sanitizeProgressFloat(myProgress),
+      score: sanitizeScore(myScore),
+      combo: sanitizeCombo(myCombo),
       spotsCleared: clearedSpots.length,
+      challengeCount: sanitizeChallengeCount(challengeCount),
+      challengeDone: Boolean(challengeDone),
       mood: myMood,
       activeTool,
     };
-  }, [myProgress, myScore, myCombo, clearedSpots.length, myMood, activeTool]);
+  }, [
+    room?.roomCode,
+    room?.startedAtMs,
+    room?.status,
+    myProgress,
+    myScore,
+    myCombo,
+    clearedSpots.length,
+    challengeCount,
+    challengeDone,
+    myMood,
+    activeTool,
+  ]);
 
   // Keep local guest name input aligned when profile displayName changes elsewhere
   useEffect(() => {
@@ -471,7 +480,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     return () => window.clearInterval(id);
   }, [roomCode]);
 
-  // Real-time Firestore subscription (NEVER wipes match results if host leaves or closes room!)
+  // Real-time Firestore subscription (canonical finalResults NEVER wiped if host leaves or closes room!)
   useEffect(() => {
     if (!roomCode) return;
     seenRoomOnceRef.current = false;
@@ -482,36 +491,49 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
           seenRoomOnceRef.current = true;
           lastRoomRef.current = nextRoom;
           setRoom(nextRoom);
-          if (nextRoom.status === 'finished') {
-            captureOrMergeFrozenResults(nextRoom, lastMembersRef.current, {
+          if (nextRoom.hostId) {
+            frozenHostIdRef.current = nextRoom.hostId;
+            setFrozenHostId(nextRoom.hostId);
+          }
+          if (nextRoom.hostLeft) {
+            hostLeftStickyRef.current = true;
+            setHostLeftSticky(true);
+          }
+          const nextMatchKey = makeMatchKey(nextRoom.roomCode, nextRoom.startedAtMs);
+          if (
+            nextRoom.status === 'finished' &&
+            nextRoom.finalResults &&
+            nextRoom.finalResults.matchKey === nextMatchKey
+          ) {
+            applyCanonicalFrozen(nextRoom.finalResults, nextRoom.hostId, {
               hostLeft: Boolean(nextRoom.hostLeft),
               roomClosed: false,
             });
-          } else if (nextRoom.hostLeft && frozenResultsRef.current) {
-            setFrozenResults((prev) => (prev ? { ...prev, hostLeft: true } : prev));
           }
         } else if (seenRoomOnceRef.current) {
           if (isLeavingSelfRef.current) return;
           const prevRoom = lastRoomRef.current;
           const existingFrozen = frozenResultsRef.current;
           if (existingFrozen) {
-            // Keep results screen visible locally until player dismisses it
-            const nextFrozen: FrozenMatchResults = {
-              ...existingFrozen,
-              hostLeft: true,
-              roomClosed: true,
-            };
-            frozenResultsRef.current = nextFrozen;
-            setFrozenResults(nextFrozen);
+            hostLeftStickyRef.current = true;
+            roomClosedStickyRef.current = true;
+            setHostLeftSticky(true);
+            setRoomClosedSticky(true);
             setRoom(null);
             return;
           }
           if (prevRoom && (prevRoom.status === 'finished' || prevRoom.status === 'playing')) {
-            // Host deleted/closed room right around match end: freeze results instead of kicking back!
-            captureOrMergeFrozenResults(prevRoom, lastMembersRef.current, {
-              hostLeft: true,
-              roomClosed: true,
-            });
+            if (prevRoom.finalResults && prevRoom.finalResults.matchKey === makeMatchKey(prevRoom.roomCode, prevRoom.startedAtMs)) {
+              applyCanonicalFrozen(prevRoom.finalResults, prevRoom.hostId, {
+                hostLeft: true,
+                roomClosed: true,
+              });
+            } else {
+              captureEmergencyFallback(prevRoom, lastMembersRef.current, {
+                hostLeft: true,
+                roomClosed: true,
+              });
+            }
             setRoom(null);
             return;
           }
@@ -520,20 +542,14 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         }
       },
       onMembers: (nextMembers) => {
-        lastMembersRef.current = nextMembers;
-        setMembers(nextMembers);
-        const curRoom = lastRoomRef.current;
-        if (curRoom?.status === 'finished') {
-          captureOrMergeFrozenResults(curRoom, nextMembers, {
-            hostLeft: Boolean(curRoom.hostLeft),
-            roomClosed: false,
-          });
-        }
+        const humans = nextMembers.filter((m) => !m.isBot);
+        lastMembersRef.current = humans;
+        setMembers(humans);
       },
       onEffects: setEffects,
     });
     return unsub;
-  }, [roomCode, captureOrMergeFrozenResults]);
+  }, [roomCode, applyCanonicalFrozen, captureEmergencyFallback]);
 
   // Heartbeat in lobby, playing, and finished so disconnect/closed tab is caught within seconds
   useEffect(() => {
@@ -572,14 +588,14 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       return;
     }
     const nextMap = new Map<string, string>();
-    for (const m of members) {
+    for (const m of humanMembers) {
       if (m.memberId !== userUid) {
         nextMap.set(m.memberId, m.displayName);
       }
     }
     if (room.status === 'finished') {
-      const declined = members.find(
-        (m) => m.memberId !== userUid && !m.isBot && m.rematchVote === 'no'
+      const declined = humanMembers.find(
+        (m) => m.memberId !== userUid && m.rematchVote === 'no'
       );
       if (declined) {
         setRematchNotice(`${declined.displayName} đã từ chối đấu lại.`);
@@ -593,12 +609,12 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       }
     }
     prevPeerNamesRef.current = nextMap;
-  }, [roomCode, room, members, userUid]);
+  }, [roomCode, room, humanMembers, userUid]);
 
   // Show gentle preset encouragement cheers from friends (no free-text chat!)
   useEffect(() => {
-    if (!members.length) return;
-    for (const m of members) {
+    if (!humanMembers.length) return;
+    for (const m of humanMembers) {
       if (!m.cheerText || !m.cheerAtMs) continue;
       const lastSeen = seenCheersRef.current.get(m.memberId) || 0;
       if (m.cheerAtMs <= lastSeen) continue;
@@ -608,7 +624,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         window.setTimeout(() => setEffectToast(null), 2600);
       }
     }
-  }, [members, userUid]);
+  }, [humanMembers, userUid]);
 
   // Listen for incoming skill effects
   useEffect(() => {
@@ -624,22 +640,28 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     }
   }, [effects, userUid]);
 
-  // Reset own match state & monotonic high-water mark whenever a new match starts
+  // Reset or restore own match state strictly scoped by matchKey (prevents rematch carryover AND supports mid-match reload!)
   useEffect(() => {
     if (!room) return;
-    const matchKey = `${room.roomCode}_${room.startedAtMs}`;
+    const matchKey = makeMatchKey(room.roomCode, room.startedAtMs);
     if (room.status === 'lobby') {
       const existingFrozen = frozenResultsRef.current;
-      // Only clear frozen results if returning to lobby for a rematch (rematchCount incremented) or no match finished
+      // Clear frozen results when returning to lobby for a rematch (rematchCount incremented) or no match finished
       if (!existingFrozen || room.rematchCount > existingFrozen.rematchCount) {
         frozenResultsRef.current = null;
         setFrozenResults(null);
-        departedMembersRef.current.clear();
-        if (rewardTimerRef.current !== null) {
-          window.clearTimeout(rewardTimerRef.current);
-          rewardTimerRef.current = null;
-        }
+        hostLeftStickyRef.current = false;
+        roomClosedStickyRef.current = false;
+        setHostLeftSticky(false);
+        setRoomClosedSticky(false);
+        setFinalizingStatus(null);
         rewardedMatchKeyRef.current = null;
+        flushedMatchKeyRef.current = null;
+        finalizingStartedAtRef.current = null;
+        finalizeInFlightRef.current = false;
+        matchEndedRef.current = false;
+        prevMatchKeyRef.current = null;
+        highWaterRef.current.clear();
         setRewardSummary(null);
         setRewardLoading(false);
         setRematchNotice(null);
@@ -648,27 +670,22 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       }
       return;
     }
+
     if (room.status === 'playing' && roomCode && userUid && prevMatchKeyRef.current !== matchKey) {
-      if (rewardTimerRef.current !== null) {
-        window.clearTimeout(rewardTimerRef.current);
-        rewardTimerRef.current = null;
-      }
-      rewardedMatchKeyRef.current = null;
       prevMatchKeyRef.current = matchKey;
       frozenResultsRef.current = null;
       setFrozenResults(null);
-      departedMembersRef.current.clear();
+      hostLeftStickyRef.current = false;
+      roomClosedStickyRef.current = false;
+      setHostLeftSticky(false);
+      setRoomClosedSticky(false);
+      setFinalizingStatus(null);
+      rewardedMatchKeyRef.current = null;
+      flushedMatchKeyRef.current = null;
+      finalizingStartedAtRef.current = null;
+      finalizeInFlightRef.current = false;
+      matchEndedRef.current = false;
       highWaterRef.current.clear();
-      setMyProgress(0);
-      setMyScore(0);
-      setMyCombo(1);
-      setMyMood('idle');
-      setClearedSpots([]);
-      setChallengeCount(0);
-      setChallengeDone(false);
-      challengeCountRef.current = 0;
-      challengeDoneRef.current = false;
-      lastBotTickRef.current = 0;
       setSlowedUntilMs(0);
       setActiveBuffs({});
       setRewardSummary(null);
@@ -676,25 +693,71 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       setRematchNotice(null);
       setRematchBusy(false);
       setSkillCooldowns({ speed: 0, precision: 0, combo: 0, slow: 0 });
-      lastLivePayloadRef.current = {
-        progress: 0,
-        score: 0,
-        combo: 1,
-        spotsCleared: 0,
-        mood: 'idle',
-        activeTool,
-      };
-      const ctx = canvasRef.current?.getContext('2d');
-      if (ctx && canvasRef.current) {
-        ctx.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
-      }
-      void resetOwnMemberForMatch(roomCode, userUid);
-    }
-  }, [room?.status, room?.startedAtMs, room?.roomCode, room?.rematchCount, roomCode, userUid, activeTool]);
+      setTimeLeft(Math.max(0, Math.ceil((room.endsAtMs - Date.now()) / 1000)));
 
-  // Countdown + Bot Simulation
+      void ensureOwnMemberForMatch(roomCode, userUid, matchKey).then(({ restored, member }) => {
+        if (prevMatchKeyRef.current !== matchKey) return;
+        if (restored && member) {
+          const restoredSpots = Array.from(
+            { length: Math.min(BLEMISH_POSITIONS.length, member.spotsCleared) },
+            (_, i) => i
+          );
+          setMyProgress(sanitizeProgressFloat(member.progress));
+          setMyScore(sanitizeScore(member.score));
+          setMyCombo(sanitizeCombo(member.combo));
+          setMyMood(member.mood);
+          setClearedSpots(restoredSpots);
+          setChallengeCount(sanitizeChallengeCount(member.challengeCount ?? 0));
+          setChallengeDone(Boolean(member.challengeDone));
+          challengeCountRef.current = sanitizeChallengeCount(member.challengeCount ?? 0);
+          challengeDoneRef.current = Boolean(member.challengeDone);
+          lastLivePayloadRef.current = {
+            matchKey,
+            progress: sanitizeProgressFloat(member.progress),
+            score: sanitizeScore(member.score),
+            combo: sanitizeCombo(member.combo),
+            spotsCleared: restoredSpots.length,
+            challengeCount: sanitizeChallengeCount(member.challengeCount ?? 0),
+            challengeDone: Boolean(member.challengeDone),
+            mood: member.mood,
+            activeTool: member.activeTool,
+            finishedAtMs: member.finishedAtMs || 0,
+          };
+          return;
+        }
+        setMyProgress(0);
+        setMyScore(0);
+        setMyCombo(1);
+        setMyMood('idle');
+        setClearedSpots([]);
+        setChallengeCount(0);
+        setChallengeDone(false);
+        challengeCountRef.current = 0;
+        challengeDoneRef.current = false;
+        lastLivePayloadRef.current = {
+          matchKey,
+          progress: 0,
+          score: 0,
+          combo: 1,
+          spotsCleared: 0,
+          challengeCount: 0,
+          challengeDone: false,
+          mood: 'idle',
+          activeTool: activeToolRef.current,
+          finishedAtMs: 0,
+        };
+        const ctx = canvasRef.current?.getContext('2d');
+        if (ctx && canvasRef.current) {
+          ctx.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
+        }
+      });
+    }
+  }, [room?.status, room?.startedAtMs, room?.roomCode, room?.rematchCount, room?.endsAtMs, roomCode, userUid]);
+
+  // Countdown timer (NO bot simulation, NO local estimation of remote players!)
   useEffect(() => {
     if (!room || room.status !== 'playing' || !roomCode || !userUid) return;
+    const matchKey = makeMatchKey(room.roomCode, room.startedAtMs);
     const timer = window.setInterval(() => {
       const now = Date.now();
       const rem = Math.max(0, Math.ceil((room.endsAtMs - now) / 1000));
@@ -707,214 +770,283 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         slow: Math.max(0, prev.slow - 1),
       }));
 
-      // Host smoothly advances explicitly-added BOT beds every ~1.9s
-      if (isHost && now - lastBotTickRef.current >= 1900) {
-        lastBotTickRef.current = now;
-        members
-          .filter((m) => m.isBot && m.progress < 100)
-          .forEach((bot) => {
-            const slowed = bot.slowedUntilMs > now ? 0.4 : 1.0;
-            const inc = (3.2 + Math.random() * 4.2) * slowed;
-            const nextProg = Math.min(100, bot.progress + inc);
-            const nextScore = bot.score + Math.round((28 + Math.random() * 24) * slowed);
-            const moodPick: MoodId =
-              nextProg >= 100 ? 'love' : Math.random() > 0.5 ? 'happy' : 'tickle';
-            void syncMemberProgress(roomCode, bot.memberId, {
-              progress: nextProg,
-              score: nextScore,
-              combo: Math.min(8, Math.max(1, Math.round(nextProg / 18))),
-              spotsCleared: Math.min(6, Math.floor(nextProg / 16)),
-              mood: moodPick,
-              activeTool: TOOLS[Math.floor(Math.random() * TOOLS.length)].id,
-              ...(nextProg >= 100 ? { finishedAtMs: now } : {}),
-            });
-          });
-      }
-
-      if (rem <= 0) {
-        // Both host AND non-host can mark status='finished' (allowed by firestore.rules),
-        // and non-hosts immediately transition locally so a departed/slow host never hides results.
-        const payload = lastLivePayloadRef.current;
-        void syncMemberProgress(roomCode, userUid, {
-          progress: payload.progress,
-          score: payload.score,
-          combo: payload.combo,
-          spotsCleared: payload.spotsCleared,
-          mood: payload.mood,
-          activeTool: payload.activeTool,
-          ...(payload.progress >= 100 ? { finishedAtMs: now } : {}),
-        });
-        void finishRoomMatch(roomCode);
-        captureOrMergeFrozenResults(room, lastMembersRef.current, {
-          hostLeft: Boolean(room.hostLeft),
-          roomClosed: false,
+      if (rem <= 0 && !matchEndedRef.current) {
+        matchEndedRef.current = true;
+        setFinalizingStatus('Đang gửi điểm cuối cùng của bạn lên phòng...');
+        void flushOwnFinalProgress(roomCode, matchKey, false).finally(() => {
+          void finishRoomMatch(roomCode);
         });
       }
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [room, roomCode, userUid, isHost, members, captureOrMergeFrozenResults]);
+  }, [room?.roomCode, room?.startedAtMs, room?.endsAtMs, room?.status, roomCode, userUid, flushOwnFinalProgress]);
 
-  // Helper: check whether a member is currently connected (bots always connected)
+  // Helper: check whether a human member is currently connected
   const isMemberConnected = useCallback(
     (m: RoomMember): boolean => {
-      if (m.isBot) return true;
       if (m.memberId === userUid) return true;
       return nowMs - m.lastHeartbeatMs <= STALE_LOBBY_MS;
     },
     [nowMs, userUid]
   );
 
-  // Single Source of Truth for bed panels, live leaderboard, final results & reward tier
-  // - Uses local live stats immediately for own row (zero lag!)
-  // - Enforces monotonic high-water mark per player within a match (never jumps backwards!)
-  const syncedMembers = useMemo(() => {
+  // Coordinated final flush & canonical freeze in Firestore rooms/{roomCode}.finalResults
+  useEffect(() => {
+    if (!room || room.status !== 'finished' || !roomCode || !userUid) return;
+    const matchKey = makeMatchKey(room.roomCode, room.startedAtMs);
+    if (frozenResultsRef.current?.matchKey === matchKey) return;
+    if (room.finalResults && room.finalResults.matchKey === matchKey) {
+      applyCanonicalFrozen(room.finalResults, room.hostId, {
+        hostLeft: Boolean(room.hostLeft),
+        roomClosed: false,
+      });
+      return;
+    }
+
+    // Mark ended locally & ensure our own final flush is sent immediately!
+    matchEndedRef.current = true;
+    if (finalizingStartedAtRef.current === null) {
+      finalizingStartedAtRef.current = Date.now();
+    }
+    if (flushedMatchKeyRef.current !== matchKey) {
+      setFinalizingStatus('Đang gửi điểm cuối & chờ bạn chơi đồng bộ...');
+      void flushOwnFinalProgress(roomCode, matchKey, false);
+    } else {
+      setFinalizingStatus('Đang chờ bạn chơi đồng bộ điểm cuối...');
+    }
+
+    const attemptFinalize = async () => {
+      if (finalizeInFlightRef.current) return;
+      if (frozenResultsRef.current?.matchKey === matchKey) return;
+      const elapsed = Date.now() - (finalizingStartedAtRef.current ?? Date.now());
+      const curHumans = lastMembersRef.current;
+      const connectedNow = curHumans.filter(
+        (m) => m.memberId === userUid || Date.now() - m.lastHeartbeatMs <= STALE_LOBBY_MS
+      );
+      const allFlushed =
+        connectedNow.length > 0 &&
+        connectedNow.every((m) =>
+          m.memberId === userUid
+            ? flushedMatchKeyRef.current === matchKey
+            : m.flushedForMatchKey === matchKey
+        );
+
+      const hostNow = room.hostId === userUid;
+      const shouldFinalize = hostNow
+        ? allFlushed || elapsed >= HOST_FINALIZE_WAIT_MS
+        : (allFlushed && elapsed >= NON_HOST_ALL_FLUSHED_WAIT_MS) ||
+          elapsed >= NON_HOST_FINALIZE_WAIT_MS;
+
+      if (!shouldFinalize) return;
+      finalizeInFlightRef.current = true;
+      setFinalizingStatus('Đang khóa bảng kết quả chung trên đám mây...');
+      try {
+        const canonical = await finalizeRoomResults(roomCode, room.startedAtMs, userUid);
+        if (canonical && canonical.matchKey === matchKey) {
+          applyCanonicalFrozen(canonical, room.hostId, {
+            hostLeft: Boolean(lastRoomRef.current?.hostLeft),
+            roomClosed: false,
+          });
+        } else if (elapsed >= NON_HOST_FINALIZE_WAIT_MS + 1500) {
+          // Last-resort emergency fallback only if Firestore write is completely blocked/offline
+          captureEmergencyFallback(room, lastMembersRef.current, {
+            hostLeft: Boolean(lastRoomRef.current?.hostLeft),
+            roomClosed: false,
+          });
+        }
+      } finally {
+        finalizeInFlightRef.current = false;
+      }
+    };
+
+    void attemptFinalize();
+    const pollId = window.setInterval(() => {
+      void attemptFinalize();
+    }, 350);
+    return () => window.clearInterval(pollId);
+  }, [
+    room?.status,
+    room?.roomCode,
+    room?.startedAtMs,
+    room?.hostId,
+    room?.hostLeft,
+    room?.finalResults,
+    roomCode,
+    userUid,
+    flushOwnFinalProgress,
+    applyCanonicalFrozen,
+    captureEmergencyFallback,
+  ]);
+
+  // Single Source of Truth for bed panels & live leaderboard:
+  // - Own row: local live state immediately (monotonic clamped, zero lag)
+  // - Remote rows: ONLY synced Firestore data matching the CURRENT matchKey!
+  //   If remote doc has NOT synced for this matchKey yet, displays neutral syncing state (0đ / "Đang đồng bộ...").
+  const liveSyncedMembers: DisplayRoomMember[] = useMemo(() => {
+    const matchKey = room ? makeMatchKey(room.roomCode, room.startedAtMs) : '';
     const hw = highWaterRef.current;
-    const matchKey = room ? `${room.roomCode}_${room.startedAtMs}` : null;
-    const useLocalLive =
-      room?.status === 'playing' ||
-      (room?.status === 'finished' && matchKey !== null && prevMatchKeyRef.current === matchKey);
-    return members.map((m) => {
-      const isMe = m.memberId === userUid && useLocalLive;
-      const rawScore = isMe ? Math.max(m.score, myScore) : m.score;
-      const rawProg = isMe ? Math.max(m.progress, myProgress) : m.progress;
-      const prev = hw.get(m.memberId);
-      const safeScore = prev ? Math.max(prev.score, rawScore) : rawScore;
-      const safeProg = prev ? Math.max(prev.progress, rawProg) : rawProg;
-      hw.set(m.memberId, { score: safeScore, progress: safeProg });
+    const isPlayingOrFinishing =
+      (room?.status === 'playing' || room?.status === 'finished') && Boolean(matchKey);
+
+    return humanMembers.map((m) => {
+      const isMe = m.memberId === userUid && isPlayingOrFinishing && prevMatchKeyRef.current === matchKey;
+      const docMatchesMatch = Boolean(matchKey && m.matchKey === matchKey);
+
       if (isMe) {
+        const hwKey = `${matchKey}:${m.memberId}`;
+        const prev = hw.get(hwKey);
+        const rawScore = Math.max(docMatchesMatch ? sanitizeScore(m.score) : 0, sanitizeScore(myScore));
+        const rawProg = Math.max(docMatchesMatch ? sanitizeProgress(m.progress) : 0, sanitizeProgress(myProgress));
+        const safeScore = prev ? Math.max(prev.score, rawScore) : rawScore;
+        const safeProg = prev ? Math.max(prev.progress, rawProg) : rawProg;
+        hw.set(hwKey, { score: safeScore, progress: safeProg });
         return {
           ...m,
           score: safeScore,
           progress: safeProg,
-          combo: Math.max(m.combo, myCombo),
-          spotsCleared: Math.max(m.spotsCleared, clearedSpots.length),
+          combo: Math.max(docMatchesMatch ? sanitizeCombo(m.combo) : 1, sanitizeCombo(myCombo)),
+          spotsCleared: Math.max(docMatchesMatch ? m.spotsCleared : 0, clearedSpots.length),
+          challengeCount: Math.max(docMatchesMatch ? (m.challengeCount ?? 0) : 0, challengeCount),
+          challengeDone: Boolean((docMatchesMatch && m.challengeDone) || challengeDone),
           mood: myMood,
           activeTool,
+          syncedForMatch: true,
         };
       }
+
+      if (!isPlayingOrFinishing || !docMatchesMatch) {
+        // Remote player has NOT synced data for this match yet — show neutral 0 / syncing, NEVER stale old match data!
+        return {
+          ...m,
+          score: 0,
+          progress: 0,
+          combo: 1,
+          spotsCleared: 0,
+          challengeCount: 0,
+          challengeDone: false,
+          syncedForMatch: false,
+        };
+      }
+
+      const hwKey = `${matchKey}:${m.memberId}`;
+      const prev = hw.get(hwKey);
+      const safeScore = prev ? Math.max(prev.score, sanitizeScore(m.score)) : sanitizeScore(m.score);
+      const safeProg = prev ? Math.max(prev.progress, sanitizeProgress(m.progress)) : sanitizeProgress(m.progress);
+      hw.set(hwKey, { score: safeScore, progress: safeProg });
       return {
         ...m,
         score: safeScore,
         progress: safeProg,
+        combo: sanitizeCombo(m.combo),
+        spotsCleared: m.spotsCleared,
+        syncedForMatch: true,
       };
     });
-  }, [members, userUid, room?.status, room?.roomCode, room?.startedAtMs, myScore, myProgress, myCombo, clearedSpots.length, myMood, activeTool]);
+  }, [
+    humanMembers,
+    userUid,
+    room?.status,
+    room?.roomCode,
+    room?.startedAtMs,
+    myScore,
+    myProgress,
+    myCombo,
+    clearedSpots.length,
+    challengeCount,
+    challengeDone,
+    myMood,
+    activeTool,
+  ]);
 
-  // RANKING RULE (Item a): Primarily by POINTS (score); completion % ONLY as tie-breaker!
-  const rankedMembers = useMemo(() => sortMembersByRank(syncedMembers), [syncedMembers]);
-
-  // Effective ranked list for final results: prefer frozen match snapshot so departing players
-  // NEVER vanish from the standings or shift other players' ranks!
-  const resultsRankedMembers = useMemo(
-    () => (frozenResults ? frozenResults.rankedMembers : rankedMembers),
-    [frozenResults, rankedMembers]
+  // RANKING RULE: Strictly by synced score descending; completion % ONLY breaks ties!
+  const rankedMembers = useMemo(
+    () => sortMembersByScoreThenProgress(liveSyncedMembers),
+    [liveSyncedMembers]
   );
 
-  // Keep latest rankedMembers ref for reward settlement
-  const rankedMembersRef = useRef(resultsRankedMembers);
-  useEffect(() => {
-    rankedMembersRef.current = resultsRankedMembers;
-  }, [resultsRankedMembers]);
-
-  // Apply end-of-match rewards cleanly & idempotently, displaying exact breakdown immediately
+  // Settle rewards STRICTLY from canonical frozenResults (ONE formula, ONE idempotent credit per player/match!)
   const applyMatchReward = useCallback(
-    async (matchKey: string, bonusCoins: number) => {
+    async (canonical: FinalMatchResults) => {
       if (!userUid) return;
+      const myEntry = canonical.rankedMembers.find((m) => m.memberId === userUid);
+      if (!myEntry) {
+        setRewardLoading(false);
+        setRewardSummary({
+          matchKey: canonical.matchKey,
+          rank: 4,
+          rankCoins: 0,
+          challengeCoins: 0,
+          challengeDone: false,
+          totalCoins: 0,
+          expGained: 0,
+          newCoins: state.coins,
+          newLevel: state.level,
+          newExp: state.exp,
+          alreadyApplied: false,
+          error: 'Không tìm thấy dữ liệu của bạn trong bảng kết quả đã chốt.',
+        });
+        return;
+      }
+
       setRewardLoading(true);
-      const list = rankedMembersRef.current;
-      const rankIdx = list.findIndex((m) => m.memberId === userUid);
-      const rank = rankIdx >= 0 ? rankIdx + 1 : 4;
-      const selfEntry = list.find((m) => m.memberId === userUid);
-      const finalScore = Math.max(
-        selfEntry?.score ?? 0,
-        frozenResultsRef.current?.myFinalScore ?? 0,
-        lastLivePayloadRef.current.score
-      );
-      const summary = await onFinishMultiplayer(matchKey, rank, finalScore, bonusCoins);
+      const summary = await onFinishMultiplayer({
+        roomCode: canonical.roomCode,
+        rematchCount: canonical.rematchCount,
+        startedAtMs: canonical.startedAtMs,
+        matchKey: canonical.matchKey,
+        rank: myEntry.rank,
+        score: myEntry.score,
+        challengeDone: myEntry.challengeDone,
+        challengeBonusCoins: canonical.challenge.bonusCoins,
+      });
       setRewardSummary(summary);
       setRewardLoading(false);
       if (!summary.error) {
-        audioEngine.playChime(rank === 1 ? 'levelup' : 'complete');
+        audioEngine.playChime(summary.rank === 1 ? 'levelup' : 'complete');
       }
     },
-    [userUid, onFinishMultiplayer]
+    [userUid, onFinishMultiplayer, state.coins, state.level, state.exp]
   );
 
-  // Flush final score immediately when match finishes (or freezes locally), then settle reward once snapshot settles
   useEffect(() => {
-    const activeMatchKey = frozenResults
-      ? frozenResults.matchKey
-      : room?.status === 'finished'
-        ? `${room.roomCode}_${room.startedAtMs}`
-        : null;
-    if (!activeMatchKey || !userUid) return;
-    if (rewardedMatchKeyRef.current === activeMatchKey) return;
-    rewardedMatchKeyRef.current = activeMatchKey;
-
-    const activeCode = frozenResults?.roomCode || roomCode;
-    const isClosed = Boolean(frozenResults?.roomClosed);
-    if (activeCode && !isClosed) {
-      const payload = lastLivePayloadRef.current;
-      void syncMemberProgress(activeCode, userUid, {
-        progress: payload.progress,
-        score: payload.score,
-        combo: payload.combo,
-        spotsCleared: payload.spotsCleared,
-        mood: payload.mood,
-        activeTool: payload.activeTool,
-        finishedAtMs: payload.progress >= 100 ? Date.now() : undefined,
-      });
-    }
-
-    const challengeObj = frozenResults?.challenge || room?.challenge;
-    const bonusDone = frozenResults?.myChallengeDone ?? challengeDoneRef.current;
-    const bonusCoins = bonusDone && challengeObj ? challengeObj.bonusCoins : 0;
-    setRewardLoading(true);
-    if (rewardTimerRef.current !== null) {
-      window.clearTimeout(rewardTimerRef.current);
-    }
-    rewardTimerRef.current = window.setTimeout(() => {
-      rewardTimerRef.current = null;
-      void applyMatchReward(activeMatchKey, bonusCoins);
-    }, isClosed ? 100 : 450);
-  }, [frozenResults, room, userUid, roomCode, challengeDone, applyMatchReward]);
+    if (!frozenResults || !userUid) return;
+    if (rewardedMatchKeyRef.current === frozenResults.matchKey) return;
+    rewardedMatchKeyRef.current = frozenResults.matchKey;
+    void applyMatchReward(frozenResults);
+  }, [frozenResults, userUid, applyMatchReward]);
 
   // Automatic Rematch transition when ALL remaining connected human players vote 'yes'
   const activeMembersForRematch = useMemo(
-    () => members.filter((m) => isMemberConnected(m)),
-    [members, isMemberConnected]
+    () => humanMembers.filter((m) => isMemberConnected(m)),
+    [humanMembers, isMemberConnected]
   );
-  const connectedHumans = useMemo(
-    () => activeMembersForRematch.filter((m) => !m.isBot),
-    [activeMembersForRematch]
-  );
+  const connectedHumans = activeMembersForRematch;
 
   useEffect(() => {
     if (!room || room.status !== 'finished' || !roomCode || !isHost) return;
     const rematchKey = `${room.roomCode}_${room.startedAtMs}_${room.rematchCount}`;
     if (rematchTriggeredKeyRef.current === rematchKey) return;
-    if (activeMembersForRematch.length < 2) return;
-    const allHumansAgreed =
-      connectedHumans.length > 0 && connectedHumans.every((m) => m.rematchVote === 'yes');
+    if (connectedHumans.length < 2) return;
+    const allHumansAgreed = connectedHumans.every((m) => m.rematchVote === 'yes');
     if (allHumansAgreed) {
       rematchTriggeredKeyRef.current = rematchKey;
-      void triggerRematch(roomCode, room.rematchCount, members);
+      void triggerRematch(roomCode, room.rematchCount, humanMembers);
     }
-  }, [room, roomCode, isHost, activeMembersForRematch, connectedHumans, members]);
+  }, [room, roomCode, isHost, connectedHumans, humanMembers]);
 
   // Detect host missing, departed, or disconnected in lobby/finished
-  const activeHostId = room?.hostId || frozenResults?.hostId || '';
+  const activeHostId = room?.hostId || frozenHostId || '';
   const hostMember = useMemo(
-    () => (activeHostId ? members.find((m) => m.memberId === activeHostId) || null : null),
-    [activeHostId, members]
+    () => (activeHostId ? humanMembers.find((m) => m.memberId === activeHostId) || null : null),
+    [activeHostId, humanMembers]
   );
   const hostDisconnected = Boolean(
     !isHost &&
       (room?.hostLeft ||
-        frozenResults?.hostLeft ||
-        frozenResults?.roomClosed ||
+        hostLeftSticky ||
+        roomClosedSticky ||
         (room &&
-          members.length > 0 &&
+          humanMembers.length > 0 &&
           (!hostMember || nowMs - hostMember.lastHeartbeatMs > HOST_GONE_MS)))
   );
 
@@ -1056,14 +1188,20 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       window.clearTimeout(trailingSyncTimerRef.current);
       trailingSyncTimerRef.current = null;
     }
-    if (rewardTimerRef.current !== null) {
-      window.clearTimeout(rewardTimerRef.current);
-      rewardTimerRef.current = null;
-    }
     rewardedMatchKeyRef.current = null;
     frozenResultsRef.current = null;
+    frozenHostIdRef.current = '';
+    hostLeftStickyRef.current = false;
+    roomClosedStickyRef.current = false;
+    flushedMatchKeyRef.current = null;
+    finalizingStartedAtRef.current = null;
+    finalizeInFlightRef.current = false;
+    matchEndedRef.current = false;
     setFrozenResults(null);
-    departedMembersRef.current.clear();
+    setFrozenHostId('');
+    setHostLeftSticky(false);
+    setRoomClosedSticky(false);
+    setFinalizingStatus(null);
     lastRoomRef.current = null;
     lastMembersRef.current = [];
     setRoomCode(null);
@@ -1086,7 +1224,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     const curStatus: 'lobby' | 'playing' | 'finished' = frozenResultsRef.current
       ? 'finished'
       : lastRoomRef.current?.status || 'lobby';
-    const alreadyClosed = Boolean(frozenResultsRef.current?.roomClosed);
+    const alreadyClosed = roomClosedStickyRef.current;
 
     isLeavingSelfRef.current = true;
     try {
@@ -1119,39 +1257,78 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     }
   };
 
-  // Fast progress sync (~350ms) with trailing flush so score/% NEVER lags behind after stopping
+  // Fast progress sync (~350ms) with trailing flush AND immediate send on challenge completion / 100%
   const pushProgressThrottled = useCallback(
-    (nextProg: number, nextScore: number, nextCombo: number, spots: number, nextMood: MoodId) => {
-      if (!roomCode || !userUid) return;
+    (
+      matchKey: string,
+      nextProg: number,
+      nextScore: number,
+      nextCombo: number,
+      spots: number,
+      nextChallengeCount: number,
+      nextChallengeDone: boolean,
+      nextMood: MoodId,
+      forceImmediate = false
+    ) => {
+      if (!roomCode || !userUid || !matchKey) return;
       const now = Date.now();
       const sendNow = () => {
         lastSyncRef.current = Date.now();
         const latest = lastLivePayloadRef.current;
+        if (latest.matchKey !== matchKey) return;
+        const finAt =
+          latest.finishedAtMs > 0
+            ? latest.finishedAtMs
+            : latest.progress >= 100
+              ? Date.now()
+              : 0;
+        if (finAt > 0 && latest.finishedAtMs === 0) {
+          lastLivePayloadRef.current = { ...latest, finishedAtMs: finAt };
+        }
         void syncMemberProgress(roomCode, userUid, {
+          matchKey,
           progress: latest.progress,
           score: latest.score,
           combo: latest.combo,
           spotsCleared: latest.spotsCleared,
+          challengeCount: latest.challengeCount,
+          challengeDone: latest.challengeDone,
           mood: latest.mood,
           activeTool: latest.activeTool,
-          ...(latest.progress >= 100 ? { finishedAtMs: Date.now() } : {}),
+          ...(finAt > 0 ? { finishedAtMs: finAt } : {}),
         });
       };
 
-      if (nextProg >= 100 || now - lastSyncRef.current >= PROGRESS_SYNC_THROTTLE_MS) {
+      if (
+        forceImmediate ||
+        nextProg >= 100 ||
+        now - lastSyncRef.current >= PROGRESS_SYNC_THROTTLE_MS
+      ) {
         if (trailingSyncTimerRef.current !== null) {
           window.clearTimeout(trailingSyncTimerRef.current);
           trailingSyncTimerRef.current = null;
         }
         lastSyncRef.current = now;
+        const finAt =
+          lastLivePayloadRef.current.finishedAtMs > 0
+            ? lastLivePayloadRef.current.finishedAtMs
+            : nextProg >= 100
+              ? now
+              : 0;
+        if (finAt > 0 && lastLivePayloadRef.current.finishedAtMs === 0) {
+          lastLivePayloadRef.current = { ...lastLivePayloadRef.current, finishedAtMs: finAt };
+        }
         void syncMemberProgress(roomCode, userUid, {
+          matchKey,
           progress: nextProg,
           score: nextScore,
           combo: nextCombo,
           spotsCleared: spots,
+          challengeCount: nextChallengeCount,
+          challengeDone: nextChallengeDone,
           mood: nextMood,
           activeTool,
-          ...(nextProg >= 100 ? { finishedAtMs: now } : {}),
+          ...(finAt > 0 ? { finishedAtMs: finAt } : {}),
         });
       } else if (trailingSyncTimerRef.current === null) {
         const delay = Math.max(80, PROGRESS_SYNC_THROTTLE_MS - (now - lastSyncRef.current));
@@ -1164,21 +1341,26 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     [roomCode, userUid, activeTool]
   );
 
-  // Clean up trailing sync and reward timers
+  // Clean up trailing sync timer
   useEffect(() => {
     return () => {
       if (trailingSyncTimerRef.current !== null) {
         window.clearTimeout(trailingSyncTimerRef.current);
-      }
-      if (rewardTimerRef.current !== null) {
-        window.clearTimeout(rewardTimerRef.current);
       }
     };
   }, []);
 
   // Interactive stroke on own spa bed canvas
   const applyBedStroke = (clientX: number, clientY: number) => {
-    if (!room || room.status !== 'playing' || frozenResultsRef.current || myProgress >= 100) return;
+    if (
+      !room ||
+      room.status !== 'playing' ||
+      matchEndedRef.current ||
+      frozenResultsRef.current ||
+      myProgress >= 100
+    ) {
+      return;
+    }
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
@@ -1215,14 +1397,17 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       }
     }
 
+    const matchKey = makeMatchKey(room.roomCode, room.startedAtMs);
     const now = Date.now();
     const speedMul = activeBuffs.speed > now ? 1.45 : 1.0;
     const slowMul = slowedUntilMs > now ? 0.55 : 1.0;
     const comboMul = activeBuffs.combo > now ? 2.0 : 1.0;
 
-    const nextProg = Math.min(100, myProgress + 2.4 * speedMul * slowMul);
-    const nextCombo = Math.min(10, myCombo + (Math.random() > 0.72 ? 1 : 0));
-    const nextScore = myScore + Math.round(14 * nextCombo * comboMul * slowMul);
+    const nextProg = sanitizeProgressFloat(Math.max(myProgress, myProgress + 2.4 * speedMul * slowMul));
+    const nextCombo = sanitizeCombo(myCombo + (Math.random() > 0.72 ? 1 : 0));
+    const nextScore = sanitizeScore(
+      Math.max(myScore, myScore + Math.round(14 * nextCombo * comboMul * slowMul))
+    );
     const nextMood: MoodId =
       activeTool === 'tweezer'
         ? 'tickle'
@@ -1234,25 +1419,18 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
               ? 'love'
               : 'happy';
 
-    setMyProgress(nextProg);
-    setMyCombo(nextCombo);
-    setMyScore(nextScore);
-    setMyMood(nextMood);
-    lastLivePayloadRef.current = {
-      progress: nextProg,
-      score: nextScore,
-      combo: nextCombo,
-      spotsCleared: clearedSpots.length,
-      mood: nextMood,
-      activeTool,
-    };
+    let nextChallengeCount = challengeCountRef.current;
+    let nextChallengeDone = challengeDoneRef.current;
+    let justCompletedChallenge = false;
 
     if (!challengeDoneRef.current && room.challenge.targetTool === activeTool) {
-      const nc = challengeCountRef.current + 1;
-      challengeCountRef.current = nc;
-      setChallengeCount(nc);
-      if (nc >= room.challenge.targetCount) {
+      nextChallengeCount = sanitizeChallengeCount(challengeCountRef.current + 1);
+      challengeCountRef.current = nextChallengeCount;
+      setChallengeCount(nextChallengeCount);
+      if (nextChallengeCount >= room.challenge.targetCount) {
         challengeDoneRef.current = true;
+        nextChallengeDone = true;
+        justCompletedChallenge = true;
         setChallengeDone(true);
         audioEngine.playChime('step');
         setEffectToast(`🎉 Hoàn thành thử thách! +${room.challenge.bonusCoins} Coin`);
@@ -1264,59 +1442,148 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       nextCombo >= room.challenge.targetCount
     ) {
       challengeDoneRef.current = true;
+      nextChallengeDone = true;
+      justCompletedChallenge = true;
       setChallengeDone(true);
       audioEngine.playChime('step');
       setEffectToast(`🎉 Đạt chuỗi Combo! +${room.challenge.bonusCoins} Coin`);
       window.setTimeout(() => setEffectToast(null), 2600);
     }
 
-    audioEngine.playTool(activeTool);
-    pushProgressThrottled(nextProg, nextScore, nextCombo, clearedSpots.length, nextMood);
+    const finAt =
+      lastLivePayloadRef.current.finishedAtMs > 0
+        ? lastLivePayloadRef.current.finishedAtMs
+        : nextProg >= 100
+          ? now
+          : 0;
 
-    if (nextProg >= 100 && roomCode && isHost) {
-      const activeParticipants = members.filter((m) => m.memberId === userUid || isMemberConnected(m));
-      const allDone = activeParticipants.every((m) =>
-        m.memberId === userUid ? true : m.progress >= 100
-      );
-      if (allDone) void finishRoomMatch(roomCode);
+    setMyProgress(nextProg);
+    setMyCombo(nextCombo);
+    setMyScore(nextScore);
+    setMyMood(nextMood);
+    lastLivePayloadRef.current = {
+      matchKey,
+      progress: nextProg,
+      score: nextScore,
+      combo: nextCombo,
+      spotsCleared: clearedSpots.length,
+      challengeCount: nextChallengeCount,
+      challengeDone: nextChallengeDone,
+      mood: nextMood,
+      activeTool,
+      finishedAtMs: finAt,
+    };
+
+    audioEngine.playTool(activeTool);
+    pushProgressThrottled(
+      matchKey,
+      nextProg,
+      nextScore,
+      nextCombo,
+      clearedSpots.length,
+      nextChallengeCount,
+      nextChallengeDone,
+      nextMood,
+      justCompletedChallenge || nextProg >= 100
+    );
+
+    if (nextProg >= 100 && roomCode) {
+      void flushOwnFinalProgress(roomCode, matchKey, true).then(() => {
+        if (isHost) {
+          const activeParticipants = lastMembersRef.current.filter(
+            (m) => m.memberId === userUid || Date.now() - m.lastHeartbeatMs <= STALE_LOBBY_MS
+          );
+          const allDone = activeParticipants.every((m) =>
+            m.memberId === userUid
+              ? true
+              : m.matchKey === matchKey && m.progress >= 100
+          );
+          if (allDone) {
+            matchEndedRef.current = true;
+            void finishRoomMatch(roomCode);
+          }
+        }
+      });
     }
   };
 
   const handlePopBlemish = (idx: number) => {
-    if (!room || room.status !== 'playing' || frozenResultsRef.current || clearedSpots.includes(idx)) return;
+    if (
+      !room ||
+      room.status !== 'playing' ||
+      matchEndedRef.current ||
+      frozenResultsRef.current ||
+      clearedSpots.includes(idx)
+    ) {
+      return;
+    }
+    const matchKey = makeMatchKey(room.roomCode, room.startedAtMs);
     const nextSpots = [...clearedSpots, idx];
     const now = Date.now();
     const precMul = activeBuffs.precision > now ? 1.5 : 1.0;
-    const nextProg = Math.min(100, myProgress + 6.5 * precMul);
-    const nextScore = myScore + Math.round(55 * myCombo * precMul);
-    setClearedSpots(nextSpots);
-    setMyProgress(nextProg);
-    setMyScore(nextScore);
-    setMyMood('tickle');
-    lastLivePayloadRef.current = {
-      progress: nextProg,
-      score: nextScore,
-      combo: myCombo,
-      spotsCleared: nextSpots.length,
-      mood: 'tickle',
-      activeTool,
-    };
-    audioEngine.playPop();
+    const nextProg = sanitizeProgressFloat(Math.max(myProgress, myProgress + 6.5 * precMul));
+    const nextScore = sanitizeScore(
+      Math.max(myScore, myScore + Math.round(55 * myCombo * precMul))
+    );
+
+    let nextChallengeCount = challengeCountRef.current;
+    let nextChallengeDone = challengeDoneRef.current;
+    let justCompletedChallenge = false;
 
     if (!challengeDoneRef.current && room.challenge.targetTool === 'extract') {
+      nextChallengeCount = nextSpots.length;
+      challengeCountRef.current = nextChallengeCount;
+      setChallengeCount(nextChallengeCount);
       if (nextSpots.length >= room.challenge.targetCount) {
         challengeDoneRef.current = true;
+        nextChallengeDone = true;
+        justCompletedChallenge = true;
         setChallengeDone(true);
         setEffectToast(`🎉 Hoàn thành thử thách gắp mụn! +${room.challenge.bonusCoins} Coin`);
         window.setTimeout(() => setEffectToast(null), 2600);
       }
     }
 
-    pushProgressThrottled(nextProg, nextScore, myCombo, nextSpots.length, 'tickle');
+    const finAt =
+      lastLivePayloadRef.current.finishedAtMs > 0
+        ? lastLivePayloadRef.current.finishedAtMs
+        : nextProg >= 100
+          ? now
+          : 0;
+
+    setClearedSpots(nextSpots);
+    setMyProgress(nextProg);
+    setMyScore(nextScore);
+    setMyMood('tickle');
+    lastLivePayloadRef.current = {
+      matchKey,
+      progress: nextProg,
+      score: nextScore,
+      combo: myCombo,
+      spotsCleared: nextSpots.length,
+      challengeCount: nextChallengeCount,
+      challengeDone: nextChallengeDone,
+      mood: 'tickle',
+      activeTool,
+      finishedAtMs: finAt,
+    };
+    audioEngine.playPop();
+
+    pushProgressThrottled(
+      matchKey,
+      nextProg,
+      nextScore,
+      myCombo,
+      nextSpots.length,
+      nextChallengeCount,
+      nextChallengeDone,
+      'tickle',
+      justCompletedChallenge || nextProg >= 100
+    );
   };
 
   const handleUseSkill = async (skillId: SkillCardId) => {
-    if (!room || room.status !== 'playing' || !roomCode || !userUid) return;
+    if (!room || room.status !== 'playing' || matchEndedRef.current || !roomCode || !userUid) return;
     if (skillCooldowns[skillId] > 0) return;
     const def = SKILLS.find((s) => s.id === skillId)!;
     // Online matches are 100% fair: bought/traded items never grant cooldown or power advantage.
@@ -1337,26 +1604,14 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     } else if (skillId === 'slow') {
       const leader = rankedMembers.find((m) => m.memberId !== userUid);
       if (leader) {
-        if (leader.isBot && isHost) {
-          void syncMemberProgress(roomCode, leader.memberId, {
-            progress: leader.progress,
-            score: leader.score,
-            combo: leader.combo,
-            spotsCleared: leader.spotsCleared,
-            mood: 'surprised',
-            activeTool: leader.activeTool,
-            slowedUntilMs: now + def.durationSec * 1000,
-          });
-        } else if (!leader.isBot) {
-          await sendSkillEffect(
-            roomCode,
-            userUid,
-            myDisplayName,
-            leader.memberId,
-            'slow',
-            def.durationSec * 1000
-          );
-        }
+        await sendSkillEffect(
+          roomCode,
+          userUid,
+          myDisplayName,
+          leader.memberId,
+          'slow',
+          def.durationSec * 1000
+        );
         setEffectToast(`❄️ Đã gửi làn gió mát cho ${leader.displayName} (${def.durationSec}s)!`);
         window.setTimeout(() => setEffectToast(null), 2200);
       }
@@ -1625,7 +1880,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
           {/* 4 Beds Slots */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
             {Array.from({ length: 4 }).map((_, idx) => {
-              const m = members[idx];
+              const m = humanMembers[idx];
               if (!m) {
                 return (
                   <div
@@ -1659,9 +1914,6 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                     <span className="truncate max-w-[120px]">{m.displayName}</span>
                   </div>
                   <div className="mt-1 flex flex-wrap justify-center gap-1 text-[10px] font-bold">
-                    {m.isBot && (
-                      <span className="rounded-full bg-sky-200 px-2 py-0.5 text-sky-900">BOT</span>
-                    )}
                     {m.memberId === room.hostId && (
                       <span className="rounded-full bg-amber-200 px-2 py-0.5 text-amber-950">
                         Chủ phòng
@@ -1728,18 +1980,19 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   // ================= VIEW 3: LIVE 4-BED ARENA / RESULTS =================
   const activeRoomCode = frozenResults?.roomCode || room?.roomCode || roomCode || '';
   const activeChallenge = frozenResults?.challenge || room!.challenge;
-  const activeStartedAtMs = frozenResults?.startedAtMs ?? room!.startedAtMs;
-  const activeRematchCount = frozenResults?.rematchCount ?? room!.rematchCount;
-  const activeMatchKey = `${activeRoomCode}_${activeStartedAtMs}`;
   const isResultsVisible = Boolean(frozenResults || room?.status === 'finished');
   const isPlayingLive = Boolean(room?.status === 'playing' && !frozenResults);
+  const myFinalEntry: FinalResultMember | null = useMemo(
+    () => (frozenResults ? frozenResults.rankedMembers.find((m) => m.memberId === userUid) || null : null),
+    [frozenResults, userUid]
+  );
 
   const myChar = CHARACTERS.find((c) => c.id === state.selectedChar) || CHARACTERS[0];
   const isSlowed = slowedUntilMs > Date.now();
   const myRematchVote = myMember?.rematchVote || 'none';
   const canRematch =
-    Boolean(room && !frozenResults?.roomClosed) &&
-    activeMembersForRematch.length >= 2 &&
+    Boolean(room && !roomClosedSticky) &&
+    connectedHumans.length >= 2 &&
     !hostDisconnected;
   const waitingForNames = connectedHumans
     .filter((m) => m.rematchVote !== 'yes')
@@ -1771,7 +2024,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
           <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-amber-900 tabular-nums">
             <Target className="h-3.5 w-3.5" />
             {activeChallenge.title}{' '}
-            {challengeDone || frozenResults?.myChallengeDone
+            {(myFinalEntry ? myFinalEntry.challengeDone : challengeDone)
               ? '✓ Xong'
               : `(${Math.min(
                   activeChallenge.targetTool === 'extract'
@@ -1942,7 +2195,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                 Cả 4 giường đấu trực tiếp
               </span>
               <span className="text-[10px] font-bold text-slate-500 tabular-nums">
-                {members.filter((m) => isMemberConnected(m)).length}/4 trực tuyến
+                {humanMembers.filter((m) => isMemberConnected(m)).length}/4 trực tuyến
               </span>
             </div>
             <p className="text-[10px] font-semibold text-violet-700 bg-purple-50/80 border border-purple-100 rounded-lg px-2 py-1 mb-2.5">
@@ -1997,11 +2250,6 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                       <div className="min-w-0 flex-1">
                         <div className="text-xs font-extrabold text-violet-950 truncate flex items-center gap-1">
                           <span>{m.displayName}</span>
-                          {m.isBot && (
-                            <span className="rounded bg-sky-200 px-1.5 text-[9px] text-sky-900">
-                              BOT
-                            </span>
-                          )}
                           {stale && (
                             <span className="inline-flex items-center gap-0.5 text-[9px] text-rose-600" title="Mất kết nối">
                               <WifiOff className="h-3 w-3" />
@@ -2009,20 +2257,29 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                           )}
                         </div>
                         <div className="text-[10px] text-slate-600 tabular-nums font-semibold">
-                          {mpEmoji} · {TOOL_MAP[m.activeTool]?.icon || '🫧'} ·{' '}
-                          <strong className="text-violet-900">
-                            {m.score.toLocaleString('vi-VN')}đ
-                          </strong>
+                          {m.syncedForMatch ? (
+                            <>
+                              {mpEmoji} · {TOOL_MAP[m.activeTool]?.icon || '🫧'} ·{' '}
+                              <strong className="text-violet-900">
+                                {m.score.toLocaleString('vi-VN')}đ
+                              </strong>
+                              {m.challengeDone && (
+                                <span className="ml-1 text-emerald-700 font-bold">✓ TT</span>
+                              )}
+                            </>
+                          ) : (
+                            <span className="text-slate-400">Đang đồng bộ dữ liệu...</span>
+                          )}
                         </div>
                       </div>
                       <span className="text-xs font-black text-pink-700 tabular-nums">
-                        {Math.round(m.progress)}%
+                        {m.syncedForMatch ? `${Math.round(m.progress)}%` : '—'}
                       </span>
                     </div>
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-white">
                       <div
                         className="h-full rounded-full bg-gradient-to-r from-violet-400 to-pink-400 transition-[width] duration-150"
-                        style={{ width: `${Math.min(100, m.progress)}%` }}
+                        style={{ width: `${m.syncedForMatch ? Math.min(100, m.progress) : 0}%` }}
                       />
                     </div>
                   </div>
@@ -2033,43 +2290,48 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         </div>
       </div>
 
-      {/* Match Results Modal (ALWAYS driven by frozenResults once finished so host leaving cannot wipe it!) */}
+      {/* Match Results Modal (ALWAYS driven by canonical Firestore finalResults so every device matches identically!) */}
       {isResultsVisible && (
         <div className="fixed inset-0 z-[95] flex items-center justify-center bg-violet-950/60 backdrop-blur-sm p-3 sm:p-4">
           <div className="w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-3xl bg-white p-5 sm:p-6 shadow-2xl border border-purple-100 text-center">
             <Trophy className="h-10 w-10 text-amber-500 mx-auto mb-2" />
             <h3 className="text-2xl font-black text-violet-950 mb-1">Chúc mừng buổi chơi thật vui!</h3>
-            <p className="text-xs font-bold text-emerald-700 mb-2">
-              {getPositiveRankPraise(rewardSummary?.rank || 1)}
-            </p>
+            {myFinalEntry && (
+              <p className="text-xs font-bold text-emerald-700 mb-2">
+                {getPositiveRankPraise(rewardSummary?.rank || myFinalEntry.rank)}
+              </p>
+            )}
             <p className="text-[11px] font-semibold text-violet-700 bg-purple-50 border border-purple-100 rounded-xl px-3 py-1.5 mb-3">
               {RANKING_RULE_TEXT}
             </p>
 
-            {/* Reward Breakdown Card */}
+            {/* Reward Breakdown Card (honest pending / error / exact before→after!) */}
             <div className="mb-3 rounded-2xl border border-amber-200 bg-gradient-to-br from-amber-50 to-pink-50 p-3.5 text-left">
-              {rewardLoading ? (
+              {!frozenResults ? (
+                <div className="text-xs font-bold text-amber-900 text-center py-2 space-y-1">
+                  <div>{finalizingStatus || 'Đang đồng bộ điểm cuối của tất cả người chơi...'}</div>
+                  <div className="text-[10px] font-semibold text-amber-700">
+                    Chưa cộng Coin cho đến khi bảng kết quả chung được chốt chính xác.
+                  </div>
+                </div>
+              ) : rewardLoading ? (
                 <div className="text-xs font-bold text-amber-900 text-center py-2">
-                  Đang chốt điểm & gửi Coin vào Sổ tiết kiệm...
+                  Đang cộng Coin & XP vào ví đám mây...
                 </div>
               ) : rewardSummary?.error ? (
                 <div className="text-center space-y-2">
                   <div className="text-xs font-bold text-rose-700">
                     Chưa cộng được Coin: {rewardSummary.error}
                   </div>
+                  <div className="text-[10px] font-semibold text-slate-600">
+                    Kết quả đã chốt an toàn. Bấm thử lại sẽ không bị nhân đôi Coin.
+                  </div>
                   <button
                     type="button"
-                    onClick={() =>
-                      void applyMatchReward(
-                        activeMatchKey,
-                        (frozenResults?.myChallengeDone ?? challengeDone)
-                          ? activeChallenge.bonusCoins
-                          : 0
-                      )
-                    }
+                    onClick={() => void applyMatchReward(frozenResults)}
                     className="rounded-full bg-rose-600 px-4 py-1.5 text-xs font-bold text-white cursor-pointer"
                   >
-                    Thử lại nhé
+                    Thử lại cộng Coin
                   </button>
                 </div>
               ) : rewardSummary ? (
@@ -2089,9 +2351,15 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                       Coin thử thách
                     </span>
                     <span className="tabular-nums text-pink-700">
-                      {rewardSummary.challengeCoins > 0
-                        ? `+${rewardSummary.challengeCoins} Coin`
-                        : 'Lần sau thử tiếp nhé!'}
+                      {rewardSummary.challengeDone && rewardSummary.challengeCoins > 0
+                        ? `+${rewardSummary.challengeCoins} Coin (Đã hoàn thành)`
+                        : '+0 Coin (Chưa hoàn thành)'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between font-black text-violet-950 pt-1 border-t border-amber-200/70">
+                    <span>Tổng Coin trận này</span>
+                    <span className="tabular-nums text-emerald-700">
+                      +{rewardSummary.totalCoins} Coin
                     </span>
                   </div>
                   <div className="flex items-center justify-between font-bold text-violet-950">
@@ -2103,15 +2371,17 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                       +{rewardSummary.expGained} XP
                     </span>
                   </div>
-                  <div className="flex items-center justify-between pt-1.5 mt-1.5 border-t border-amber-200 font-black text-emerald-800">
-                    <span>Số dư Coin hiện có</span>
+                  <div className="flex items-center justify-between pt-1.5 mt-1 border-t border-amber-200 font-black text-emerald-800">
+                    <span>Số dư Coin</span>
                     <span className="tabular-nums text-sm">
-                      {rewardSummary.newCoins.toLocaleString('vi-VN')} Coin
+                      {typeof rewardSummary.balanceBefore === 'number'
+                        ? `${rewardSummary.balanceBefore.toLocaleString('vi-VN')} → ${rewardSummary.newCoins.toLocaleString('vi-VN')} Coin`
+                        : `${rewardSummary.newCoins.toLocaleString('vi-VN')} Coin`}
                     </span>
                   </div>
                   {rewardSummary.alreadyApplied && (
                     <div className="text-[10px] font-semibold text-slate-600 pt-0.5">
-                      Coin buổi này đã được ghi nhận trước đó (chống nhân đôi).
+                      Coin buổi này đã được ghi nhận trước đó (chống nhân đôi) — đang hiển thị đúng số đã cộng.
                     </div>
                   )}
                 </div>
@@ -2133,93 +2403,108 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
               </div>
             )}
 
-            {/* Privacy-safe Before / After Card (NO player name, email, uid, or room code!) */}
-            {(() => {
-              const myEntry = resultsRankedMembers.find((m) => m.memberId === userUid);
-              const myFinalScore = Math.max(
-                myEntry?.score ?? 0,
-                frozenResults?.myFinalScore ?? 0,
-                myScore
-              );
-              const myFinalPct = Math.max(
-                myEntry?.progress ?? 0,
-                frozenResults?.myFinalProgress ?? 0,
-                myProgress
-              );
-              return (
-                <div className="mb-3">
-                  <BeforeAfterCard
-                    compact
-                    character={myChar}
-                    characterStyle={state.characterStyle}
-                    modeLabel="Buổi chơi cùng bạn"
-                    score={myFinalScore}
-                    progressPct={myFinalPct}
-                    lesson={todayLesson}
-                  />
-                </div>
-              );
-            })()}
+            {/* Privacy-safe Before / After Card (reads canonical frozen score & %, NO PII!) */}
+            {frozenResults && myFinalEntry && (
+              <div className="mb-3">
+                <BeforeAfterCard
+                  compact
+                  character={myChar}
+                  characterStyle={state.characterStyle}
+                  modeLabel="Buổi chơi cùng bạn"
+                  score={myFinalEntry.score}
+                  progressPct={myFinalEntry.progress}
+                  lesson={todayLesson}
+                />
+              </div>
+            )}
 
-            {/* Ranked Players List (frozen snapshot keeps departing players accurately ranked) */}
+            {/* Ranked Players List — strictly from canonical frozen snapshot once finalized */}
             <div className="space-y-2 mb-4 text-left">
-              {resultsRankedMembers.map((m, idx) => {
-                const rw = RANK_REWARDS[idx + 1] || RANK_REWARDS[4];
-                const isMe = m.memberId === userUid;
-                const liveMember = members.find((lm) => lm.memberId === m.memberId) || null;
-                const isHostRow = Boolean(activeHostId && m.memberId === activeHostId);
-                const online = m.isBot
-                  ? true
-                  : isMe
+              {frozenResults ? (
+                frozenResults.rankedMembers.map((m) => {
+                  const isMe = m.memberId === userUid;
+                  const liveMember = humanMembers.find((lm) => lm.memberId === m.memberId) || null;
+                  const isHostRow = Boolean(activeHostId && m.memberId === activeHostId);
+                  const online = isMe
                     ? true
                     : Boolean(
                         liveMember &&
                           isMemberConnected(liveMember) &&
                           !(isHostRow && hostDisconnected)
                       );
-                const vote = m.isBot ? 'yes' : liveMember?.rematchVote || m.rematchVote || 'none';
-                return (
+                  const vote = liveMember?.rematchVote || 'none';
+                  return (
+                    <div
+                      key={m.memberId}
+                      className={`rounded-xl px-3.5 py-2 text-xs font-bold ${
+                        isMe
+                          ? 'bg-pink-50 border border-pink-300 text-violet-950'
+                          : 'bg-purple-50/50 text-slate-700'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate">
+                          #{m.rank} · {m.displayName}{' '}
+                          {isHostRow && (
+                            <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-900">
+                              Chủ phòng
+                            </span>
+                          )}
+                        </span>
+                        <span className="tabular-nums text-amber-800 shrink-0">
+                          {m.score.toLocaleString('vi-VN')}đ · {m.progress}% · +{m.totalCoins} Coin
+                        </span>
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center justify-between gap-1 text-[10px] font-semibold">
+                        <span>
+                          {!m.syncedForMatch ? (
+                            <span className="text-slate-400">Chưa nhận được đồng bộ</span>
+                          ) : m.challengeDone ? (
+                            <span className="text-emerald-700">
+                              Hạng +{m.rankCoins} · ✓ Thử thách +{m.challengeCoins}
+                            </span>
+                          ) : (
+                            <span className="text-slate-500">
+                              Hạng +{m.rankCoins} · Chưa xong thử thách (+0)
+                            </span>
+                          )}
+                        </span>
+                        <span>
+                          {!online ? (
+                            <span className="text-rose-600">
+                              {isHostRow ? 'Chủ phòng đã rời phòng' : 'Đã rời / Mất kết nối'}
+                            </span>
+                          ) : vote === 'yes' ? (
+                            <span className="text-emerald-700">✓ Đã đồng ý chơi lại</span>
+                          ) : vote === 'no' ? (
+                            <span className="text-rose-600">✗ Đã rời / không chơi lại</span>
+                          ) : hostDisconnected ? (
+                            <span className="text-slate-500">Đang xem kết quả</span>
+                          ) : (
+                            <span className="text-slate-500">Đang chờ chọn đấu lại...</span>
+                          )}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })
+              ) : (
+                rankedMembers.map((m, idx) => (
                   <div
                     key={m.memberId}
-                    className={`rounded-xl px-3.5 py-2 text-xs font-bold ${
-                      isMe
-                        ? 'bg-pink-50 border border-pink-300 text-violet-950'
-                        : 'bg-purple-50/50 text-slate-700'
-                    }`}
+                    className="rounded-xl px-3.5 py-2 text-xs font-bold bg-purple-50/50 text-slate-700 flex items-center justify-between gap-2"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate">
-                        #{idx + 1} · {m.displayName} {m.isBot ? '(BOT)' : ''}{' '}
-                        {isHostRow && (
-                          <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-900">
-                            Chủ phòng
-                          </span>
-                        )}
-                      </span>
-                      <span className="tabular-nums text-amber-800 shrink-0">
-                        {m.score.toLocaleString('vi-VN')}đ · {Math.round(m.progress)}% · +{rw.coins} Coin
-                      </span>
-                    </div>
-                    {!m.isBot && (
-                      <div className="mt-0.5 text-[10px] font-semibold">
-                        {!online ? (
-                          <span className="text-rose-600">
-                            {isHostRow ? 'Chủ phòng đã rời phòng' : 'Đã rời / Mất kết nối'}
-                          </span>
-                        ) : vote === 'yes' ? (
-                          <span className="text-emerald-700">✓ Đã đồng ý chơi lại</span>
-                        ) : vote === 'no' ? (
-                          <span className="text-rose-600">✗ Đã rời / không chơi lại</span>
-                        ) : hostDisconnected ? (
-                          <span className="text-slate-500">Đang xem kết quả</span>
-                        ) : (
-                          <span className="text-slate-500">Đang chờ chọn đấu lại...</span>
-                        )}
-                      </div>
-                    )}
+                    <span className="truncate">
+                      #{idx + 1} · {m.displayName}
+                    </span>
+                    <span className="tabular-nums text-slate-500 shrink-0">
+                      {m.syncedForMatch
+                        ? `${m.score.toLocaleString('vi-VN')}đ · ${m.progress}%`
+                        : 'Đang đồng bộ...'}
+                    </span>
                   </div>
-                );
-              })}
+                ))
+              )}
             </div>
 
             {/* Rematch / Leave Notices */}

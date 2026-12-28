@@ -10,6 +10,7 @@ import {
   DAILY_MISSION_CONFIGS,
   normalizeDailyLearning,
 } from './dailyLearning';
+import { computeMatchRewardBreakdown } from './multiplayerRewards';
 import { expNeededFor, getCurrentWeekKey, getTodayKey } from './storage';
 
 export interface MutationResult {
@@ -19,6 +20,7 @@ export interface MutationResult {
   meta?: {
     alreadyApplied?: boolean;
     leveledUp?: boolean;
+    balanceBefore?: number;
     coinsDelta?: number;
     expDelta?: number;
     tinglesDelta?: number;
@@ -476,32 +478,34 @@ export function computeSoloCompleteMutation(
 
 /**
  * Compute multiplayer match reward atomically against server state.
- * Note: caller MUST check deterministic tx doc ID `mp_${matchId}` inside the Firestore transaction!
+ * Note: caller MUST check deterministic tx doc ID keyed by roomCode + rematchCount + startedAtMs + uid!
  */
 export function computeMultiplayerRewardMutation(
   server: GameState,
   params: {
+    matchKey: string;
     rank: number;
     score: number;
-    rankCoins: number;
-    challengeBonus: number;
-    expReward: number;
+    challengeDone: boolean;
+    challengeBonusCoins: number;
     weekKey?: string;
   }
 ): MutationResult {
-  const rankCoins = Math.max(0, Math.round(params.rankCoins));
-  const challengeBonus = Math.max(0, Math.round(params.challengeBonus));
-  const totalCoins = rankCoins + challengeBonus;
-  const cleanScore = Math.max(0, Math.round(params.score));
-  const expReward = Math.max(0, Math.round(params.expReward));
+  const rw = computeMatchRewardBreakdown(
+    params.rank,
+    params.challengeDone,
+    params.challengeBonusCoins
+  );
+  const cleanScore = clampInt(params.score, 0, 1000000);
+  const balanceBefore = clampInt(server.coins, 0, 10000000);
 
   const { exp: nextExp, level: nextLevel, leveledUp } = advanceExpAndLevel(
     server.exp,
     server.level,
-    expReward
+    rw.expGained
   );
   const currentWeek = params.weekKey || getCurrentWeekKey();
-  const nextCoins = clampInt(server.coins + totalCoins, 0, 10000000);
+  const nextCoins = clampInt(balanceBefore + rw.totalCoins, 0, 10000000);
   const nextTotalTingles = clampInt(server.totalTingles + cleanScore, 0, 100000000);
   const nextWeeklyScore = clampInt(
     (server.weeklyKey === currentWeek ? server.weeklyScore : 0) + cleanScore,
@@ -509,7 +513,7 @@ export function computeMultiplayerRewardMutation(
     100000000
   );
   const nextMatchesPlayed = clampInt(server.matchesPlayed + 1, 0, 100000);
-  const nextWins = clampInt(server.wins + (params.rank === 1 ? 1 : 0), 0, 100000);
+  const nextWins = clampInt(server.wins + (rw.rank === 1 ? 1 : 0), 0, 100000);
 
   const { next: nextDailyLearning, streakMessage } = applyDailyMissionProgress(
     server.dailyLearning,
@@ -531,9 +535,9 @@ export function computeMultiplayerRewardMutation(
   };
   nextState.achievements = evaluateAchievements(nextState);
 
-  const reasonParts = [`Chơi cùng bạn — Hạng #${params.rank}`];
-  if (challengeBonus > 0) {
-    reasonParts.push(`(+${challengeBonus} Coin thử thách)`);
+  const reasonParts = [`Chơi cùng bạn — Hạng #${rw.rank} (+${rw.rankCoins})`];
+  if (rw.challengeCoins > 0) {
+    reasonParts.push(`+ Thử thách (+${rw.challengeCoins})`);
   }
 
   return {
@@ -552,13 +556,22 @@ export function computeMultiplayerRewardMutation(
     },
     tx: {
       type: 'multiplayer',
-      amount: totalCoins,
+      amount: rw.totalCoins,
+      balanceBefore,
       balanceAfter: nextCoins,
       reason: reasonParts.join(' ').slice(0, 100),
+      rank: rw.rank,
+      rankCoins: rw.rankCoins,
+      challengeCoins: rw.challengeCoins,
+      challengeDone: rw.challengeDone,
+      expGained: rw.expGained,
+      score: cleanScore,
+      matchKey: params.matchKey.slice(0, 48),
     },
     meta: {
-      coinsDelta: totalCoins,
-      expDelta: expReward,
+      balanceBefore,
+      coinsDelta: rw.totalCoins,
+      expDelta: rw.expGained,
       tinglesDelta: cleanScore,
       leveledUp,
       streakMessage,

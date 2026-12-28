@@ -74,6 +74,10 @@ import {
   ScreenId,
   SessionReward,
 } from './types/game';
+import {
+  computeMatchRewardBreakdown,
+  makeIdempotentMatchTxId,
+} from './lib/multiplayerRewards';
 import { AmbientOrbs } from './components/AmbientOrbs';
 import { TopBar } from './components/TopBar';
 import { HomeScreen } from './components/HomeScreen';
@@ -119,13 +123,6 @@ function isOfficialFirebaseUser(u: User | null | undefined): boolean {
   return false;
 }
 
-const MULTI_RANK_REWARDS: Record<number, { coins: number; exp: number }> = {
-  1: { coins: 180, exp: 110 },
-  2: { coins: 120, exp: 80 },
-  3: { coins: 80, exp: 55 },
-  4: { coins: 50, exp: 40 },
-};
-
 export default function App() {
   const [state, setState] = useState<GameState>(() => loadState());
   const [screen, setScreen] = useState<ScreenId>('home');
@@ -134,6 +131,7 @@ export default function App() {
   const [isPadOn, setIsPadOn] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const localRewardedMapRef = useRef<Map<string, MultiplayerRewardSummary>>(new Map());
 
   const [accountOpen, setAccountOpen] = useState(false);
   const [initialAuthMode, setInitialAuthMode] = useState<'login' | 'register' | 'reset'>('login');
@@ -1467,55 +1465,87 @@ export default function App() {
   );
 
   const handleFinishMultiplayer = useCallback(
-    async (
-      matchId: string,
-      rank: number,
-      score: number,
-      challengeBonus: number
-    ): Promise<MultiplayerRewardSummary> => {
-      const rw = MULTI_RANK_REWARDS[rank] || MULTI_RANK_REWARDS[4];
+    async (params: {
+      roomCode: string;
+      rematchCount: number;
+      startedAtMs: number;
+      matchKey: string;
+      rank: number;
+      score: number;
+      challengeDone: boolean;
+      challengeBonusCoins: number;
+    }): Promise<MultiplayerRewardSummary> => {
+      const rw = computeMatchRewardBreakdown(
+        params.rank,
+        params.challengeDone,
+        params.challengeBonusCoins
+      );
       const activeUser = userRef.current;
 
       if (!activeUser) {
+        const localKey = makeIdempotentMatchTxId(
+          params.roomCode,
+          params.rematchCount,
+          params.startedAtMs,
+          'local'
+        );
+        const existingLocal = localRewardedMapRef.current.get(localKey);
+        if (existingLocal) {
+          return {
+            ...existingLocal,
+            alreadyApplied: true,
+          };
+        }
         const m = computeMultiplayerRewardMutation(stateRef.current, {
-          rank,
-          score,
-          rankCoins: rw.coins,
-          challengeBonus,
-          expReward: rw.exp,
+          matchKey: params.matchKey,
+          rank: rw.rank,
+          score: params.score,
+          challengeDone: rw.challengeDone,
+          challengeBonusCoins: params.challengeBonusCoins,
         });
         stateRef.current = m.state;
         setState(m.state);
         if (m.tx) recordLocalOnlyTx(m.tx.type, m.tx.amount, m.tx.balanceAfter, m.tx.reason);
         audioEngine.playChime('reward');
-        const totalCoins = m.meta?.coinsDelta ?? rw.coins + challengeBonus;
-        showToast(`Chơi thật vui! Nhận +${totalCoins} Coin & +${rw.exp} XP`);
-        return {
-          rank,
-          rankCoins: rw.coins,
-          challengeCoins: challengeBonus,
+        const totalCoins = m.meta?.coinsDelta ?? rw.totalCoins;
+        const balanceBefore = m.meta?.balanceBefore ?? m.state.coins - totalCoins;
+        showToast(`Chơi thật vui! Nhận +${totalCoins} Coin & +${rw.expGained} XP`);
+        const summary: MultiplayerRewardSummary = {
+          matchKey: params.matchKey,
+          rank: rw.rank,
+          rankCoins: rw.rankCoins,
+          challengeCoins: rw.challengeCoins,
+          challengeDone: rw.challengeDone,
           totalCoins,
-          expGained: rw.exp,
+          expGained: rw.expGained,
+          balanceBefore,
           newCoins: m.state.coins,
           newLevel: m.state.level,
           newExp: m.state.exp,
           alreadyApplied: false,
         };
+        localRewardedMapRef.current.set(localKey, summary);
+        return summary;
       }
 
-      // Server-side atomic transaction + deterministic txDocId for idempotency!
-      const idempotentTxId = `mp_${matchId}`;
+      // Server-side atomic transaction + deterministic txDocId keyed by roomCode + rematchCount + startedAtMs + uid!
+      const idempotentTxId = makeIdempotentMatchTxId(
+        params.roomCode,
+        params.rematchCount,
+        params.startedAtMs,
+        activeUser.uid
+      );
       try {
-        const { result, alreadyApplied } = await runSaveMutation(
+        const { result, alreadyApplied, existingTxData } = await runSaveMutation(
           activeUser.uid,
           stateRef.current,
           (server) =>
             computeMultiplayerRewardMutation(server, {
-              rank,
-              score,
-              rankCoins: rw.coins,
-              challengeBonus,
-              expReward: rw.exp,
+              matchKey: params.matchKey,
+              rank: rw.rank,
+              score: params.score,
+              challengeDone: rw.challengeDone,
+              challengeBonusCoins: params.challengeBonusCoins,
             }),
           idempotentTxId
         );
@@ -1524,25 +1554,66 @@ export default function App() {
         setState(result.state);
 
         if (alreadyApplied) {
+          // Read exact values ACTUALLY credited from existing Firestore transaction doc!
+          const tx = existingTxData || {};
+          const creditedTotal =
+            typeof tx.amount === 'number' && Number.isFinite(tx.amount)
+              ? Math.max(0, Math.round(tx.amount))
+              : rw.totalCoins;
+          const creditedRank =
+            typeof tx.rank === 'number' && Number.isFinite(tx.rank)
+              ? Math.max(1, Math.min(4, Math.round(tx.rank)))
+              : rw.rank;
+          const creditedRankCoins =
+            typeof tx.rankCoins === 'number' && Number.isFinite(tx.rankCoins)
+              ? Math.max(0, Math.round(tx.rankCoins))
+              : rw.rankCoins;
+          const creditedChallengeCoins =
+            typeof tx.challengeCoins === 'number' && Number.isFinite(tx.challengeCoins)
+              ? Math.max(0, Math.round(tx.challengeCoins))
+              : Math.max(0, creditedTotal - creditedRankCoins);
+          const creditedChallengeDone =
+            typeof tx.challengeDone === 'boolean'
+              ? tx.challengeDone
+              : creditedChallengeCoins > 0;
+          const creditedExp =
+            typeof tx.expGained === 'number' && Number.isFinite(tx.expGained)
+              ? Math.max(0, Math.round(tx.expGained))
+              : rw.expGained;
+          const creditedAfter =
+            typeof tx.balanceAfter === 'number' && Number.isFinite(tx.balanceAfter)
+              ? Math.max(0, Math.round(tx.balanceAfter))
+              : result.state.coins;
+          const creditedBefore =
+            typeof tx.balanceBefore === 'number' && Number.isFinite(tx.balanceBefore)
+              ? Math.max(0, Math.round(tx.balanceBefore))
+              : Math.max(0, creditedAfter - creditedTotal);
+
           showToast('Thưởng trận này đã được cộng trước đó (chống nhân đôi).');
           return {
-            rank,
-            rankCoins: rw.coins,
-            challengeCoins: challengeBonus,
-            totalCoins: rw.coins + challengeBonus,
-            expGained: rw.exp,
+            matchKey: params.matchKey,
+            rank: creditedRank,
+            rankCoins: creditedRankCoins,
+            challengeCoins: creditedChallengeCoins,
+            challengeDone: creditedChallengeDone,
+            totalCoins: creditedTotal,
+            expGained: creditedExp,
+            balanceBefore: creditedBefore,
             newCoins: result.state.coins,
             newLevel: result.state.level,
             newExp: result.state.exp,
             alreadyApplied: true,
           };
         }
-        const totalCoins = result.meta?.coinsDelta ?? rw.coins + challengeBonus;
+
+        const totalCoins = result.meta?.coinsDelta ?? rw.totalCoins;
+        const balanceBefore =
+          result.meta?.balanceBefore ?? Math.max(0, result.state.coins - totalCoins);
         audioEngine.playChime('reward');
         showToast(
-          `Chơi thật vui! Nhận +${totalCoins} Coin & +${rw.exp} XP (Số dư: ${result.state.coins.toLocaleString('vi-VN')} Coin)`
+          `Chơi thật vui! Nhận +${totalCoins} Coin & +${rw.expGained} XP (Số dư: ${result.state.coins.toLocaleString('vi-VN')} Coin)`
         );
-        if (!activeUser.isAnonymous) {
+        if (isOfficialFirebaseUser(activeUser)) {
           void syncLeaderboardEntry(
             activeUser.uid,
             result.state,
@@ -1551,11 +1622,14 @@ export default function App() {
           );
         }
         return {
-          rank,
-          rankCoins: rw.coins,
-          challengeCoins: challengeBonus,
+          matchKey: params.matchKey,
+          rank: rw.rank,
+          rankCoins: rw.rankCoins,
+          challengeCoins: rw.challengeCoins,
+          challengeDone: rw.challengeDone,
           totalCoins,
-          expGained: rw.exp,
+          expGained: rw.expGained,
+          balanceBefore,
           newCoins: result.state.coins,
           newLevel: result.state.level,
           newExp: result.state.exp,
@@ -1568,11 +1642,14 @@ export default function App() {
             : 'Chưa thể cộng thưởng trận lên đám mây. Vui lòng kiểm tra kết nối.';
         showToast('Chưa thể cộng thưởng trận lên đám mây. Vui lòng kiểm tra kết nối.');
         return {
-          rank,
-          rankCoins: rw.coins,
-          challengeCoins: challengeBonus,
-          totalCoins: rw.coins + challengeBonus,
-          expGained: rw.exp,
+          matchKey: params.matchKey,
+          rank: rw.rank,
+          rankCoins: rw.rankCoins,
+          challengeCoins: rw.challengeCoins,
+          challengeDone: rw.challengeDone,
+          totalCoins: 0,
+          expGained: 0,
+          balanceBefore: stateRef.current.coins,
           newCoins: stateRef.current.coins,
           newLevel: stateRef.current.level,
           newExp: stateRef.current.exp,
