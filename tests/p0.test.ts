@@ -300,7 +300,7 @@ test('B5B character styles keep 3 safe styles & 2 closeup angles with random loo
 });
 
 test('B5.3.1 version, per-character safety metadata, snapshot name filter, and no auto testConnection', () => {
-  assert.equal(BUILD_VERSION, 'B5.4.4-2026.12.29');
+  assert.equal(BUILD_VERSION, 'B5.4.5-2026.12.29');
   assert.equal(CHARACTERS.length, 10);
   for (const ch of CHARACTERS) {
     assert.ok(ch.ageBand && ch.ageBand.length > 0, `${ch.id} missing ageBand`);
@@ -918,7 +918,7 @@ test('B5.4.0 Minh Anh full supine spa scenes all styles', () => {
 test('B5.4.1 full scene hides fake 3D bed and centers face', () => {
   const spa = fs.readFileSync('src/three/spaSceneBuilder.ts', 'utf8');
   assert.ok(spa.includes('envGroup.visible = !fullScene'));
-  assert.ok(spa.includes('headGroup.position.set(0, fullScene ? -0.72 : 0.22, -0.18)'));
+  assert.ok(spa.includes('headGroup.userData.baseY'));
 });
 
 

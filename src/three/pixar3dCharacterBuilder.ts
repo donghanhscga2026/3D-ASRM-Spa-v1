@@ -573,7 +573,7 @@ export function buildPixar3DCharacter(
     portraitMat.color.set(char.pixarPortraitTint || '#ffffff');
     const sceneAlpha = (isFullSpaSceneUrl(portraitUrl) || portraitUrl.includes('_topdown_b544')) ? fullSceneAlpha : softAlpha;
     portraitMat.alphaMap = sceneAlpha; paintMat.alphaMap = sceneAlpha; moodVeilMat.alphaMap = sceneAlpha;
-    group.scale.setScalar((isFullSpaSceneUrl(portraitUrl) || portraitUrl.includes('_topdown_b544')) ? 1.34 : 1);
+    group.scale.setScalar((isFullSpaSceneUrl(portraitUrl) || portraitUrl.includes('_topdown_b544')) ? (portraitUrl.includes('_topdown_b544') ? 1.08 : 1.18) : 1);
 
     const cached = portraitCache.get(portraitUrl);
     if (cached) {

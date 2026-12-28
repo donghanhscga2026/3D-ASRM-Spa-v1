@@ -68,7 +68,7 @@ const DEFAULT_PIXAR_LANDMARKS: CharacterFaceLandmarks = {
 };
 
 const DEFAULT_ANIME_LANDMARKS: CharacterFaceLandmarks = {
-  faceCenter: [0.5, 0.455],
+  faceCenter: [0.5, 0.44],
   cheekLeft: [0.375, 0.42],
   cheekRight: [0.625, 0.42],
   faceBounds: { minU: 0.33, maxU: 0.67, minV: 0.32, maxV: 0.64 },
@@ -214,7 +214,7 @@ export const FACE_LANDMARKS_BY_LOOK: Record<
   },
   ha: {
     realistic: {
-      faceCenter: [0.5, 0.555],
+      faceCenter: [0.5, 0.565],
       cheekLeft: [0.388, 0.52],
       cheekRight: [0.612, 0.52],
       faceBounds: { minU: 0.34, maxU: 0.66, minV: 0.42, maxV: 0.71 },

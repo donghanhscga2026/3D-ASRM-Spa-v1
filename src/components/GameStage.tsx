@@ -140,7 +140,7 @@ export const GameStage: React.FC<GameStageProps> = ({
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [dockTab, setDockTab] = useState<'tools' | 'scene'>('tools');
   const [guideExpanded, setGuideExpanded] = useState(false);
-  const [cameraPreset, setCameraPreset] = useState<CameraPresetId>('front');
+  const [cameraPreset, setCameraPreset] = useState<CameraPresetId>('angle');
   const [reward, setReward] = useState<SessionReward | null>(null);
   const [beforeSnap, setBeforeSnap] = useState<string | null>(null);
   const [afterSnap, setAfterSnap] = useState<string | null>(null);
@@ -1027,7 +1027,7 @@ export const GameStage: React.FC<GameStageProps> = ({
       } else {
         headWiggleRef.current = 0;
       }
-      rig.headGroup.position.y = 0.08 + Math.sin(elapsed * 1.6) * 0.02;
+      rig.headGroup.position.y = (rig.headGroup.userData.baseY ?? 0.08) + Math.sin(elapsed * 1.6) * 0.02;
       rig.headGroup.rotation.z =
         Math.sin(elapsed * 22) * 0.028 * headWiggleRef.current +
         Math.sin(elapsed * 0.75) * 0.008;
