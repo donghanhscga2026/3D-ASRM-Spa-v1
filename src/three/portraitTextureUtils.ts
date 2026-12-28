@@ -30,62 +30,38 @@ export function createFeatheredPortraitAlpha(
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d')!;
-
-  // Solid black base (alphaMap .g = 0 -> transparent)
-  ctx.globalCompositeOperation = 'source-over';
-  ctx.fillStyle = '#000000';
-  ctx.fillRect(0, 0, size, size);
-
-  // Inner oval core (opaque across every face landmark, hair, and ears)
-  const headGrad = ctx.createRadialGradient(256, 238, 134, 256, 252, 240);
-  headGrad.addColorStop(0, 'rgba(255,255,255,1)');
-  headGrad.addColorStop(0.74, 'rgba(255,255,255,1)');
-  headGrad.addColorStop(0.9, 'rgba(255,255,255,0.62)');
-  headGrad.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = headGrad;
-  ctx.fillRect(0, 0, size, size);
-
-  // Soft shoulder continuation flowing behind the draped foreground blanket
-  const bodyGrad = ctx.createRadialGradient(256, 392, 92, 256, 408, 218);
-  bodyGrad.addColorStop(0, 'rgba(255,255,255,0.96)');
-  bodyGrad.addColorStop(0.76, 'rgba(255,255,255,0.62)');
-  bodyGrad.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = bodyGrad;
-  ctx.fillRect(0, 238, size, size - 238);
-
-  // Smooth RGB-to-black edge fades using source-over (NOT destination-in!)
+  const image = ctx.createImageData(size, size);
   const pad = Math.max(0, edgePadPx);
-  const f = Math.max(8, featherPx);
+  const feather = Math.max(18, featherPx);
 
-  // Top edge fade
-  const topFade = ctx.createLinearGradient(0, pad, 0, pad + f);
-  topFade.addColorStop(0, 'rgba(0,0,0,1)');
-  topFade.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = topFade;
-  ctx.fillRect(0, pad, size, f);
+  // Organic head/shoulder silhouette. The source illustrations include themed
+  // rooms and upright bodies; keeping only head, hair and shoulders lets the
+  // 3D pillow/bed/blanket define the reclining spa pose instead of showing a
+  // rectangular picture. AlphaMap reads green, so write grayscale RGB.
+  const organicHeadShoulderMask = (x: number, y: number): number => {
+    const head = Math.hypot((x - 256) / 198, (y - 238) / 212);
+    const shoulders = Math.hypot((x - 256) / 218, (y - 402) / 112);
+    const d = Math.min(head, shoulders);
+    let a = Math.max(0, Math.min(1, (1.04 - d) / 0.16));
+    // Fade the themed torso/props out before the foreground blanket.
+    if (y > 335) a *= Math.max(0, 1 - (y - 335) / 58);
+    if (x < pad + feather) a *= Math.max(0, (x - pad) / feather);
+    if (x > size - pad - feather) a *= Math.max(0, (size - pad - x) / feather);
+    if (y < pad + feather) a *= Math.max(0, (y - pad) / feather);
+    return a;
+  };
 
-  // Left edge fade
-  const leftFade = ctx.createLinearGradient(pad, 0, pad + f, 0);
-  leftFade.addColorStop(0, 'rgba(0,0,0,1)');
-  leftFade.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = leftFade;
-  ctx.fillRect(pad, 0, f, size);
-
-  // Right edge fade
-  const rightFade = ctx.createLinearGradient(size - pad - f, 0, size - pad, 0);
-  rightFade.addColorStop(0, 'rgba(0,0,0,0)');
-  rightFade.addColorStop(1, 'rgba(0,0,0,1)');
-  ctx.fillStyle = rightFade;
-  ctx.fillRect(size - pad - f, 0, f, size);
-
-  // Hard zero outer padding margin (in RGB)
-  if (pad > 0) {
-    ctx.fillStyle = '#000000';
-    ctx.fillRect(0, 0, size, pad);
-    ctx.fillRect(0, 0, pad, size);
-    ctx.fillRect(size - pad, 0, pad, size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const i = (y * size + x) * 4;
+      const v = Math.round(organicHeadShoulderMask(x, y) * 255);
+      image.data[i] = v;
+      image.data[i + 1] = v;
+      image.data[i + 2] = v;
+      image.data[i + 3] = 255;
+    }
   }
-
+  ctx.putImageData(image, 0, 0);
   const tex = new THREE.CanvasTexture(c);
   tex.needsUpdate = true;
   return tex;

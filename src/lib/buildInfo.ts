@@ -1,7 +1,7 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.3.6-2026.12.28';
+export const BUILD_VERSION = 'B5.3.7-2026.12.29';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
 
 export interface BuildChangelogEntry {
@@ -12,6 +12,17 @@ export interface BuildChangelogEntry {
 }
 
 export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.3.7-2026.12.29',
+    date: '29/12/2026',
+    title: 'Chơi đơn nằm giường spa thật, dấu chấm đúng mặt & bỏ khung tranh',
+    items: [
+      'Dựng lại cảnh chơi đơn theo góc nhìn từ trên xuống: đầu ngả trên gối, giường và chăn kéo về phía người chơi, không còn cảm giác tranh chân dung đóng khung dựng đứng.',
+      'Mặt nạ alpha hữu cơ chỉ giữ đầu, tóc và vai trên gối; nền chủ đề, thân đứng và vật cầm tay không còn lộ trong cảnh chăm sóc.',
+      'Căn lại dấu chấm mặc định Anime/Pixar và Minh Anh tả thực vào trán, má, cánh mũi, cằm; không còn chấm rơi xuống tóc, cổ hoặc miệng.',
+      'Giữ nguyên kinh tế, thưởng và chơi mạng; chưa mở test nhóm cho tới khi trải nghiệm chơi đơn được duyệt.',
+    ],
+  },
   {
     version: 'B5.3.6-2026.12.28',
     date: '28/12/2026',

@@ -88,7 +88,7 @@ export const CHARACTERS: CharacterData[] = [
     expMul: 1.0,
     reqLevel: 1,
     price: 0,
-    portraitUrl: '/src/assets/images/story_minhanh_char_1798411087895.webp',
+    portraitUrl: '/src/assets/images/realistic_minhanh_spa_b537.webp',
     portraitTint: '#ffffff',
     pixarPortraitUrl: '/src/assets/images/pixar_minhanh_portrait_1798388492365.webp',
     pixarPortraitTint: '#ffffff',

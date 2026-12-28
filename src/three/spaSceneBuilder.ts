@@ -254,13 +254,13 @@ export function buildSpaScene(
   root.add(headboardWood);
 
   const headboardPad = new THREE.Mesh(new THREE.BoxGeometry(4.45, 2.45, 0.22), linenCreamMat);
-  headboardPad.position.set(0, -0.75, -1.04);
+  headboardPad.position.set(0, -1.05, -1.18);
   headboardPad.receiveShadow = true;
   root.add(headboardPad);
 
   // Spa Bed Wooden Frame & Grounded Legs
-  const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(4.9, 0.42, 2.85), woodMat);
-  bedFrame.position.set(0, -1.96, -0.18);
+  const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(4.9, 0.42, 3.85), woodMat);
+  bedFrame.position.set(0, -1.28, 0.28);
   bedFrame.receiveShadow = true;
   root.add(bedFrame);
 
@@ -276,16 +276,17 @@ export function buildSpaScene(
   });
 
   // Soft Thick Quilted Spa Mattress cradling cleanly behind the character
-  const mattress = new THREE.Mesh(new THREE.BoxGeometry(4.65, 3.6, 0.72), linenCreamMat);
-  mattress.position.set(0, -0.38, -0.84);
-  mattress.rotation.x = -0.14;
+  const mattress = new THREE.Mesh(new THREE.BoxGeometry(4.9, 0.42, 3.55), linenCreamMat);
+  mattress.position.set(0, -1.02, 0.28);
+  mattress.rotation.x = 0;
   mattress.receiveShadow = true;
   root.add(mattress);
 
   // Plush Sculpted 3D Spa Pillow strictly behind z = -0.10 (zero clipping with hair/face)
   const pillowBody = new THREE.Mesh(new THREE.SphereGeometry(1.58, 36, 24), pillowMat);
-  pillowBody.scale.set(1.28, 0.78, 0.25);
-  pillowBody.position.set(0, 0.56, -0.5);
+  pillowBody.scale.set(1.32, 0.82, 0.25);
+  pillowBody.position.set(0, 0.42, -0.62);
+  pillowBody.rotation.x = -0.38;
   pillowBody.receiveShadow = true;
   root.add(pillowBody);
 
@@ -299,22 +300,22 @@ export function buildSpaScene(
   // Cozy Folded Pastel Spa Blanket draped across the LOWER FOREGROUND
   // (naturally overlaps only the very bottom chest edge — well below chin & blemishes!)
   const blanketMain = new THREE.Mesh(new THREE.BoxGeometry(4.6, 1.08, 0.9), blanketMat);
-  blanketMain.position.set(0, -1.62, 0.16);
-  blanketMain.rotation.x = -0.18;
+  blanketMain.position.set(0, -0.92, 0.72);
+  blanketMain.rotation.x = -0.08;
   blanketMain.receiveShadow = true;
   root.add(blanketMain);
 
   const blanketFold = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 4.15, 12, 24), linenCreamMat);
   blanketFold.rotation.z = Math.PI / 2;
   blanketFold.scale.set(0.92, 1.0, 0.76);
-  blanketFold.position.set(0, -1.24, 0.22);
+  blanketFold.position.set(0, -0.58, 0.78);
   blanketFold.receiveShadow = true;
   root.add(blanketFold);
 
   // Soft pastel throw stripe across middle of blanket
   const blanketBand = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 4.05, 8, 20), blanketMat);
   blanketBand.rotation.z = Math.PI / 2;
-  blanketBand.position.set(0, -1.44, 0.3);
+  blanketBand.position.set(0, -0.76, 0.86);
   root.add(blanketBand);
 
   // Left & Right Spa Side Tables with grounded legs
@@ -488,7 +489,9 @@ export function buildSpaScene(
 
   // ================= 3. SCULPTED 3D PORTRAIT RELIEF & VOXEL CHARACTER =================
   const headGroup = new THREE.Group();
-  headGroup.position.set(0, 0.08, 0);
+  headGroup.position.set(0, 0.22, -0.18);
+  headGroup.rotation.x = -0.38;
+  headGroup.scale.setScalar(0.97);
   root.add(headGroup);
 
   // Wrapper for realistic portrait style

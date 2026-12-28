@@ -84,20 +84,20 @@ const CAMERA_TARGETS: Record<
   { pos: THREE.Vector3; target: THREE.Vector3 }
 > = {
   front: {
-    pos: new THREE.Vector3(0, 0.22, 5.85),
-    target: new THREE.Vector3(0, -0.05, -0.05),
+    pos: new THREE.Vector3(0, 1.38, 5.65),
+    target: new THREE.Vector3(0, -0.28, -0.05),
   },
   angle: {
-    pos: new THREE.Vector3(1.55, 0.36, 5.45),
-    target: new THREE.Vector3(0, -0.04, -0.05),
+    pos: new THREE.Vector3(1.5, 1.28, 5.35),
+    target: new THREE.Vector3(0, -0.24, -0.05),
   },
   closeup: {
-    pos: new THREE.Vector3(0, 0.3, 3.15),
-    target: new THREE.Vector3(0, 0.22, 0.16),
+    pos: new THREE.Vector3(0, 1.02, 3.25),
+    target: new THREE.Vector3(0, 0.08, -0.02),
   },
   room: {
-    pos: new THREE.Vector3(0, 0.62, 7.35),
-    target: new THREE.Vector3(0, -0.15, -0.2),
+    pos: new THREE.Vector3(0, 1.85, 7.2),
+    target: new THREE.Vector3(0, -0.42, 0.05),
   },
 };
 
@@ -650,8 +650,8 @@ export const GameStage: React.FC<GameStageProps> = ({
     controls.enablePan = false;
     controls.minDistance = 2.6;
     controls.maxDistance = 7.6;
-    controls.minPolarAngle = Math.PI * 0.36;
-    controls.maxPolarAngle = Math.PI * 0.6;
+    controls.minPolarAngle = Math.PI * 0.28;
+    controls.maxPolarAngle = Math.PI * 0.52;
     controls.minAzimuthAngle = -Math.PI * 0.14;
     controls.maxAzimuthAngle = Math.PI * 0.14;
     controls.addEventListener('start', () => {

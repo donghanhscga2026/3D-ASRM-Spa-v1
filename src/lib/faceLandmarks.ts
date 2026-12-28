@@ -51,36 +51,36 @@ const DEFAULT_REALISTIC_LANDMARKS: CharacterFaceLandmarks = {
 };
 
 const DEFAULT_PIXAR_LANDMARKS: CharacterFaceLandmarks = {
-  faceCenter: [0.5, 0.56],
-  cheekLeft: [0.39, 0.53],
-  cheekRight: [0.61, 0.53],
-  faceBounds: { minU: 0.34, maxU: 0.66, minV: 0.4, maxV: 0.76 },
+  faceCenter: [0.5, 0.5],
+  cheekLeft: [0.39, 0.475],
+  cheekRight: [0.61, 0.475],
+  faceBounds: { minU: 0.34, maxU: 0.66, minV: 0.35, maxV: 0.68 },
   blemishes: [
-    [0.445, 0.695], // forehead L
-    [0.555, 0.705], // forehead R
-    [0.382, 0.54], // cheek L outer
-    [0.425, 0.49], // cheek L lower
-    [0.618, 0.54], // cheek R outer
-    [0.575, 0.49], // cheek R lower
-    [0.484, 0.535], // nose wing
-    [0.506, 0.43], // chin
+    [0.445, 0.635], // forehead L
+    [0.555, 0.64], // forehead R
+    [0.382, 0.475], // cheek L outer
+    [0.425, 0.44], // cheek L lower
+    [0.618, 0.475], // cheek R outer
+    [0.575, 0.44], // cheek R lower
+    [0.484, 0.475], // nose wing
+    [0.506, 0.375], // chin
   ],
 };
 
 const DEFAULT_ANIME_LANDMARKS: CharacterFaceLandmarks = {
-  faceCenter: [0.5, 0.51],
-  cheekLeft: [0.375, 0.465],
-  cheekRight: [0.625, 0.465],
-  faceBounds: { minU: 0.33, maxU: 0.67, minV: 0.36, maxV: 0.72 },
+  faceCenter: [0.5, 0.455],
+  cheekLeft: [0.375, 0.42],
+  cheekRight: [0.625, 0.42],
+  faceBounds: { minU: 0.33, maxU: 0.67, minV: 0.32, maxV: 0.64 },
   blemishes: [
-    [0.435, 0.645], // forehead L
-    [0.565, 0.65], // forehead R
-    [0.37, 0.465], // cheek L outer (below large anime eye)
-    [0.42, 0.43], // cheek L lower
-    [0.63, 0.465], // cheek R outer
-    [0.58, 0.43], // cheek R lower
-    [0.492, 0.475], // nose bridge tip
-    [0.504, 0.395], // chin
+    [0.435, 0.6], // forehead L
+    [0.565, 0.605], // forehead R
+    [0.37, 0.42], // cheek L outer (below large anime eye)
+    [0.42, 0.39], // cheek L lower
+    [0.63, 0.42], // cheek R outer
+    [0.58, 0.39], // cheek R lower
+    [0.492, 0.44], // nose bridge tip
+    [0.504, 0.34], // chin
   ],
 };
 
@@ -115,19 +115,19 @@ export const FACE_LANDMARKS_BY_LOOK: Record<
   },
   minhanh: {
     realistic: {
-      faceCenter: [0.5, 0.535],
-      cheekLeft: [0.395, 0.5],
-      cheekRight: [0.605, 0.5],
+      faceCenter: [0.5, 0.52],
+      cheekLeft: [0.395, 0.515],
+      cheekRight: [0.605, 0.515],
       faceBounds: { minU: 0.35, maxU: 0.65, minV: 0.39, maxV: 0.72 },
       blemishes: [
-        [0.445, 0.66],
-        [0.555, 0.665],
-        [0.392, 0.51],
-        [0.432, 0.465],
-        [0.608, 0.51],
-        [0.568, 0.465],
+        [0.445, 0.67],
+        [0.555, 0.67],
+        [0.392, 0.52],
+        [0.432, 0.485],
+        [0.608, 0.52],
+        [0.568, 0.485],
         [0.482, 0.5],
-        [0.502, 0.415],
+        [0.502, 0.41],
       ],
     },
     pixar3d: DEFAULT_PIXAR_LANDMARKS,
