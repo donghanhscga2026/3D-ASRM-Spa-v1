@@ -5,7 +5,7 @@ import {
   GoogleAuthProvider,
   linkWithCredential,
   linkWithPopup,
-  onAuthStateChanged,
+  onIdTokenChanged,
   reauthenticateWithCredential,
   sendEmailVerification,
   sendPasswordResetEmail,
@@ -38,8 +38,12 @@ import {
 import { auth, googleProvider } from './lib/firebase';
 import {
   computeBuyShopItemMutation,
+  computeClaimDailyMissionMutation,
+  computeCompleteDailyMissionMutation,
   computeDailyRewardMutation,
   computeMultiplayerRewardMutation,
+  computePiggyDepositMutation,
+  computePiggyWithdrawMutation,
   computeQuestClaimMutation,
   computeSoloCompleteMutation,
   computeToggleEquipMutation,
@@ -62,6 +66,7 @@ import {
 import {
   CharacterStyle,
   CoinTransaction,
+  DailyMissionId,
   GameState,
   LightingPresetId,
   MultiplayerRewardSummary,
@@ -95,6 +100,24 @@ function hasMeaningfulGuestProgress(s: GameState): boolean {
 }
 
 const INVITE_DISMISSED_KEY = 'asmr_spa_signin_invite_dismissed';
+
+/**
+ * Determines reliably whether a Firebase User is a permanent/official account
+ * (Google or Email/Password), even immediately after linkWithPopup / linkWithCredential
+ * before a reload occurs.
+ */
+function isOfficialFirebaseUser(u: User | null | undefined): boolean {
+  if (!u) return false;
+  if (!u.isAnonymous) return true;
+  if (typeof u.email === 'string' && u.email.trim().length > 0) return true;
+  if (
+    Array.isArray(u.providerData) &&
+    u.providerData.some((p) => p.providerId === 'google.com' || p.providerId === 'password')
+  ) {
+    return true;
+  }
+  return false;
+}
 
 const MULTI_RANK_REWARDS: Record<number, { coins: number; exp: number }> = {
   1: { coins: 180, exp: 110 },
@@ -130,6 +153,9 @@ export default function App() {
   );
 
   const [user, setUser] = useState<User | null>(null);
+  const [authTick, setAuthTick] = useState(0);
+  const [initialJoinCode, setInitialJoinCode] = useState<string | null>(null);
+  const [initialRoomCodeError, setInitialRoomCodeError] = useState<string | null>(null);
   const [isCloudBusy, setIsCloudBusy] = useState(false);
   const stateRef = useRef(state);
   const userRef = useRef<User | null>(null);
@@ -199,7 +225,32 @@ export default function App() {
     []
   );
 
-  // Subscribe to Firebase Auth readiness & REAL-TIME cloud save + ledger listeners
+  // Parse ?room=CODE invite link once on load (pre-fills join screen; NEVER auto-joins!)
+  useEffect(() => {
+    try {
+      const url = new URL(window.location.href);
+      const rawRoom = url.searchParams.get('room');
+      if (rawRoom !== null) {
+        const cleaned = rawRoom.trim().toUpperCase();
+        if (/^[A-Z0-9]{4,8}$/.test(cleaned)) {
+          setInitialJoinCode(cleaned);
+          setInitialRoomCodeError(null);
+        } else {
+          setInitialJoinCode(null);
+          setInitialRoomCodeError(
+            'Link mời có mã phòng không hợp lệ hoặc đã hết hạn. Vui lòng kiểm tra lại mã phòng từ bạn bè nhé!'
+          );
+        }
+        setScreen('multiplayer');
+        url.searchParams.delete('room');
+        window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+      }
+    } catch {
+      // Ignore malformed URLs safely
+    }
+  }, []);
+
+  // Subscribe to Firebase Auth ID-token/provider updates (fires on sign-in AND linkWithPopup/Credential!)
   useEffect(() => {
     const detachListeners = () => {
       saveUnsubRef.current?.();
@@ -209,9 +260,10 @@ export default function App() {
       seenRemoteSaveRef.current = false;
     };
 
-    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+    const unsubscribe = onIdTokenChanged(auth, async (nextUser) => {
       detachListeners();
       setUser(nextUser);
+      setAuthTick((n) => n + 1);
       userRef.current = nextUser;
       setEmailVerifiedFlag(Boolean(nextUser?.emailVerified));
       pendingTouchesRef.current = 0;
@@ -253,7 +305,7 @@ export default function App() {
 
           // Only signed-in (non-anonymous) accounts publish to the public honor board.
           // If an anonymous guest session previously leaked a row, self-delete it automatically.
-          if (nextUser.isAnonymous) {
+          if (!isOfficialFirebaseUser(nextUser)) {
             void deleteGuestLeaderboardEntry(nextUser.uid);
           } else {
             void syncLeaderboardEntry(
@@ -500,6 +552,7 @@ export default function App() {
           const linked = await linkWithPopup(prevUser, googleProvider);
           await linked.user.reload().catch(() => {});
           setUser(linked.user);
+          setAuthTick((n) => n + 1);
           userRef.current = linked.user;
           setEmailVerifiedFlag(Boolean(linked.user.emailVerified));
           const latest = await ensureCloudSaveExists(linked.user.uid, guestSnapshot);
@@ -531,6 +584,7 @@ export default function App() {
             ? await signInWithCredential(auth, existingCred)
             : await signInWithPopup(auth, googleProvider);
           setUser(switched.user);
+          setAuthTick((n) => n + 1);
           userRef.current = switched.user;
           setEmailVerifiedFlag(Boolean(switched.user.emailVerified));
           const hadConflict = await finalizeTargetAccountSave(
@@ -548,6 +602,7 @@ export default function App() {
 
       const cred = await signInWithPopup(auth, googleProvider);
       setUser(cred.user);
+      setAuthTick((n) => n + 1);
       userRef.current = cred.user;
       setEmailVerifiedFlag(Boolean(cred.user.emailVerified));
       const hadConflict = await finalizeTargetAccountSave(cred.user, guestSnapshot, 'Google');
@@ -576,6 +631,7 @@ export default function App() {
       try {
         const cred = await signInWithEmailAndPassword(auth, email, password);
         setUser(cred.user);
+        setAuthTick((n) => n + 1);
         userRef.current = cred.user;
         setEmailVerifiedFlag(Boolean(cred.user.emailVerified));
         const hadConflict = await finalizeTargetAccountSave(cred.user, guestSnapshot, 'Email');
@@ -632,6 +688,7 @@ export default function App() {
         }
 
         setUser(targetUser);
+        setAuthTick((n) => n + 1);
         userRef.current = targetUser;
         setEmailVerifiedFlag(Boolean(targetUser.emailVerified));
         await sendEmailVerification(targetUser).catch(() => {});
@@ -798,6 +855,7 @@ export default function App() {
     try {
       await flushTouchesDelta();
       await signOut(auth);
+      setAuthTick((n) => n + 1);
       showToast('Đã đăng xuất. Tiến trình vẫn lưu trên thiết bị.');
     } catch {
       showToast('Chưa thể đăng xuất. Vui lòng thử lại.');
@@ -952,6 +1010,165 @@ export default function App() {
     [quests, flushTouchesDelta, recordLocalOnlyTx, showToast]
   );
 
+  // ================= DAILY LEARNING MISSIONS & PIGGY BANK =================
+  const handleCompleteLearnMission = useCallback(async () => {
+    const todayKey = getTodayKey();
+    const activeUser = userRef.current;
+
+    if (!activeUser) {
+      const m = computeCompleteDailyMissionMutation(stateRef.current, 'learn', todayKey);
+      if (m.meta?.alreadyApplied) {
+        showToast('Bạn đã hoàn thành bài học hôm nay rồi!');
+        return;
+      }
+      stateRef.current = m.state;
+      setState(m.state);
+      audioEngine.playChime('step');
+      showToast(m.meta?.streakMessage || 'Giỏi lắm! Bấm Nhận Coin ở nhiệm vụ học hỏi nhé!');
+      return;
+    }
+
+    try {
+      const { result, alreadyApplied } = await runSaveMutation(
+        activeUser.uid,
+        stateRef.current,
+        (server) => computeCompleteDailyMissionMutation(server, 'learn', todayKey)
+      );
+      stateRef.current = result.state;
+      setState(result.state);
+      if (alreadyApplied) {
+        showToast('Bạn đã hoàn thành bài học hôm nay rồi!');
+        return;
+      }
+      audioEngine.playChime('step');
+      showToast(result.meta?.streakMessage || 'Giỏi lắm! Bấm Nhận Coin ở nhiệm vụ học hỏi nhé!');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Chưa lưu được tiến độ học hôm nay.');
+    }
+  }, [showToast]);
+
+  const handleClaimDailyMission = useCallback(
+    async (missionId: DailyMissionId) => {
+      const todayKey = getTodayKey();
+      const activeUser = userRef.current;
+
+      if (!activeUser) {
+        try {
+          const m = computeClaimDailyMissionMutation(stateRef.current, missionId, todayKey);
+          if (m.meta?.alreadyApplied) {
+            showToast('Nhiệm vụ hôm nay đã nhận Coin rồi!');
+            return;
+          }
+          stateRef.current = m.state;
+          setState(m.state);
+          if (m.tx) recordLocalOnlyTx(m.tx.type, m.tx.amount, m.tx.balanceAfter, m.tx.reason);
+          audioEngine.playChime('reward');
+          showToast(`Tuyệt vời! Nhận +${m.meta?.coinsDelta ?? 0} Coin nhiệm vụ hôm nay!`);
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'Chưa thể nhận Coin nhiệm vụ.');
+        }
+        return;
+      }
+
+      const idempotentTxId = `dm_${missionId}_${todayKey}`;
+      try {
+        const { result, alreadyApplied } = await runSaveMutation(
+          activeUser.uid,
+          stateRef.current,
+          (server) => computeClaimDailyMissionMutation(server, missionId, todayKey),
+          idempotentTxId
+        );
+        stateRef.current = result.state;
+        setState(result.state);
+        if (alreadyApplied) {
+          showToast('Nhiệm vụ hôm nay bạn đã nhận Coin rồi (chống nhận trùng).');
+          return;
+        }
+        audioEngine.playChime('reward');
+        showToast(`Tuyệt vời! Nhận +${result.meta?.coinsDelta ?? 0} Coin nhiệm vụ hôm nay!`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Chưa thể nhận Coin nhiệm vụ.');
+      }
+    },
+    [recordLocalOnlyTx, showToast]
+  );
+
+  const handlePiggyDeposit = useCallback(
+    async (amount: number) => {
+      const todayKey = getTodayKey();
+      const activeUser = userRef.current;
+
+      if (!activeUser) {
+        try {
+          const m = computePiggyDepositMutation(stateRef.current, amount, todayKey);
+          stateRef.current = m.state;
+          setState(m.state);
+          if (m.tx) recordLocalOnlyTx(m.tx.type, m.tx.amount, m.tx.balanceAfter, m.tx.reason);
+          audioEngine.playChime('reward');
+          showToast(
+            m.meta?.streakMessage || `Đã bỏ ${amount} Coin vào Ống heo tiết kiệm!`
+          );
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'Chưa bỏ Coin vào Ống heo được.');
+        }
+        return;
+      }
+
+      try {
+        const { result } = await runSaveMutation(
+          activeUser.uid,
+          stateRef.current,
+          (server) => computePiggyDepositMutation(server, amount, todayKey)
+        );
+        stateRef.current = result.state;
+        setState(result.state);
+        audioEngine.playChime('reward');
+        showToast(
+          result.meta?.streakMessage || `Đã bỏ ${amount} Coin vào Ống heo tiết kiệm!`
+        );
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Chưa bỏ Coin vào Ống heo được.');
+      }
+    },
+    [recordLocalOnlyTx, showToast]
+  );
+
+  const handlePiggyWithdraw = useCallback(
+    async (amount: number) => {
+      const todayKey = getTodayKey();
+      const activeUser = userRef.current;
+
+      if (!activeUser) {
+        try {
+          const m = computePiggyWithdrawMutation(stateRef.current, amount, todayKey);
+          stateRef.current = m.state;
+          setState(m.state);
+          if (m.tx) recordLocalOnlyTx(m.tx.type, m.tx.amount, m.tx.balanceAfter, m.tx.reason);
+          audioEngine.playChime('click');
+          showToast(`Đã rút ${m.meta?.coinsDelta ?? amount} Coin từ Ống heo về ví (không phí)!`);
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : 'Chưa rút Coin từ Ống heo được.');
+        }
+        return;
+      }
+
+      try {
+        const { result } = await runSaveMutation(
+          activeUser.uid,
+          stateRef.current,
+          (server) => computePiggyWithdrawMutation(server, amount, todayKey)
+        );
+        stateRef.current = result.state;
+        setState(result.state);
+        audioEngine.playChime('click');
+        showToast(`Đã rút ${result.meta?.coinsDelta ?? amount} Coin từ Ống heo về ví (không phí)!`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Chưa rút Coin từ Ống heo được.');
+      }
+    },
+    [recordLocalOnlyTx, showToast]
+  );
+
   const handleSelectChar = useCallback(
     (id: string) => {
       const char = CHARACTERS.find((c) => c.id === id);
@@ -1094,6 +1311,20 @@ export default function App() {
       });
       audioEngine.playChime('reward');
       showToast(toastMsg);
+      // Mark daily 'save' mission done when participating in the safe educational market
+      const activeUser = userRef.current;
+      const todayKey = getTodayKey();
+      if (!activeUser) {
+        const m = computeCompleteDailyMissionMutation(stateRef.current, 'save', todayKey);
+        if (!m.meta?.alreadyApplied) {
+          stateRef.current = m.state;
+          setState(m.state);
+        }
+      } else {
+        void runSaveMutation(activeUser.uid, stateRef.current, (server) =>
+          computeCompleteDailyMissionMutation(server, 'save', todayKey)
+        ).catch(() => {});
+      }
     },
     [showToast]
   );
@@ -1358,7 +1589,14 @@ export default function App() {
     setScreen('game');
   }, []);
 
-  const isPermanentAccount = Boolean(user && !user.isAnonymous);
+  // Reactive check against both React user state AND live auth.currentUser using authTick
+  const isPermanentAccount = useMemo(
+    () => isOfficialFirebaseUser(user) || isOfficialFirebaseUser(auth.currentUser),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [user, authTick]
+  );
+  const isGuestSession = Boolean(user && !isPermanentAccount);
+  const canShowSignInInvite = !isPermanentAccount && !inviteDismissed;
   const hasPasswordProvider = Boolean(
     user?.providerData?.some((p) => p.providerId === 'password')
   );
@@ -1390,7 +1628,7 @@ export default function App() {
           isMuted={isMuted}
           userDisplayName={displayNameForUI}
           userPhotoUrl={user?.photoURL || null}
-          isAnonymous={Boolean(user?.isAnonymous)}
+          isAnonymous={isGuestSession}
           isCloudBusy={isCloudBusy}
           onNavigate={handleNavigate}
           onToggleMute={handleToggleMute}
@@ -1414,7 +1652,7 @@ export default function App() {
             selectedChar={selectedChar}
             quests={quests}
             isPermanentAccount={isPermanentAccount}
-            showSignInInvite={!inviteDismissed}
+            showSignInInvite={canShowSignInInvite}
             isCloudBusy={isCloudBusy}
             onGoogleSignIn={() => void handleGoogleSignIn()}
             onOpenEmailAuth={() => handleOpenEmailAuth('login')}
@@ -1423,6 +1661,10 @@ export default function App() {
             onStartQuick={handleStartGame}
             onClaimDaily={handleClaimDaily}
             onClaimQuest={handleClaimQuest}
+            onCompleteLearnMission={() => void handleCompleteLearnMission()}
+            onClaimDailyMission={(id) => void handleClaimDailyMission(id)}
+            onPiggyDeposit={(amount) => void handlePiggyDeposit(amount)}
+            onPiggyWithdraw={(amount) => void handlePiggyWithdraw(amount)}
           />
         )}
 
@@ -1464,9 +1706,9 @@ export default function App() {
           <LeaderboardScreen
             currentUserId={user?.uid || null}
             isPermanentAccount={isPermanentAccount}
-            isAnonymous={Boolean(user?.isAnonymous)}
+            isAnonymous={isGuestSession}
             playerStatsKey={playerStatsKey}
-            showSignInInvite={!inviteDismissed}
+            showSignInInvite={canShowSignInInvite}
             isCloudBusy={isCloudBusy}
             onGoogleSignIn={() => void handleGoogleSignIn()}
             onOpenEmailAuth={() => handleOpenEmailAuth('login')}
@@ -1481,9 +1723,16 @@ export default function App() {
             userUid={user?.uid || null}
             userDisplayName={displayNameForUI || state.displayName || 'Khách Spa'}
             userPhotoUrl={user?.photoURL || null}
-            isAnonymous={Boolean(user?.isAnonymous)}
-            showSignInInvite={!inviteDismissed}
+            isPermanentAccount={isPermanentAccount}
+            isAnonymous={isGuestSession}
+            showSignInInvite={canShowSignInInvite}
             isCloudBusy={isCloudBusy}
+            initialJoinCode={initialJoinCode}
+            initialRoomCodeError={initialRoomCodeError}
+            onConsumeInitialJoinCode={() => {
+              setInitialJoinCode(null);
+              setInitialRoomCodeError(null);
+            }}
             onGoogleSignIn={() => void handleGoogleSignIn()}
             onDismissSignInInvite={handleDismissSignInInvite}
             onEnsureGuestSession={ensureGuestSession}
@@ -1525,7 +1774,7 @@ export default function App() {
           userEmail={user?.email || null}
           userDisplayName={displayNameForUI}
           userPhotoUrl={user?.photoURL || null}
-          isAnonymous={Boolean(user?.isAnonymous)}
+          isAnonymous={isGuestSession}
           emailVerified={emailVerifiedFlag}
           hasPasswordProvider={hasPasswordProvider}
           isCloudBusy={isCloudBusy}

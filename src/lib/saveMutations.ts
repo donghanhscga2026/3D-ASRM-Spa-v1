@@ -1,9 +1,15 @@
 import {
   CoinTransaction,
+  DailyMissionId,
   GameState,
   ShopItem,
   SkillCardId,
 } from '../types/game';
+import {
+  applyDailyMissionProgress,
+  DAILY_MISSION_CONFIGS,
+  normalizeDailyLearning,
+} from './dailyLearning';
 import { expNeededFor, getCurrentWeekKey, getTodayKey } from './storage';
 
 export interface MutationResult {
@@ -18,6 +24,7 @@ export interface MutationResult {
     tinglesDelta?: number;
     stars?: number;
     spotsCleared?: number;
+    streakMessage?: string | null;
   };
 }
 
@@ -259,10 +266,17 @@ export function computeBuyShopItemMutation(
       ? Array.from(new Set([...server.equipped.decor, item.id])).slice(0, 20)
       : server.equipped.decor;
 
+  const { next: nextDailyLearning, streakMessage } = applyDailyMissionProgress(
+    server.dailyLearning,
+    'save',
+    getTodayKey()
+  );
+
   const nextState: GameState = {
     ...server,
     coins: nextCoins,
     ownedItems: nextOwned,
+    dailyLearning: nextDailyLearning,
     equipped: {
       head: nextHead,
       skin: nextSkin,
@@ -278,6 +292,7 @@ export function computeBuyShopItemMutation(
     patch: {
       coins: nextCoins,
       ownedItems: nextOwned,
+      dailyLearning: nextDailyLearning,
       equippedHead: nextHead || '',
       equippedSkin: nextSkin || '',
       equippedCostume: nextCostume || '',
@@ -291,7 +306,7 @@ export function computeBuyShopItemMutation(
       balanceAfter: nextCoins,
       reason: `Mua Cửa hàng: ${item.name}`,
     },
-    meta: { coinsDelta: -cleanPrice },
+    meta: { coinsDelta: -cleanPrice, streakMessage },
   };
 }
 
@@ -400,6 +415,12 @@ export function computeSoloCompleteMutation(
   );
   const nextBestStars = Math.max(server.bestStars, stars);
 
+  const { next: nextDailyLearning, streakMessage } = applyDailyMissionProgress(
+    server.dailyLearning,
+    'play',
+    getTodayKey()
+  );
+
   const nextState: GameState = {
     ...server,
     coins: nextCoins,
@@ -410,6 +431,7 @@ export function computeSoloCompleteMutation(
     weeklyKey: currentWeek,
     sessionsCompleted: nextSessions,
     bestStars: nextBestStars,
+    dailyLearning: nextDailyLearning,
     quests: {
       ...server.quests,
       sessions: nextQuestSessions,
@@ -429,6 +451,7 @@ export function computeSoloCompleteMutation(
       weeklyKey: currentWeek,
       sessionsCompleted: nextSessions,
       bestStars: nextBestStars,
+      dailyLearning: nextDailyLearning,
       questSessions: nextQuestSessions,
       questTouches: nextQuestTouches,
       achievements: nextState.achievements,
@@ -446,6 +469,7 @@ export function computeSoloCompleteMutation(
       stars,
       spotsCleared: params.spotsCleared,
       leveledUp,
+      streakMessage,
     },
   };
 }
@@ -487,6 +511,12 @@ export function computeMultiplayerRewardMutation(
   const nextMatchesPlayed = clampInt(server.matchesPlayed + 1, 0, 100000);
   const nextWins = clampInt(server.wins + (params.rank === 1 ? 1 : 0), 0, 100000);
 
+  const { next: nextDailyLearning, streakMessage } = applyDailyMissionProgress(
+    server.dailyLearning,
+    'play',
+    getTodayKey()
+  );
+
   const nextState: GameState = {
     ...server,
     coins: nextCoins,
@@ -497,6 +527,7 @@ export function computeMultiplayerRewardMutation(
     weeklyKey: currentWeek,
     matchesPlayed: nextMatchesPlayed,
     wins: nextWins,
+    dailyLearning: nextDailyLearning,
   };
   nextState.achievements = evaluateAchievements(nextState);
 
@@ -516,6 +547,7 @@ export function computeMultiplayerRewardMutation(
       weeklyKey: currentWeek,
       matchesPlayed: nextMatchesPlayed,
       wins: nextWins,
+      dailyLearning: nextDailyLearning,
       achievements: nextState.achievements,
     },
     tx: {
@@ -529,7 +561,182 @@ export function computeMultiplayerRewardMutation(
       expDelta: expReward,
       tinglesDelta: cleanScore,
       leveledUp,
+      streakMessage,
     },
+  };
+}
+
+/**
+ * Marks a daily learning mission completed and updates gentle streak / 7-day calendar.
+ */
+export function computeCompleteDailyMissionMutation(
+  server: GameState,
+  missionId: DailyMissionId,
+  todayKey = getTodayKey()
+): MutationResult {
+  const cur = normalizeDailyLearning(server.dailyLearning, todayKey);
+  const alreadyDone =
+    (missionId === 'play' && cur.playDone) ||
+    (missionId === 'learn' && cur.learnDone) ||
+    (missionId === 'save' && cur.saveDone);
+  if (alreadyDone) {
+    return {
+      state: { ...server, dailyLearning: cur },
+      patch: {},
+      meta: { alreadyApplied: true },
+    };
+  }
+  const { next, streakMessage } = applyDailyMissionProgress(cur, missionId, todayKey);
+  return {
+    state: { ...server, dailyLearning: next },
+    patch: { dailyLearning: next },
+    meta: { streakMessage },
+  };
+}
+
+/**
+ * Claims reward for one of the 3 daily learning missions (once per calendar day).
+ * Caller MUST pass deterministic txDocId `dm_${missionId}_${todayKey}` for idempotency!
+ */
+export function computeClaimDailyMissionMutation(
+  server: GameState,
+  missionId: DailyMissionId,
+  todayKey = getTodayKey()
+): MutationResult {
+  const cfg = DAILY_MISSION_CONFIGS.find((c) => c.id === missionId);
+  if (!cfg) {
+    throw new Error('Nhiệm vụ hằng ngày không hợp lệ.');
+  }
+  const cur = normalizeDailyLearning(server.dailyLearning, todayKey);
+  if (cur.claimed[missionId]) {
+    return {
+      state: { ...server, dailyLearning: cur },
+      patch: {},
+      meta: { alreadyApplied: true, coinsDelta: 0 },
+    };
+  }
+  const isDone =
+    (missionId === 'play' && cur.playDone) ||
+    (missionId === 'learn' && cur.learnDone) ||
+    (missionId === 'save' && cur.saveDone);
+  if (!isDone) {
+    throw new Error('Bạn hãy hoàn thành nhiệm vụ trước khi nhận Coin nhé!');
+  }
+
+  const nextCoins = clampInt(server.coins + cfg.reward, 0, 10000000);
+  const nextDaily = {
+    ...cur,
+    claimed: {
+      ...cur.claimed,
+      [missionId]: true,
+    },
+  };
+  const nextState: GameState = {
+    ...server,
+    coins: nextCoins,
+    dailyLearning: nextDaily,
+  };
+  nextState.achievements = evaluateAchievements(nextState);
+
+  return {
+    state: nextState,
+    patch: {
+      coins: nextCoins,
+      dailyLearning: nextDaily,
+      achievements: nextState.achievements,
+    },
+    tx: {
+      type: 'earn',
+      amount: cfg.reward,
+      balanceAfter: nextCoins,
+      reason: `Nhiệm vụ ngày: ${cfg.title}`.slice(0, 100),
+    },
+    meta: { coinsDelta: cfg.reward },
+  };
+}
+
+/**
+ * Moves internal Coin from wallet into the educational Piggy Bank (0 fee) and completes the daily 'save' mission.
+ */
+export function computePiggyDepositMutation(
+  server: GameState,
+  amount: number,
+  todayKey = getTodayKey()
+): MutationResult {
+  const cleanAmount = Math.max(1, Math.round(amount));
+  if (server.coins < cleanAmount) {
+    throw new Error(`Bạn cần ít nhất ${cleanAmount} Coin trong ví để bỏ vào Ống heo nhé!`);
+  }
+  const nextCoins = clampInt(server.coins - cleanAmount, 0, 10000000);
+  const { next: progressed, streakMessage } = applyDailyMissionProgress(
+    server.dailyLearning,
+    'save',
+    todayKey
+  );
+  const nextDaily = {
+    ...progressed,
+    piggyCoins: clampInt(progressed.piggyCoins + cleanAmount, 0, 10000000),
+    piggyDepositedToday: clampInt(progressed.piggyDepositedToday + cleanAmount, 0, 10000000),
+  };
+  const nextState: GameState = {
+    ...server,
+    coins: nextCoins,
+    dailyLearning: nextDaily,
+  };
+
+  return {
+    state: nextState,
+    patch: {
+      coins: nextCoins,
+      dailyLearning: nextDaily,
+    },
+    tx: {
+      type: 'spend',
+      amount: -cleanAmount,
+      balanceAfter: nextCoins,
+      reason: 'Bỏ vào Ống heo tiết kiệm Coin nội bộ',
+    },
+    meta: { coinsDelta: -cleanAmount, streakMessage },
+  };
+}
+
+/**
+ * Moves internal Coin back from Piggy Bank to wallet with zero fee and zero penalty.
+ */
+export function computePiggyWithdrawMutation(
+  server: GameState,
+  amount: number,
+  todayKey = getTodayKey()
+): MutationResult {
+  const cur = normalizeDailyLearning(server.dailyLearning, todayKey);
+  if (cur.piggyCoins <= 0) {
+    throw new Error('Ống heo đang trống — hãy bỏ thêm Coin trước nhé!');
+  }
+  const take = Math.max(1, Math.min(cur.piggyCoins, Math.round(amount)));
+  const nextCoins = clampInt(server.coins + take, 0, 10000000);
+  const nextDaily = {
+    ...cur,
+    piggyCoins: clampInt(cur.piggyCoins - take, 0, 10000000),
+  };
+  const nextState: GameState = {
+    ...server,
+    coins: nextCoins,
+    dailyLearning: nextDaily,
+  };
+
+  return {
+    state: nextState,
+    patch: {
+      coins: nextCoins,
+      dailyLearning: nextDaily,
+    },
+    tx: {
+      type: 'earn',
+      amount: take,
+      balanceAfter: nextCoins,
+      reason: 'Rút Coin từ Ống heo tiết kiệm về ví',
+    },
+    meta: { coinsDelta: take },
   };
 }
 

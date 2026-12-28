@@ -192,6 +192,23 @@ export interface LightingPreset {
   exposure: number;
 }
 
+export type DailyMissionId = 'play' | 'learn' | 'save';
+
+export interface DailyLearningState {
+  dateKey: string;
+  playDone: boolean;
+  learnDone: boolean;
+  saveDone: boolean;
+  claimed: Record<DailyMissionId, boolean>;
+  piggyCoins: number;
+  piggyDepositedToday: number;
+  completedDates: string[];
+  streakCount: number;
+  graceUsedDate: string | null;
+  graceCharges: number;
+  lastActiveDate: string | null;
+}
+
 export interface GameState {
   coins: number;
   exp: number;
@@ -219,6 +236,7 @@ export interface GameState {
   dailyDay: number;
   dailyClaimed: boolean;
   lastDailyDate: string | null;
+  dailyLearning?: DailyLearningState;
   quests: {
     sessions: number;
     touches: number;

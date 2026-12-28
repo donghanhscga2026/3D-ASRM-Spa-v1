@@ -1,9 +1,34 @@
-import React from 'react';
-import { Play, Sparkles, Gift, Trophy, Check, Users, HeartHandshake, Store, Coins, Target } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import {
+  Play,
+  Sparkles,
+  Gift,
+  Trophy,
+  Check,
+  Users,
+  HeartHandshake,
+  Store,
+  Coins,
+  Target,
+  Shield,
+  BookOpen,
+  PiggyBank,
+  ChevronDown,
+  ChevronUp,
+  Sun,
+} from 'lucide-react';
 import { CHARACTERS, DAILY_REWARDS } from '../data/gameData';
 import { getNextLockedCharacter } from '../data/characterUnlock';
-import { COIN_DISCLAIMER } from '../data/education';
-import { CharacterData, GameState, QuestDef, ScreenId } from '../types/game';
+import { COIN_DISCLAIMER, getTodayLesson, getTodayTheme } from '../data/education';
+import {
+  DAILY_MISSION_CONFIGS,
+  getGentleStreakMessage,
+  getLast7CalendarDays,
+  getLocalTodayKey,
+  normalizeDailyLearning,
+  PIGGY_STEP_AMOUNT,
+} from '../lib/dailyLearning';
+import { CharacterData, DailyMissionId, GameState, QuestDef, ScreenId } from '../types/game';
 import { CharacterAvatar } from './CharacterAvatar';
 import { SignInInviteCard } from './SignInInviteCard';
 
@@ -21,6 +46,10 @@ interface HomeScreenProps {
   onStartQuick: () => void;
   onClaimDaily: () => void;
   onClaimQuest: (idx: number, reward: number) => void;
+  onCompleteLearnMission: () => void;
+  onClaimDailyMission: (id: DailyMissionId) => void;
+  onPiggyDeposit: (amount: number) => void;
+  onPiggyWithdraw: (amount: number) => void;
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
@@ -37,22 +66,51 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onStartQuick,
   onClaimDaily,
   onClaimQuest,
+  onCompleteLearnMission,
+  onClaimDailyMission,
+  onPiggyDeposit,
+  onPiggyWithdraw,
 }) => {
-  const doneCount = state.quests.claimed.filter(Boolean).length;
+  const [lessonOpen, setLessonOpen] = useState(false);
+  const [starterOpen, setStarterOpen] = useState(false);
+
+  const todayKey = useMemo(() => getLocalTodayKey(), []);
+  const todayTheme = useMemo(() => getTodayTheme(todayKey), [todayKey]);
+  const todayLesson = useMemo(() => getTodayLesson(todayKey), [todayKey]);
+  const dailyLearning = useMemo(
+    () => normalizeDailyLearning(state.dailyLearning, todayKey),
+    [state.dailyLearning, todayKey]
+  );
+  const calendarDays = useMemo(
+    () => getLast7CalendarDays(dailyLearning, todayKey),
+    [dailyLearning, todayKey]
+  );
+  const streakMessage = useMemo(
+    () => getGentleStreakMessage(dailyLearning, todayKey),
+    [dailyLearning, todayKey]
+  );
+
+  const starterDoneCount = state.quests.claimed.filter(Boolean).length;
+  const starterHasReady = quests.some((q) => q.prog >= q.target && !state.quests.claimed[q.idx]);
+  const dailyDoneCount =
+    (dailyLearning.playDone ? 1 : 0) +
+    (dailyLearning.learnDone ? 1 : 0) +
+    (dailyLearning.saveDone ? 1 : 0);
+
   const nextLocked = getNextLockedCharacter(CHARACTERS, state);
 
   return (
-    <section className="animate-screen-reveal relative z-10 flex-1 overflow-y-auto px-4 py-6 md:px-10 md:py-8 flex items-center justify-center">
-      <div className="grid w-full max-w-[1040px] grid-cols-1 lg:grid-cols-[1.15fr_0.85fr] gap-6 lg:gap-8 items-stretch">
+    <section className="animate-screen-reveal relative z-10 flex-1 overflow-y-auto px-4 py-5 md:px-10 md:py-6 flex items-start lg:items-center justify-center">
+      <div className="grid w-full max-w-[1080px] grid-cols-1 lg:grid-cols-[1.08fr_0.92fr] gap-5 lg:gap-7 items-stretch">
         {/* Hero */}
-        <div className="flex flex-col justify-between rounded-3xl bg-white/90 backdrop-blur-md border border-white p-7 md:p-10 shadow-[0_14px_40px_rgba(76,29,149,0.12)]">
+        <div className="flex flex-col justify-between rounded-3xl bg-white/90 backdrop-blur-md border border-white p-6 md:p-8 shadow-[0_14px_40px_rgba(76,29,149,0.12)]">
           <div>
             <p className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-bold text-emerald-800 mb-3">
               <HeartHandshake className="h-3.5 w-3.5" />
               Miễn phí · Không quảng cáo · An toàn cho bạn nhỏ
             </p>
             <h1
-              className="text-4xl md:text-6xl font-bold tracking-tight text-violet-950 leading-[1.08] mb-4"
+              className="text-4xl md:text-5xl font-bold tracking-tight text-violet-950 leading-[1.08] mb-3"
               style={{ fontFamily: 'var(--font-display)', textWrap: 'balance' }}
             >
               ASMR:{' '}
@@ -60,17 +118,34 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 Thư Giãn • Spa
               </span>
             </h1>
-            <p className="text-[16px] leading-relaxed text-slate-600 max-w-lg mb-3">
+            <p className="text-[15px] leading-relaxed text-slate-600 max-w-lg mb-3">
               Vui chơi nhẹ nhàng cùng <strong className="text-violet-900 font-semibold">10 nhân vật minh họa khác biệt</strong>, học thói quen chăm sóc bản thân và thực hành tiết kiệm{' '}
               <strong className="text-amber-700 font-semibold">Coin nội bộ</strong> tại Cửa hàng phụ kiện &amp; Chợ trao đổi!
             </p>
-            <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-900 bg-amber-50/90 border border-amber-200 rounded-xl px-3 py-1.5 mb-5">
+
+            {/* Optional Today's Challenge Theme */}
+            <div className="mb-3 rounded-2xl border border-violet-200/80 bg-gradient-to-r from-violet-50/90 via-pink-50/80 to-sky-50/80 px-3.5 py-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-extrabold text-violet-900">
+                  <Sun className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                  <span>Chủ đề hôm nay: {todayTheme.emoji} {todayTheme.title}</span>
+                </div>
+                <span className="rounded-full bg-white/90 border border-violet-200 px-2 py-0.5 text-[10px] font-bold text-violet-700 shrink-0">
+                  Tùy chọn
+                </span>
+              </div>
+              <p className="mt-1 text-[11px] leading-snug text-slate-600">
+                {todayTheme.suggestion}
+              </p>
+            </div>
+
+            <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-900 bg-amber-50/90 border border-amber-200 rounded-xl px-3 py-1.5 mb-4">
               <Coins className="h-3.5 w-3.5 text-amber-500 shrink-0" />
               <span>{COIN_DISCLAIMER}</span>
             </p>
 
             {/* Quick selected character strip */}
-            <div className="mb-3 flex items-center gap-3.5 py-3 border-y border-purple-100/90">
+            <div className="mb-3 flex items-center gap-3.5 py-2.5 border-y border-purple-100/90">
               <div className="h-14 w-14 shrink-0 overflow-hidden rounded-2xl border-2 border-white shadow-sm">
                 <CharacterAvatar character={selectedChar} style={state.characterStyle} />
               </div>
@@ -94,7 +169,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate('chars')}
-                className="mb-5 w-full flex items-center justify-between gap-3 rounded-2xl bg-amber-50/80 border border-amber-200/90 px-3.5 py-2 text-left hover:bg-amber-100/70 transition-colors cursor-pointer"
+                className="mb-4 w-full flex items-center justify-between gap-3 rounded-2xl bg-amber-50/80 border border-amber-200/90 px-3.5 py-2 text-left hover:bg-amber-100/70 transition-colors cursor-pointer"
               >
                 <div className="min-w-0 flex-1">
                   <div className="text-[11px] font-bold text-amber-900 flex items-center gap-1">
@@ -123,7 +198,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <button
               type="button"
               onClick={onStartQuick}
-              className="col-span-2 sm:col-span-3 inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-pink-500 to-violet-500 px-7 py-4 text-lg font-bold text-white shadow-[0_8px_22px_rgba(139,92,246,0.32)] hover:-translate-y-0.5 hover:shadow-[0_12px_28px_rgba(139,92,246,0.4)] active:translate-y-0 transition-all cursor-pointer whitespace-nowrap"
+              className="col-span-2 sm:col-span-3 inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-pink-500 to-violet-500 px-7 py-3.5 text-lg font-bold text-white shadow-[0_8px_22px_rgba(139,92,246,0.32)] hover:-translate-y-0.5 hover:shadow-[0_12px_28px_rgba(139,92,246,0.4)] active:translate-y-0 transition-all cursor-pointer whitespace-nowrap"
             >
               <Play className="h-5 w-5 fill-current" />
               Chơi ngay · Spa thư giãn
@@ -166,6 +241,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <div className="mt-4">
               <SignInInviteCard
                 compact
+                description="Chơi khách chỉ để thử vui — kết quả KHÔNG lưu lên Bảng vinh danh. Đăng nhập để lưu Coin, kho đồ và lịch học hỏi 7 ngày nhé!"
                 isBusy={isCloudBusy}
                 onGoogleSignIn={onGoogleSignIn}
                 onOpenEmailAuth={onOpenEmailAuth}
@@ -175,19 +251,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           )}
         </div>
 
-        {/* Side cards: Daily Check-in + Learning & Saving Quests */}
-        <div className="flex flex-col gap-5 justify-between">
-          <div className="rounded-3xl bg-white/90 backdrop-blur-md border border-white p-5 md:p-6 shadow-[0_10px_28px_rgba(76,29,149,0.09)]">
-            <div className="flex items-center justify-between gap-2 mb-4">
-              <h2 className="flex items-center gap-2 text-base font-bold text-violet-950">
-                <Gift className="h-5 w-5 text-amber-500" />
+        {/* Side cards: Daily Check-in + Integrated Daily Learning Missions / 7-Day Calendar / Gentle Streak */}
+        <div className="flex flex-col gap-4 justify-between">
+          {/* Existing 5-Day Gift Check-in (kept intact for old progress) */}
+          <div className="rounded-3xl bg-white/90 backdrop-blur-md border border-white p-4 md:p-5 shadow-[0_10px_28px_rgba(76,29,149,0.09)]">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h2 className="flex items-center gap-2 text-sm md:text-base font-bold text-violet-950">
+                <Gift className="h-4 w-4 text-amber-500" />
                 Quà chào mỗi ngày
               </h2>
               <button
                 type="button"
                 disabled={state.dailyClaimed}
                 onClick={onClaimDaily}
-                className={`rounded-full px-4 py-2 text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                   state.dailyClaimed
                     ? 'bg-slate-100 text-slate-500 cursor-not-allowed'
                     : 'bg-gradient-to-r from-amber-400 to-amber-500 text-amber-950 shadow-sm hover:-translate-y-0.5'
@@ -196,7 +273,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 {state.dailyClaimed ? 'Đã nhận hôm nay' : 'Nhận Coin'}
               </button>
             </div>
-            <div className="grid grid-cols-5 gap-2">
+            <div className="grid grid-cols-5 gap-1.5">
               {DAILY_REWARDS.map((reward, idx) => {
                 const day = idx + 1;
                 const isDone =
@@ -205,7 +282,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 return (
                   <div
                     key={day}
-                    className={`rounded-2xl border px-1.5 py-2.5 text-center text-xs font-semibold transition-colors ${
+                    className={`rounded-xl border px-1 py-2 text-center text-[11px] font-semibold transition-colors ${
                       isDone
                         ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                         : isToday
@@ -215,58 +292,250 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   >
                     <div className="flex items-center justify-center gap-0.5">
                       {isDone && <Check className="h-3 w-3" />}
-                      <span>Ngày {day}</span>
+                      <span>N{day}</span>
                     </div>
-                    <div className="mt-1 tabular-nums font-bold">+{reward}</div>
+                    <div className="mt-0.5 tabular-nums font-bold">+{reward}</div>
                   </div>
                 );
               })}
             </div>
           </div>
 
-          <div className="flex-1 rounded-3xl bg-white/90 backdrop-blur-md border border-white p-5 md:p-6 shadow-[0_10px_28px_rgba(76,29,149,0.09)]">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="flex items-center gap-2 text-base font-bold text-violet-950">
-                <Trophy className="h-5 w-5 text-violet-500" />
-                Nhiệm vụ học hỏi & tiết kiệm
+          {/* Integrated Daily Learning Missions + 7-Day Calendar + Gentle Streak + Piggy Bank */}
+          <div className="flex-1 rounded-3xl bg-white/90 backdrop-blur-md border border-white p-4 md:p-5 shadow-[0_10px_28px_rgba(76,29,149,0.09)] flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="flex items-center gap-2 text-sm md:text-base font-bold text-violet-950">
+                <Trophy className="h-4 w-4 text-violet-500" />
+                Nhiệm vụ học hỏi &amp; tiết kiệm
               </h2>
-              <span className="text-xs font-semibold text-slate-500 tabular-nums">
-                {doneCount}/3 hoàn thành
+              <span className="text-xs font-bold text-violet-700 tabular-nums shrink-0">
+                {dailyDoneCount}/3 hôm nay
               </span>
             </div>
 
-            <div className="divide-y divide-purple-100">
-              {quests.map((q) => {
-                const claimed = !!state.quests.claimed[q.idx];
-                const ready = q.prog >= q.target && !claimed;
+            {/* Gentle Streak & Grace Shield strip */}
+            <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/70 px-3 py-2">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-bold text-emerald-900">
+                <span>🌱 Nhịp học: {dailyLearning.streakCount} ngày</span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-white border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                  <Shield className="h-3 w-3 text-amber-500" />
+                  Lá chắn giữ chuỗi: {dailyLearning.graceCharges}/2
+                </span>
+              </div>
+              <p className="text-[11px] text-emerald-800/90 mt-0.5 leading-snug">
+                {streakMessage}
+              </p>
+
+              {/* 7-Day Calendar */}
+              <div className="grid grid-cols-7 gap-1 mt-2">
+                {calendarDays.map((cell) => (
+                  <div
+                    key={cell.dateKey}
+                    className={`rounded-xl border px-0.5 py-1.5 text-center text-[10px] font-bold leading-tight ${
+                      cell.isCompleted
+                        ? 'bg-emerald-500 border-emerald-600 text-white'
+                        : cell.isGraceDay
+                          ? 'bg-amber-100 border-amber-300 text-amber-900'
+                          : cell.isToday
+                            ? 'bg-white border-pink-400 text-violet-950 ring-1 ring-pink-200'
+                            : 'bg-white/70 border-slate-200 text-slate-400'
+                    }`}
+                  >
+                    <div>{cell.weekdayLabel}</div>
+                    <div className="mt-0.5 flex items-center justify-center">
+                      {cell.isCompleted ? (
+                        <Check className="h-3 w-3" />
+                      ) : cell.isGraceDay ? (
+                        <Shield className="h-3 w-3 text-amber-600" />
+                      ) : (
+                        <span className="text-[9px] tabular-nums">{cell.dayMonthLabel.split('/')[0]}</span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* 3 Daily Missions */}
+            <div className="space-y-2">
+              {DAILY_MISSION_CONFIGS.map((m) => {
+                const done =
+                  (m.id === 'play' && dailyLearning.playDone) ||
+                  (m.id === 'learn' && dailyLearning.learnDone) ||
+                  (m.id === 'save' && dailyLearning.saveDone);
+                const claimed = Boolean(dailyLearning.claimed[m.id]);
+                const readyToClaim = done && !claimed;
+
                 return (
                   <div
-                    key={q.idx}
-                    className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                    key={m.id}
+                    className="rounded-2xl border border-purple-100 bg-purple-50/40 px-3 py-2.5"
                   >
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-slate-800">{q.title}</div>
-                      <div className="text-xs text-slate-500 tabular-nums mt-0.5">
-                        {Math.min(q.prog, q.target)}/{q.target} · +{q.reward} Coin
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-extrabold text-violet-950">
+                          {m.emoji} {m.title}
+                        </div>
+                        <div className="text-[10px] text-slate-600 leading-snug mt-0.5">
+                          {m.desc} · <strong className="text-amber-700">+{m.reward} Coin</strong>
+                        </div>
                       </div>
+
+                      {claimed ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-[11px] font-bold text-emerald-700 shrink-0">
+                          <Check className="h-3 w-3" />
+                          Đã nhận
+                        </span>
+                      ) : readyToClaim ? (
+                        <button
+                          type="button"
+                          onClick={() => onClaimDailyMission(m.id)}
+                          className="rounded-full bg-gradient-to-r from-amber-400 to-amber-500 px-3 py-1.5 text-[11px] font-bold text-amber-950 shadow-sm hover:-translate-y-0.5 cursor-pointer shrink-0"
+                        >
+                          Nhận +{m.reward}
+                        </button>
+                      ) : m.id === 'play' ? (
+                        <button
+                          type="button"
+                          onClick={onStartQuick}
+                          className="rounded-full bg-white border border-pink-200 px-3 py-1.5 text-[11px] font-bold text-pink-700 hover:bg-pink-50 cursor-pointer shrink-0"
+                        >
+                          Chơi ngay
+                        </button>
+                      ) : m.id === 'learn' ? (
+                        <button
+                          type="button"
+                          onClick={() => setLessonOpen((v) => !v)}
+                          className="inline-flex items-center gap-1 rounded-full bg-white border border-sky-200 px-3 py-1.5 text-[11px] font-bold text-sky-700 hover:bg-sky-50 cursor-pointer shrink-0"
+                        >
+                          <BookOpen className="h-3 w-3" />
+                          {lessonOpen ? 'Ẩn bài' : 'Đọc bài'}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onPiggyDeposit(PIGGY_STEP_AMOUNT)}
+                          disabled={state.coins < PIGGY_STEP_AMOUNT}
+                          className="inline-flex items-center gap-1 rounded-full bg-white border border-amber-300 px-3 py-1.5 text-[11px] font-bold text-amber-900 hover:bg-amber-50 cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          <PiggyBank className="h-3 w-3" />
+                          Bỏ {PIGGY_STEP_AMOUNT}
+                        </button>
+                      )}
                     </div>
-                    <button
-                      type="button"
-                      disabled={!ready}
-                      onClick={() => onClaimQuest(q.idx, q.reward)}
-                      className={`rounded-full px-4 py-2 text-xs font-bold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
-                        claimed
-                          ? 'bg-emerald-50 text-emerald-700 cursor-default'
-                          : ready
-                            ? 'bg-gradient-to-r from-amber-400 to-amber-500 text-amber-950 shadow-sm hover:-translate-y-0.5'
-                            : 'bg-slate-100 text-slate-400 cursor-not-allowed'
-                      }`}
-                    >
-                      {claimed ? 'Đã xong' : ready ? 'Nhận Coin' : 'Đang làm'}
-                    </button>
+
+                    {/* Inline Today's Lesson Reader for Mission (b) */}
+                    {m.id === 'learn' && lessonOpen && !done && (
+                      <div className="mt-2 rounded-xl border border-sky-200 bg-sky-50/90 p-2.5">
+                        <div className="text-[11px] font-extrabold text-sky-950">
+                          {todayLesson.icon} {todayLesson.title}{' '}
+                          <span className="font-semibold text-sky-700">· {todayLesson.category}</span>
+                        </div>
+                        <p className="text-[11px] text-slate-700 leading-relaxed mt-1">
+                          {todayLesson.content}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onCompleteLearnMission();
+                            setLessonOpen(false);
+                          }}
+                          className="mt-2 rounded-full bg-sky-600 px-3.5 py-1 text-[11px] font-bold text-white hover:bg-sky-700 cursor-pointer"
+                        >
+                          Mình đã đọc &amp; hiểu rồi ✓
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Mini Piggy Bank controls for Mission (c) */}
+                    {m.id === 'save' && (
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50/80 border border-amber-200/80 px-2.5 py-1.5 text-[10px] font-bold text-amber-900">
+                        <span className="inline-flex items-center gap-1 tabular-nums">
+                          <PiggyBank className="h-3.5 w-3.5 text-amber-600" />
+                          Ống heo: {dailyLearning.piggyCoins.toLocaleString('vi-VN')} Coin (nội bộ)
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={state.coins < PIGGY_STEP_AMOUNT}
+                            onClick={() => onPiggyDeposit(PIGGY_STEP_AMOUNT)}
+                            className="rounded-full bg-white border border-amber-300 px-2 py-0.5 text-[10px] font-bold text-amber-900 hover:bg-amber-100 cursor-pointer disabled:opacity-50"
+                          >
+                            +{PIGGY_STEP_AMOUNT}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={dailyLearning.piggyCoins <= 0}
+                            onClick={() => onPiggyWithdraw(PIGGY_STEP_AMOUNT)}
+                            className="rounded-full bg-white border border-slate-300 px-2 py-0.5 text-[10px] font-bold text-slate-700 hover:bg-slate-100 cursor-pointer disabled:opacity-50"
+                          >
+                            Rút {Math.min(PIGGY_STEP_AMOUNT, dailyLearning.piggyCoins || PIGGY_STEP_AMOUNT)}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}
+            </div>
+
+            {/* Collapsible Legacy Starter Quests (keeps old saved progress safe!) */}
+            <div className="pt-2 border-t border-purple-100">
+              <button
+                type="button"
+                onClick={() => setStarterOpen((v) => !v)}
+                className="w-full flex items-center justify-between text-[11px] font-bold text-slate-600 hover:text-violet-900 cursor-pointer"
+              >
+                <span>
+                  Mốc làm quen ban đầu ({starterDoneCount}/3)
+                  {starterHasReady && (
+                    <span className="ml-1.5 rounded-full bg-amber-200 px-1.5 py-0.5 text-[9px] text-amber-950">
+                      Có quà!
+                    </span>
+                  )}
+                </span>
+                {starterOpen ? (
+                  <ChevronUp className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                )}
+              </button>
+
+              {starterOpen && (
+                <div className="mt-2 divide-y divide-purple-100">
+                  {quests.map((q) => {
+                    const claimed = !!state.quests.claimed[q.idx];
+                    const ready = q.prog >= q.target && !claimed;
+                    return (
+                      <div
+                        key={q.idx}
+                        className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-800">{q.title}</div>
+                          <div className="text-[10px] text-slate-500 tabular-nums">
+                            {Math.min(q.prog, q.target)}/{q.target} · +{q.reward} Coin
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!ready}
+                          onClick={() => onClaimQuest(q.idx, q.reward)}
+                          className={`rounded-full px-3 py-1 text-[10px] font-bold whitespace-nowrap shrink-0 cursor-pointer ${
+                            claimed
+                              ? 'bg-emerald-50 text-emerald-700 cursor-default'
+                              : ready
+                                ? 'bg-amber-400 text-amber-950'
+                                : 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                          }`}
+                        >
+                          {claimed ? 'Đã xong' : ready ? 'Nhận Coin' : 'Đang làm'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         </div>

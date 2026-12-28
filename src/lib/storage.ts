@@ -1,4 +1,5 @@
 import { CoinTransaction, GameState } from '../types/game';
+import { createDefaultDailyLearning, normalizeDailyLearning } from './dailyLearning';
 
 const SAVE_KEY = 'asmr_spa_save_v6';
 const TX_KEY = 'asmr_spa_tx_local_v1';
@@ -48,6 +49,7 @@ export const DEFAULT_STATE: GameState = {
   dailyDay: 1,
   dailyClaimed: false,
   lastDailyDate: null,
+  dailyLearning: createDefaultDailyLearning(getTodayKey()),
   quests: {
     sessions: 0,
     touches: 0,
@@ -134,6 +136,7 @@ export function loadState(): GameState {
       merged.dailyDay = (merged.dailyDay % 5) + 1;
       merged.dailyClaimed = false;
     }
+    merged.dailyLearning = normalizeDailyLearning(parsed.dailyLearning, today);
 
     return merged;
   } catch {

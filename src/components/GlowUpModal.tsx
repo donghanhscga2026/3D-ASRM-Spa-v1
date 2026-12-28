@@ -1,8 +1,8 @@
-import React, { useMemo, useState } from 'react';
-import { RotateCcw, Sparkles, Star, BookOpen } from 'lucide-react';
-import { pickLesson } from '../data/education';
+import React, { useMemo } from 'react';
+import { RotateCcw, Sparkles, Star } from 'lucide-react';
+import { getTodayLesson } from '../data/education';
 import { CharacterData, CharacterStyle, SessionReward } from '../types/game';
-import { CharacterAvatar } from './CharacterAvatar';
+import { BeforeAfterCard } from './BeforeAfterCard';
 
 interface GlowUpModalProps {
   character: CharacterData;
@@ -25,15 +25,11 @@ export const GlowUpModal: React.FC<GlowUpModalProps> = ({
   onReplay,
   onOpenShop,
 }) => {
-  const [slider, setSlider] = useState(50);
-  const lesson = useMemo(
-    () => pickLesson(reward.tingles + playerLevel + reward.spotsCleared),
-    [reward.tingles, playerLevel, reward.spotsCleared]
-  );
+  const lesson = useMemo(() => getTodayLesson(), []);
 
   return (
     <div className="absolute inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-4">
-      <div className="animate-screen-reveal w-full max-w-[500px] max-h-[92dvh] overflow-y-auto rounded-3xl bg-[#fffdfd] border-2 border-pink-200 p-5 md:p-7 text-center shadow-[0_24px_60px_rgba(0,0,0,0.38)]">
+      <div className="animate-screen-reveal w-full max-w-[520px] max-h-[92dvh] overflow-y-auto rounded-3xl bg-[#fffdfd] border-2 border-pink-200 p-5 md:p-6 text-center shadow-[0_24px_60px_rgba(0,0,0,0.38)]">
         {/* Stars */}
         <div className="flex items-center justify-center gap-1.5 mb-2">
           {[1, 2, 3].map((s) => (
@@ -54,71 +50,22 @@ export const GlowUpModal: React.FC<GlowUpModalProps> = ({
         >
           Làm Tốt Lắm! Rạng Rỡ Quá!
         </h2>
-        <p className="text-xs md:text-sm text-slate-600 mb-4">
-          Cảm ơn bạn đã kiên nhẫn chăm sóc {character.name}. Kéo thanh trượt để xem trước và sau nhé!
+        <p className="text-xs md:text-sm text-slate-600 mb-3">
+          Cảm ơn bạn đã kiên nhẫn chăm sóc {character.name}. Kéo thanh trượt xem Trước / Sau hoặc tải thẻ nhé!
         </p>
 
-        {/* Interactive Before / After Slider */}
-        <div className="relative mx-auto mb-4 h-40 w-full max-w-[380px] overflow-hidden rounded-2xl border border-purple-200 bg-purple-50 select-none">
-          {beforeSnapshot && afterSnapshot ? (
-            <>
-              <img
-                src={afterSnapshot}
-                alt={`Sau khi chăm sóc ${character.name}`}
-                className="h-full w-full object-cover"
-                draggable={false}
-              />
-              <img
-                src={beforeSnapshot}
-                alt={`Trước khi chăm sóc ${character.name}`}
-                className="absolute inset-0 h-full w-full object-cover"
-                style={{
-                  clipPath: `inset(0 ${100 - slider}% 0 0)`,
-                  filter: 'saturate(0.8) contrast(0.95)',
-                }}
-                draggable={false}
-              />
-            </>
-          ) : (
-            <div className="flex h-full w-full items-center justify-center gap-6 px-6">
-              <div className="flex flex-col items-center">
-                <div className="h-24 w-24 rounded-full overflow-hidden border-2 border-white shadow-sm opacity-75 grayscale-[0.25]">
-                  <CharacterAvatar character={character} style={characterStyle} />
-                </div>
-                <span className="mt-1.5 text-[11px] font-bold text-slate-500">Trước</span>
-              </div>
-              <div className="flex flex-col items-center">
-                <div className="h-24 w-24 rounded-full overflow-hidden border-2 border-pink-400 shadow-md">
-                  <CharacterAvatar character={character} style={characterStyle} />
-                </div>
-                <span className="mt-1.5 text-[11px] font-bold text-pink-600">Sau Glow-Up</span>
-              </div>
-            </div>
-          )}
-
-          {beforeSnapshot && afterSnapshot && (
-            <>
-              <div
-                className="pointer-events-none absolute inset-y-0 w-0.5 bg-white shadow-[0_0_8px_rgba(0,0,0,0.4)]"
-                style={{ left: `${slider}%` }}
-              />
-              <span className="pointer-events-none absolute top-2 left-2.5 rounded-full bg-slate-900/70 px-2.5 py-0.5 text-[11px] font-bold text-white">
-                Trước
-              </span>
-              <span className="pointer-events-none absolute top-2 right-2.5 rounded-full bg-pink-600/85 px-2.5 py-0.5 text-[11px] font-bold text-white">
-                Sau
-              </span>
-              <input
-                type="range"
-                min={5}
-                max={95}
-                value={slider}
-                onChange={(e) => setSlider(Number(e.target.value))}
-                aria-label="So sánh trước và sau"
-                className="absolute inset-0 h-full w-full cursor-ew-resize opacity-0"
-              />
-            </>
-          )}
+        {/* Privacy-safe Before / After Card (NO name, email, uid, room code) */}
+        <div className="mb-3.5">
+          <BeforeAfterCard
+            character={character}
+            characterStyle={characterStyle}
+            modeLabel="Spa thư giãn"
+            score={reward.tingles}
+            stars={reward.stars}
+            lesson={lesson}
+            beforeSnapshot={beforeSnapshot}
+            afterSnapshot={afterSnapshot}
+          />
         </div>
 
         {/* Rewards */}
@@ -147,18 +94,6 @@ export const GlowUpModal: React.FC<GlowUpModalProps> = ({
             </div>
             <div className="text-[11px] font-semibold text-emerald-800">Sạch da</div>
           </div>
-        </div>
-
-        {/* Điều hay hôm nay card */}
-        <div className="mb-4 rounded-2xl border border-sky-200 bg-sky-50/90 p-3.5 text-left">
-          <div className="flex items-center gap-1.5 text-xs font-extrabold text-sky-900 mb-1">
-            <BookOpen className="h-4 w-4 text-sky-600" />
-            <span>Điều hay hôm nay · {lesson.category}</span>
-          </div>
-          <div className="text-sm font-bold text-violet-950 mb-0.5">
-            {lesson.icon} {lesson.title}
-          </div>
-          <p className="text-xs leading-relaxed text-slate-700">{lesson.content}</p>
         </div>
 
         {reward.leveledUp && (

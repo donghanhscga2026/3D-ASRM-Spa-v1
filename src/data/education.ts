@@ -157,6 +157,94 @@ export function pickLesson(seed: number): DailyLesson {
   return DAILY_LESSONS[safe % DAILY_LESSONS.length];
 }
 
+export interface DailyTheme {
+  id: string;
+  emoji: string;
+  title: string;
+  suggestion: string;
+  badgeText: string;
+}
+
+export const DAILY_THEMES: DailyTheme[] = [
+  {
+    id: 'gentle_hands',
+    emoji: '🤲',
+    title: 'Bàn tay dịu dàng',
+    suggestion: 'Hôm nay thử chăm sóc thật nhẹ nhàng, chậm rãi từng bước để nhân vật mỉm cười thật tươi nhé!',
+    badgeText: 'Dịu dàng',
+  },
+  {
+    id: 'save_coin',
+    emoji: '🐷',
+    title: 'Tiết kiệm Coin thông minh',
+    suggestion: 'Trước khi mua món đồ xinh, hãy thử dừng lại 5 giây và cất một ít Coin vào Ống heo nhé!',
+    badgeText: 'Tiết kiệm',
+  },
+  {
+    id: 'share_kindness',
+    emoji: '💌',
+    title: 'Chia sẻ lời khen tốt đẹp',
+    suggestion: 'Gửi một lời cổ vũ ấm áp khi chơi cùng bạn để cả phòng đều tràn ngập tiếng cười!',
+    badgeText: 'Yêu thương',
+  },
+  {
+    id: 'learn_word',
+    emoji: '📖',
+    title: 'Học một điều hay mới',
+    suggestion: 'Đọc lướt qua mẹo chăm sóc da và vệ sinh cá nhân hôm nay để biết thêm một thói quen tốt.',
+    badgeText: 'Học hỏi',
+  },
+  {
+    id: 'drink_water',
+    emoji: '💧',
+    title: 'Nhắc mình uống đủ nước',
+    suggestion: 'Sau mỗi buổi chơi thư giãn, đừng quên đứng dậy vươn vai và uống một ngụm nước mát nhé!',
+    badgeText: 'Sức khỏe',
+  },
+  {
+    id: 'patience',
+    emoji: '🌱',
+    title: 'Kiên nhẫn không vội vàng',
+    suggestion: 'Làm từ từ từng bước nhỏ giúp mọi thứ đẹp hơn — chơi vui là điều quan trọng nhất!',
+    badgeText: 'Kiên nhẫn',
+  },
+  {
+    id: 'tidy_clean',
+    emoji: '🧺',
+    title: 'Gọn gàng & sạch sẽ',
+    suggestion: 'Giữ khăn mặt, góc học tập và đôi tay sạch thơm sẽ giúp cả ngày thật dễ chịu.',
+    badgeText: 'Sạch sẽ',
+  },
+];
+
+function hashDateKey(dateKey: string): number {
+  let h = 0;
+  for (let i = 0; i < dateKey.length; i++) {
+    h = (h * 31 + dateKey.charCodeAt(i)) % 100000;
+  }
+  return Math.abs(h);
+}
+
+export function getTodayTheme(dateKey?: string): DailyTheme {
+  const now = new Date();
+  const key =
+    dateKey ||
+    `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+      now.getDate()
+    ).padStart(2, '0')}`;
+  return DAILY_THEMES[hashDateKey(key) % DAILY_THEMES.length];
+}
+
+export function getTodayLesson(dateKey?: string): DailyLesson {
+  const now = new Date();
+  const key =
+    dateKey ||
+    `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+      now.getDate()
+    ).padStart(2, '0')}`;
+  return DAILY_LESSONS[hashDateKey(key) % DAILY_LESSONS.length];
+}
+
 export const SAFE_SUGGESTED_NAMES: string[] = [
   'Thỏ Bông',
   'Mây Nhỏ',

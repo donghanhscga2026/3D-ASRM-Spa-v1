@@ -14,11 +14,13 @@ import {
 import {
   CharacterStyle,
   CoinTransaction,
+  DailyLearningState,
   GameState,
   LightingPresetId,
   SkillCardId,
 } from '../types/game';
-import { DEFAULT_STATE, getCurrentWeekKey } from './storage';
+import { DEFAULT_STATE, getCurrentWeekKey, getTodayKey } from './storage';
+import { normalizeDailyLearning } from './dailyLearning';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { MutationResult, clampInt, sanitizeTxDocId } from './saveMutations';
 
@@ -51,6 +53,7 @@ export interface PlayerSaveDoc {
   dailyDay: number;
   dailyClaimed: boolean;
   lastDailyDate: string;
+  dailyLearning?: DailyLearningState;
   questSessions: number;
   questTouches: number;
   questClaimed: [boolean, boolean, boolean];
@@ -103,6 +106,7 @@ function stateToPayload(uid: string, state: GameState, includeCreatedAt: boolean
     dailyClaimed: Boolean(state.dailyClaimed),
     lastDailyDate:
       typeof state.lastDailyDate === 'string' ? state.lastDailyDate.slice(0, 20) : '',
+    dailyLearning: normalizeDailyLearning(state.dailyLearning, getTodayKey()),
     questSessions: clampInt(state.quests.sessions, 0, 100000),
     questTouches: clampInt(state.quests.touches, 0, 10000000),
     questClaimed: [
@@ -198,6 +202,7 @@ export function docToGameState(data: Record<string, unknown>): GameState {
       typeof data.lastDailyDate === 'string' && data.lastDailyDate.length > 0
         ? data.lastDailyDate
         : null,
+    dailyLearning: normalizeDailyLearning(data.dailyLearning, getTodayKey()),
     quests: {
       sessions: typeof data.questSessions === 'number' ? data.questSessions : 0,
       touches: typeof data.questTouches === 'number' ? data.questTouches : 0,
