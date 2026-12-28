@@ -1,7 +1,7 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.4.1-2026.12.29';
+export const BUILD_VERSION = 'B5.4.2-2026.12.29';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
 
 export interface BuildChangelogEntry {
@@ -12,6 +12,11 @@ export interface BuildChangelogEntry {
 }
 
 export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.4.2-2026.12.29', date: '29/12/2026',
+    title: 'Khôi phục phong cách Người thật từ bản đầu',
+    items: ['Tra cứu GitHub bản đầu fc34f05, tạo lại MINH ANH Người thật giống ảnh thật nằm ngửa spa, tuổi trẻ 10–18, kín đáo; đổi nhãn đủ 3 phong cách Người thật/Anime Nhật/Pixar 3D.'],
+  },
   {
     version: 'B5.4.1-2026.12.29', date: '29/12/2026',
     title: 'Ẩn cảnh 3D giả che ảnh nằm spa & căn khung mặt',

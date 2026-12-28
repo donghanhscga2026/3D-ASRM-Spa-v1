@@ -115,9 +115,9 @@ export const FACE_LANDMARKS_BY_LOOK: Record<
   },
   minhanh: {
     realistic: {
-      faceCenter: [0.515, 0.625], cheekLeft: [0.445, 0.615], cheekRight: [0.585, 0.615],
-      faceBounds: { minU: 0.4, maxU: 0.63, minV: 0.52, maxV: 0.72 },
-      blemishes: [[0.475,0.688],[0.555,0.692],[0.44,0.61],[0.47,0.575],[0.59,0.61],[0.56,0.575],[0.512,0.6],[0.525,0.536]],
+      faceCenter: [0.565, 0.635], cheekLeft: [0.515, 0.615], cheekRight: [0.615, 0.615],
+      faceBounds: { minU: 0.47, maxU: 0.66, minV: 0.52, maxV: 0.73 },
+      blemishes: [[0.535,0.705],[0.6,0.7],[0.51,0.615],[0.535,0.58],[0.62,0.615],[0.595,0.58],[0.565,0.59],[0.565,0.535]],
     },
     pixar3d: {
       faceCenter: [0.505, 0.64], cheekLeft: [0.445, 0.625], cheekRight: [0.565, 0.625],

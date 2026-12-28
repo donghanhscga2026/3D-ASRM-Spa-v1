@@ -1638,9 +1638,9 @@ export const GameStage: React.FC<GameStageProps> = ({
                     <div className="grid grid-cols-3 gap-1">
                       {(
                         [
-                          { id: 'realistic', label: 'Tả thực' },
-                          { id: 'anime2d', label: '2D Nhật' },
-                          { id: 'pixar3d', label: '3D Pixar' },
+                          { id: 'realistic', label: 'Người thật' },
+                          { id: 'anime2d', label: 'Anime Nhật' },
+                          { id: 'pixar3d', label: 'Pixar 3D' },
                         ] as const
                       ).map((st) => (
                         <button

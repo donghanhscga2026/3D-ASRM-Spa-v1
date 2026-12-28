@@ -20,7 +20,7 @@ export const PARENT_SHARE_WARNING_TEXT =
 export const CHARACTER_SAFETY_CHECKLIST = [
   'Nhân vật hư cấu minh họa (không dùng ảnh người thật hay trẻ em thật).',
   'Độ tuổi giả định 10–18 tuổi, trang phục kín đáo phù hợp lứa tuổi.',
-  'Cả 3 phong cách (Tả thực, Anime 2D, 3D Pixar) giữ chung chuẩn an toàn học đường.',
+  'Cả 3 phong cách (Người thật, Anime Nhật, Pixar 3D) giữ chung chuẩn an toàn học đường.',
   'Không xếp hạng hay thưởng điểm dựa trên ngoại hình, độ tuổi hay giới tính.',
 ];
 

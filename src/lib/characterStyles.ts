@@ -25,22 +25,22 @@ export const CHARACTER_STYLE_LIST: CharacterStyle[] = ['realistic', 'anime2d', '
 export const CHARACTER_STYLE_META: Record<CharacterStyle, CharacterStyleMeta> = {
   realistic: {
     id: 'realistic',
-    label: 'Minh họa tả thực',
-    shortLabel: 'Tả thực',
+    label: 'Người thật',
+    shortLabel: 'Người thật',
     badgeClass: 'bg-rose-100 text-rose-900 border-rose-200',
     desc: 'Minh họa hư cấu tả thực nhẹ nhàng (không phải ảnh người thật)',
   },
   anime2d: {
     id: 'anime2d',
-    label: 'Hoạt hình 2D Nhật',
+    label: 'Anime Nhật',
     shortLabel: 'Anime 2D',
     badgeClass: 'bg-fuchsia-100 text-fuchsia-900 border-fuchsia-200',
     desc: 'Minh họa hư cấu phong cách Anime 2D Nhật Bản',
   },
   pixar3d: {
     id: 'pixar3d',
-    label: 'Hoạt hình 3D Pixar',
-    shortLabel: '3D Pixar',
+    label: 'Pixar 3D',
+    shortLabel: 'Pixar 3D',
     badgeClass: 'bg-sky-100 text-sky-900 border-sky-200',
     desc: 'Minh họa hư cấu phong cách 3D Pixar ấm áp',
   },

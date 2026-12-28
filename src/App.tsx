@@ -507,9 +507,9 @@ export default function App() {
         }
       }
       const labels: Record<CharacterStyle, string> = {
-        realistic: 'Đã chuyển sang Minh họa tả thực (hư cấu)!',
-        anime2d: 'Đã chuyển sang Hoạt hình 2D Nhật Bản!',
-        pixar3d: 'Đã chuyển sang Hoạt hình 3D Pixar!',
+        realistic: 'Đã chuyển sang Người thật!',
+        anime2d: 'Đã chuyển sang Anime Nhật!',
+        pixar3d: 'Đã chuyển sang Pixar 3D!',
       };
       showToast(labels[style]);
     },
