@@ -22,6 +22,7 @@ import {
 } from '../types/game';
 import { DEFAULT_STATE, getCurrentWeekKey, getTodayKey } from './storage';
 import { normalizeDailyLearning } from './dailyLearning';
+import { filterSafeDisplayName } from '../data/education';
 import { normalizeCharacterStyle, normalizeViewAngle } from './characterStyles';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { MutationResult, clampInt, sanitizeTxDocId } from './saveMutations';
@@ -79,7 +80,7 @@ function sanitizeId(id: string | null | undefined, fallback: string): string {
 function stateToPayload(uid: string, state: GameState, includeCreatedAt: boolean) {
   const base: Omit<PlayerSaveDoc, 'createdAt'> = {
     ownerId: uid,
-    displayName: (state.displayName || 'Người chơi Spa').trim().slice(0, 32) || 'Người chơi Spa',
+    displayName: filterSafeDisplayName(state.displayName || '', 'Bạn Nhỏ Spa').name,
     coins: clampInt(state.coins, 0, 10000000),
     exp: clampInt(state.exp, 0, 100000),
     level: clampInt(state.level, 1, 999),
@@ -138,10 +139,10 @@ export function docToGameState(data: Record<string, unknown>): GameState {
       : null;
 
   return {
-    displayName:
-      typeof data.displayName === 'string' && data.displayName.trim()
-        ? data.displayName.trim().slice(0, 32)
-        : 'Người chơi Spa',
+    displayName: filterSafeDisplayName(
+      typeof data.displayName === 'string' ? data.displayName : '',
+      'Bạn Nhỏ Spa'
+    ).name,
     coins: typeof data.coins === 'number' ? Math.max(0, Math.round(data.coins)) : DEFAULT_STATE.coins,
     exp: typeof data.exp === 'number' ? Math.max(0, Math.round(data.exp)) : DEFAULT_STATE.exp,
     level: typeof data.level === 'number' ? Math.max(1, Math.round(data.level)) : DEFAULT_STATE.level,
@@ -426,7 +427,7 @@ export async function updateCloudPreferences(
     updatedAt: serverTimestamp(),
   };
   if (prefs.displayName !== undefined) {
-    patch.displayName = prefs.displayName.trim().slice(0, 32) || 'Người chơi Spa';
+    patch.displayName = filterSafeDisplayName(prefs.displayName, 'Bạn Nhỏ Spa').name;
   }
   if (prefs.selectedChar !== undefined) {
     patch.selectedChar = sanitizeId(prefs.selectedChar, 'mai');

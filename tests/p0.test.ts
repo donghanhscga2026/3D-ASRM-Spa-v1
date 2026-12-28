@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import {
   filterSafeDisplayName,
@@ -7,7 +8,8 @@ import {
   isTradableCosmeticItem,
   sanitizePublicAvatarUrl,
 } from '../src/data/education.ts';
-import { SHOP_ITEMS } from '../src/data/gameData.ts';
+import { CHARACTERS, SHOP_ITEMS } from '../src/data/gameData.ts';
+import { BUILD_VERSION } from '../src/lib/buildInfo.ts';
 import { mapAuthErrorVi, sanitizeUserError } from '../src/lib/authHelpers.ts';
 import {
   CHARACTER_STYLE_LIST,
@@ -90,7 +92,7 @@ function makeMember(overrides: Partial<RoomMember> = {}): RoomMember {
     viewAngle: 'front',
     isBot: false,
     ready: true,
-    buildVersion: 'B5.3-2026.12.28',
+    buildVersion: 'B5.3.1-2026.12.28',
     score: 1000,
     progress: 100,
     combo: 3,
@@ -278,3 +280,33 @@ test('B5B character styles keep 3 safe styles & 4 angles with random look helper
   assert.ok(CHARACTER_STYLE_LIST.includes(look.charStyle));
   assert.ok(CHARACTER_VIEW_ANGLES.some((a) => a.id === look.viewAngle));
 });
+
+test('B5.3.1 version, per-character safety metadata, snapshot name filter, and no auto testConnection', () => {
+  assert.equal(BUILD_VERSION, 'B5.3.1-2026.12.28');
+  assert.equal(CHARACTERS.length, 10);
+  for (const ch of CHARACTERS) {
+    assert.ok(ch.ageBand && ch.ageBand.length > 0, `${ch.id} missing ageBand`);
+    assert.ok(Array.isArray(ch.safetyChecklist) && ch.safetyChecklist.length >= 3, `${ch.id} missing safetyChecklist`);
+    assert.ok(
+      !/(?<!không )tăng bán kính|(?<!không )mở rộng vùng bọt|(?<!không )kéo dài chuỗi combo|(?<!không )gợi ý vị trí các nốt tạp chất rõ hơn/i.test(ch.supportSkillDesc),
+      `${ch.id} supportSkillDesc still claims unimplemented mechanic: ${ch.supportSkillDesc}`
+    );
+  }
+
+  const room = makeRoom();
+  const mk = makeMatchKey(room.roomCode, room.startedAtMs);
+  const leakyMember = makeMember({
+    memberId: 'u1',
+    displayName: 'kid.private@gmail.com',
+    matchKey: mk,
+    flushedForMatchKey: mk,
+  });
+  const snap = buildFinalResultsSnapshot(room, [leakyMember], 'u1', 1735350125000);
+  assert.ok(!snap.rankedMembers[0].displayName.includes('@'));
+  assert.ok(!/kid\.private|gmail/i.test(snap.rankedMembers[0].displayName));
+  assert.ok(snap.rankedMembers[0].displayName.trim().length > 0);
+
+  const fbSrc = fs.readFileSync(new URL('../src/lib/firebase.ts', import.meta.url), 'utf8');
+  assert.equal(/testConnection\s*\(/.test(fbSrc), false, 'firebase.ts must not contain testConnection()');
+});
+

@@ -2901,24 +2901,24 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
             <div className="portrait-play-only flex-col gap-1.5 min-w-0">
               {arenaTab === 'tools' ? (
                 <>
-                  <div className="flex overflow-x-auto no-scrollbar gap-1.5 pb-0.5">
+                  <div className="grid grid-cols-3 gap-1 min-w-0">
                     {TOOLS.map((t) => (
                       <button
                         key={t.id}
                         type="button"
                         onClick={() => setActiveTool(t.id)}
-                        className={`flex flex-col items-center justify-center min-w-[58px] min-h-[46px] rounded-xl border-2 px-1.5 text-[10px] font-bold whitespace-nowrap shrink-0 cursor-pointer ${
+                        className={`flex flex-col items-center justify-center min-w-0 min-h-[40px] rounded-xl border-2 px-1 py-0.5 text-[10px] font-bold leading-tight cursor-pointer ${
                           activeTool === t.id
                             ? 'bg-pink-50 border-pink-400 text-pink-900'
                             : 'bg-purple-50/70 border-transparent text-violet-900'
                         }`}
                       >
-                        <span className="text-base leading-none">{t.icon}</span>
-                        <span className="mt-0.5">{t.label}</span>
+                        <span className="text-sm leading-none">{t.icon}</span>
+                        <span className="mt-0.5 truncate max-w-full">{t.label}</span>
                       </button>
                     ))}
                   </div>
-                  <div className="flex overflow-x-auto no-scrollbar gap-1.5">
+                  <div className="grid grid-cols-2 gap-1 min-w-0">
                     {SKILLS.map((sk) => {
                       const cd = skillCooldowns[sk.id];
                       return (
@@ -2927,7 +2927,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                           type="button"
                           disabled={cd > 0 || !isPlayingLive}
                           onClick={() => handleUseSkill(sk.id)}
-                          className={`min-h-[40px] shrink-0 rounded-xl px-2.5 text-[11px] font-extrabold text-white shadow-sm cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed bg-gradient-to-r ${sk.color}`}
+                          className={`min-h-[36px] min-w-0 truncate rounded-xl px-1.5 text-[10px] font-extrabold text-white shadow-sm cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed bg-gradient-to-r ${sk.color}`}
                         >
                           {sk.icon} {sk.name}
                           {cd > 0 ? ` ${cd}s` : ''}
@@ -2935,7 +2935,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                       );
                     })}
                   </div>
-                  <div className="flex overflow-x-auto no-scrollbar gap-1">
+                  <div className="flex flex-wrap gap-1 min-w-0">
                     {CHEER_PHRASES.map((cp) => (
                       <button
                         key={cp.id}
@@ -2948,7 +2948,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                           setEffectToast(`Bạn đã gửi: ${text}`);
                           window.setTimeout(() => setEffectToast(null), 1800);
                         }}
-                        className="min-h-[36px] shrink-0 rounded-full border border-pink-200 bg-pink-50 px-2.5 text-[10px] font-bold text-pink-800 cursor-pointer whitespace-nowrap"
+                        className="min-h-[32px] rounded-full border border-pink-200 bg-pink-50 px-2 text-[10px] font-bold text-pink-800 cursor-pointer"
                       >
                         {cp.emoji} {cp.label}
                       </button>

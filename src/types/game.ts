@@ -131,6 +131,8 @@ export interface CharacterData {
   knowledgeCardBody: string;
   asmrEffectName: string;
   asmrProfile: CharacterAsmrProfile;
+  ageBand: string;
+  safetyChecklist: string[];
   unlockRule: CharacterUnlockRule;
 }
 

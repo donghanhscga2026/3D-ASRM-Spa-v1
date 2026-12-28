@@ -1,7 +1,7 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.3-2026.12.28';
+export const BUILD_VERSION = 'B5.3.1-2026.12.28';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
 
 export interface BuildChangelogEntry {
@@ -12,6 +12,18 @@ export interface BuildChangelogEntry {
 }
 
 export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.3.1-2026.12.28',
+    date: '28/12/2026',
+    title: 'Gọn khung điện thoại, biệt danh an toàn & thông tin minh họa rõ ràng',
+    items: [
+      'Gỡ hoàn toàn thanh trượt ngang trong bảng dụng cụ, bước chăm sóc, kỹ năng hỗ trợ và câu cổ vũ trên điện thoại — xếp gọn thành lưới vừa tầm tay ở 1/3 dưới màn hình.',
+      'Rà soát toàn bộ lời mô tả nhân vật cho trung thực đúng với cách trò chơi hoạt động (không ghi sai hiệu ứng cộng điểm/phạm vi online).',
+      'Không lấy tên thật hoặc email từ tài khoản Google đưa ra bảng xếp hạng, phòng chơi hay chợ Coin — chỉ dùng biệt danh an toàn do bạn tự đặt.',
+      'Thêm khung độ tuổi nhân vật hư cấu và danh sách kiểm tra an toàn cho cả 10 nhân vật (áp dụng chung cho cả 3 phong cách vẽ).',
+      'Gỡ kiểm tra kết nối tự động khi mở trang, dọn thư viện thừa và thêm kiểm tra dung lượng bản dựng + kiểm thử tự động.',
+    ],
+  },
   {
     version: 'B5.3-2026.12.28',
     date: '28/12/2026',

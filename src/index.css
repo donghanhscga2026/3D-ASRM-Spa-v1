@@ -518,11 +518,15 @@
 .portrait-play-only {
   display: flex;
 }
+.portrait-play-grid {
+  display: grid;
+}
 .landscape-play-only {
   display: none;
 }
 @media (min-width: 560px) and (orientation: landscape) {
-  .portrait-play-only {
+  .portrait-play-only,
+  .portrait-play-grid {
     display: none !important;
   }
   .landscape-play-only {
@@ -535,7 +539,7 @@
   }
 }
 
-/* Hide scrollbars cleanly for horizontal single-row tool strips */
+/* Optional scrollbar hiding helper */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
@@ -543,4 +547,3 @@
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
-

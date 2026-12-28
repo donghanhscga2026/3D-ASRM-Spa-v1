@@ -312,7 +312,10 @@ export async function fetchLeaderboardWithMeta(
         data.accountType === 'official' ? 'official' : 'legacy';
       const entry: LeaderboardEntry = {
         userId: d.id,
-        displayName: typeof data.displayName === 'string' ? data.displayName.trim() : 'Người chơi',
+        displayName: filterSafeDisplayName(
+          typeof data.displayName === 'string' ? data.displayName : '',
+          'Bạn Nhỏ Spa'
+        ).name,
         avatarUrl: typeof data.avatarUrl === 'string' ? data.avatarUrl : '',
         level: typeof data.level === 'number' && Number.isFinite(data.level) ? Math.max(1, data.level) : 1,
         totalTingles: typeof data.totalTingles === 'number' && Number.isFinite(data.totalTingles) ? Math.max(0, data.totalTingles) : 0,
@@ -450,7 +453,10 @@ function mapListingDoc(id: string, data: Record<string, unknown>): MarketListing
   return {
     id,
     sellerId: String(data.sellerId || ''),
-    sellerName: String(data.sellerName || 'Người chơi'),
+    sellerName: filterSafeDisplayName(
+      typeof data.sellerName === 'string' ? data.sellerName : '',
+      'Bạn Nhỏ Spa'
+    ).name,
     itemId: String(data.itemId || ''),
     price: typeof data.price === 'number' ? data.price : 0,
     status:

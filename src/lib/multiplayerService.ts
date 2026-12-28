@@ -29,7 +29,7 @@ import {
   ToolId,
 } from '../types/game';
 import { ROOM_CHALLENGES } from '../data/gameData';
-import { sanitizePublicAvatarUrl } from '../data/education';
+import { filterSafeDisplayName, sanitizePublicAvatarUrl } from '../data/education';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { BUILD_VERSION } from './buildInfo';
 import { normalizeCharacterStyle, normalizeViewAngle } from './characterStyles';
@@ -112,7 +112,7 @@ export async function createRoom(
 
         txn.set(memberRef, {
           memberId: hostUid,
-          displayName: (displayName || 'Chủ phòng').trim().slice(0, 28),
+          displayName: filterSafeDisplayName(displayName, 'Chủ phòng Spa').name.slice(0, 28),
           avatarUrl: safeAvatar,
           charId,
           charStyle: normalizeCharacterStyle(charStyle),
@@ -230,7 +230,7 @@ export async function joinRoom(
 
     txn.set(memberRef, {
       memberId: uid,
-      displayName: (displayName || 'Người chơi').trim().slice(0, 28),
+      displayName: filterSafeDisplayName(displayName, 'Bạn Nhỏ Spa').name.slice(0, 28),
       avatarUrl: sanitizePublicAvatarUrl(avatarUrl),
       charId,
       charStyle: normalizeCharacterStyle(charStyle),
@@ -291,7 +291,7 @@ export async function updateMemberDisplayName(
   uid: string,
   displayName: string
 ): Promise<void> {
-  const clean = (displayName || 'Khách Spa').trim().slice(0, 28) || 'Khách Spa';
+  const clean = filterSafeDisplayName(displayName, 'Bạn Nhỏ Spa').name.slice(0, 28);
   await updateDoc(doc(db, ROOMS_COL, roomCode, 'members', uid), {
     displayName: clean,
     lastHeartbeatMs: Date.now(),
@@ -887,8 +887,9 @@ function mapFinalResultMember(raw: unknown): FinalResultMember | null {
   if (!raw || typeof raw !== 'object') return null;
   const d = raw as Record<string, unknown>;
   const memberId = typeof d.memberId === 'string' ? d.memberId.trim() : '';
-  const displayName = typeof d.displayName === 'string' ? d.displayName.trim().slice(0, 28) : '';
-  if (!memberId || !displayName) return null;
+  const rawName = typeof d.displayName === 'string' ? d.displayName.trim() : '';
+  if (!memberId || !rawName) return null;
+  const displayName = filterSafeDisplayName(rawName, 'Bạn Nhỏ Spa').name.slice(0, 28);
 
   const isDnf = d.dnf === true;
   if (
@@ -1013,7 +1014,10 @@ function mapFinalResults(raw: unknown): FinalMatchResults | null {
 function mapMemberDoc(id: string, data: Record<string, unknown>): RoomMember {
   return {
     memberId: id,
-    displayName: String(data.displayName || 'Người chơi').slice(0, 28),
+    displayName: filterSafeDisplayName(
+      typeof data.displayName === 'string' ? data.displayName : '',
+      'Bạn Nhỏ Spa'
+    ).name.slice(0, 28),
     avatarUrl: sanitizePublicAvatarUrl(String(data.avatarUrl || '')),
     charId: String(data.charId || 'mai'),
     charStyle: normalizeCharacterStyle(data.charStyle),

@@ -1105,24 +1105,24 @@ export const GameStage: React.FC<GameStageProps> = ({
         }}
         aria-label={isAudioMuted ? 'Bật âm thanh' : 'Tắt âm thanh'}
         title={isAudioMuted ? 'Bật âm thanh' : 'Tắt âm thanh'}
-        className={`inline-flex items-center justify-center rounded-xl border min-h-[40px] min-w-[40px] px-2 text-[11px] font-bold transition-colors cursor-pointer shrink-0 ${
+        className={`inline-flex items-center justify-center rounded-xl border min-h-[38px] min-w-[34px] px-1.5 text-[11px] font-bold transition-colors cursor-pointer shrink-0 ${
           isAudioMuted
             ? 'bg-rose-100 border-rose-200 text-rose-700'
             : subtleBtn
         }`}
       >
-        {isAudioMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+        {isAudioMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
       </button>
       <button
         type="button"
         onClick={onToggleRain}
         aria-label="Bật/tắt tiếng mưa nền"
         title="Tiếng mưa nền"
-        className={`inline-flex items-center justify-center gap-1 rounded-xl border min-h-[40px] min-w-[40px] px-2 text-[11px] font-bold transition-colors cursor-pointer shrink-0 ${
+        className={`inline-flex items-center justify-center gap-1 rounded-xl border min-h-[38px] min-w-[34px] px-1.5 text-[11px] font-bold transition-colors cursor-pointer shrink-0 ${
           isRainOn ? 'bg-sky-500 border-sky-500 text-white' : subtleBtn
         }`}
       >
-        <CloudRain className="h-4 w-4 shrink-0" />
+        <CloudRain className="h-3.5 w-3.5 shrink-0" />
         {!compactIconsOnly && <span className="truncate">Mưa</span>}
       </button>
       <button
@@ -1130,11 +1130,11 @@ export const GameStage: React.FC<GameStageProps> = ({
         onClick={onTogglePad}
         aria-label="Bật/tắt chuông thiền Spa"
         title="Chuông thiền Spa"
-        className={`inline-flex items-center justify-center gap-1 rounded-xl border min-h-[40px] min-w-[40px] px-2 text-[11px] font-bold transition-colors cursor-pointer shrink-0 ${
+        className={`inline-flex items-center justify-center gap-1 rounded-xl border min-h-[38px] min-w-[34px] px-1.5 text-[11px] font-bold transition-colors cursor-pointer shrink-0 ${
           isPadOn ? 'bg-emerald-500 border-emerald-500 text-white' : subtleBtn
         }`}
       >
-        <Music className="h-4 w-4 shrink-0" />
+        <Music className="h-3.5 w-3.5 shrink-0" />
         {!compactIconsOnly && <span className="truncate">Thiền</span>}
       </button>
       <button
@@ -1142,9 +1142,9 @@ export const GameStage: React.FC<GameStageProps> = ({
         onClick={() => onNavigate('chars')}
         aria-label="Đổi nhân vật"
         title="Đổi nhân vật"
-        className={`inline-flex items-center justify-center gap-1 rounded-xl border min-h-[40px] min-w-[40px] px-2 text-[11px] font-bold transition-colors cursor-pointer shrink-0 ${subtleBtn}`}
+        className={`inline-flex items-center justify-center gap-1 rounded-xl border min-h-[38px] min-w-[34px] px-1.5 text-[11px] font-bold transition-colors cursor-pointer shrink-0 ${subtleBtn}`}
       >
-        <Users className="h-4 w-4 shrink-0" />
+        <Users className="h-3.5 w-3.5 shrink-0" />
         {!compactIconsOnly && <span className="truncate">NV</span>}
       </button>
     </>
@@ -1162,8 +1162,10 @@ export const GameStage: React.FC<GameStageProps> = ({
           type="button"
           onClick={() => handleSelectStep(step.id)}
           aria-disabled={!unlocked}
-          className={`inline-flex items-center gap-1.5 rounded-xl border px-2 text-[11px] font-bold transition-all shrink-0 ${
-            vertical ? 'w-full min-h-[40px] justify-between' : 'min-h-[40px] whitespace-nowrap'
+          className={`inline-flex items-center gap-1 rounded-xl border font-bold transition-all min-w-0 ${
+            vertical
+              ? 'w-full min-h-[40px] justify-between px-2 text-[11px] shrink-0'
+              : 'w-full min-h-[38px] justify-center px-1 text-[10px]'
           } ${
             !unlocked
               ? isDarkTheme
@@ -1178,9 +1180,9 @@ export const GameStage: React.FC<GameStageProps> = ({
                   : `${subtleBtn} cursor-pointer`
           }`}
         >
-          <span className="inline-flex items-center gap-1 min-w-0 truncate">
+          <span className="inline-flex items-center gap-0.5 min-w-0 truncate">
             {done ? (
-              <Check className="h-3.5 w-3.5 shrink-0" />
+              <Check className="h-3 w-3 shrink-0" />
             ) : !unlocked ? (
               <Lock className="h-3 w-3 shrink-0" />
             ) : (
@@ -1354,14 +1356,14 @@ export const GameStage: React.FC<GameStageProps> = ({
         >
           {/* Dock Header: Tab Switch + Portrait Secondary Env Icons + Collapse Handle */}
           <div className="flex items-center justify-between gap-1 shrink-0 min-w-0">
-            <div className="flex items-center gap-1 min-w-0 overflow-x-auto no-scrollbar">
+            <div className="flex flex-wrap items-center gap-1 min-w-0">
               <button
                 type="button"
                 onClick={() => {
                   setDockCollapsed(false);
                   setDockTab('tools');
                 }}
-                className={`inline-flex items-center justify-center gap-1 rounded-xl px-2 min-h-[40px] text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center justify-center gap-1 rounded-xl px-2 min-h-[38px] text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                   dockTab === 'tools' && !dockCollapsed ? 'bg-violet-600 text-white' : subtleBtn
                 }`}
               >
@@ -1374,14 +1376,14 @@ export const GameStage: React.FC<GameStageProps> = ({
                   setDockCollapsed(false);
                   setDockTab('scene');
                 }}
-                className={`inline-flex items-center justify-center gap-1 rounded-xl px-2 min-h-[40px] text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center justify-center gap-1 rounded-xl px-2 min-h-[38px] text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                   dockTab === 'scene' && !dockCollapsed ? 'bg-violet-600 text-white' : subtleBtn
                 }`}
               >
                 <Camera className="h-3.5 w-3.5 shrink-0" />
                 <span>Góc</span>
               </button>
-              <div className="portrait-play-only items-center gap-1 shrink-0">
+              <div className="portrait-play-only flex-wrap items-center gap-1 shrink-0">
                 {renderEnvButtons(true)}
               </div>
             </div>
@@ -1390,7 +1392,7 @@ export const GameStage: React.FC<GameStageProps> = ({
               onClick={() => setDockCollapsed((c) => !c)}
               aria-label={dockCollapsed ? 'Mở bảng dụng cụ' : 'Thu gọn bảng dụng cụ'}
               title={dockCollapsed ? 'Mở bảng' : 'Thu gọn'}
-              className={`inline-flex items-center justify-center rounded-xl border min-h-[40px] min-w-[40px] px-2 text-[11px] font-bold cursor-pointer shrink-0 ${subtleBtn}`}
+              className={`inline-flex items-center justify-center rounded-xl border min-h-[38px] min-w-[36px] px-1.5 text-[11px] font-bold cursor-pointer shrink-0 ${subtleBtn}`}
             >
               {dockCollapsed ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
             </button>
@@ -1398,15 +1400,15 @@ export const GameStage: React.FC<GameStageProps> = ({
 
           {!dockCollapsed && (
             <>
-              {/* Portrait-only compact single-row 4-step strip */}
-              <div className="portrait-play-only items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 shrink-0">
+              {/* Portrait-only compact 4-column step grid (zero horizontal swipe) */}
+              <div className="portrait-play-grid grid-cols-4 gap-1 shrink-0 min-w-0">
                 {renderStepButtons(false)}
               </div>
 
               {dockTab === 'tools' ? (
                 <div className="flex flex-col gap-1.5 min-w-0">
-                  {/* Single-row horizontal scroll on portrait; crisp 2-col grid on landscape */}
-                  <div className="flex overflow-x-auto no-scrollbar gap-1.5 pb-0.5 portrait-play-only">
+                  {/* Compact 3-col x 2-row grid on portrait (no horizontal swipe); 2-col grid on landscape */}
+                  <div className="portrait-play-grid grid-cols-3 gap-1 min-w-0">
                     {TOOLS.map((tool) => {
                       const active = activeTool === tool.id;
                       const recommended = currentStepCfg.recommendedTools.includes(tool.id);
@@ -1420,7 +1422,7 @@ export const GameStage: React.FC<GameStageProps> = ({
                             setActiveTool(tool.id);
                           }}
                           title={isFav ? `Sở thích của ${character.name}` : tool.label}
-                          className={`flex flex-col items-center justify-center rounded-xl border-2 min-w-[60px] min-h-[48px] px-2 py-1 text-[10px] font-bold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+                          className={`flex flex-col items-center justify-center rounded-xl border-2 min-w-0 min-h-[44px] px-1 py-1 text-[10px] font-bold leading-tight text-center transition-all cursor-pointer ${
                             active
                               ? 'bg-pink-50 border-pink-400 text-pink-900 shadow-sm'
                               : recommended
@@ -1432,11 +1434,11 @@ export const GameStage: React.FC<GameStageProps> = ({
                                   : 'bg-purple-50 border-transparent text-violet-900'
                           }`}
                         >
-                          <span className="text-lg leading-none">
+                          <span className="text-base leading-none">
                             {tool.icon}
                             {isFav ? <span className="text-[9px] text-rose-500 ml-0.5">♥</span> : null}
                           </span>
-                          <span className="mt-0.5 leading-tight">{tool.label}</span>
+                          <span className="mt-0.5 truncate max-w-full">{tool.label}</span>
                         </button>
                       );
                     })}

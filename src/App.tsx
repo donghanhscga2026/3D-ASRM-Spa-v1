@@ -312,7 +312,9 @@ export default function App() {
           scopedLocal.displayName && scopedLocal.displayName !== 'Khách Spa'
             ? scopedLocal.displayName.trim().slice(0, 32)
             : '';
-        const seedName = localPreferredName || nextUser.displayName || 'Bạn Nhỏ Spa';
+        const seedName = localPreferredName
+          ? filterSafeDisplayName(localPreferredName, 'Bạn Nhỏ Spa').name
+          : 'Bạn Nhỏ Spa';
 
         if (!shouldSkipSeed) {
           const seedState: GameState = { ...scopedLocal, displayName: seedName };
@@ -325,25 +327,23 @@ export default function App() {
           const authName = authoritative.displayName?.trim() || '';
           const isDefaultAuthName =
             !authName || authName === 'Khách Spa' || authName === 'Người chơi Spa';
-          const betterName =
-            (nextUser.isAnonymous ? localPreferredName : '') ||
-            nextUser.displayName ||
-            localPreferredName;
-          if (isDefaultAuthName && betterName) {
+          const betterName = localPreferredName
+            ? filterSafeDisplayName(localPreferredName, 'Bạn Nhỏ Spa').name
+            : 'Bạn Nhỏ Spa';
+          if (isDefaultAuthName) {
             void updateCloudPreferences(nextUser.uid, { displayName: betterName });
           }
 
           // Only signed-in (non-anonymous) accounts publish to the public honor board.
-          // Never expose Google photoURL publicly — always pass safe empty avatar string!
+          // Never expose Google displayName, email, or photoURL publicly!
           if (!isOfficialFirebaseUser(nextUser)) {
             void deleteGuestLeaderboardEntry(nextUser.uid);
           } else {
-            void syncLeaderboardEntry(
-              nextUser.uid,
-              authoritative,
-              (!isDefaultAuthName ? authName : betterName) || 'Bạn Nhỏ Spa',
-              ''
-            );
+            const publicNick = filterSafeDisplayName(
+              !isDefaultAuthName ? authName : betterName,
+              'Bạn Nhỏ Spa'
+            ).name;
+            void syncLeaderboardEntry(nextUser.uid, authoritative, publicNick, '');
           }
         }
 
@@ -511,12 +511,11 @@ export default function App() {
   const syncSignedInLeaderboard = useCallback(
     async (targetUser: User | null, save: GameState, nameOverride?: string) => {
       if (!targetUser || targetUser.isAnonymous) return;
-      await syncLeaderboardEntry(
-        targetUser.uid,
-        save,
-        nameOverride || save.displayName || targetUser.displayName || 'Bạn Nhỏ Spa',
-        ''
-      );
+      const publicNick = filterSafeDisplayName(
+        nameOverride || save.displayName || 'Bạn Nhỏ Spa',
+        'Bạn Nhỏ Spa'
+      ).name;
+      await syncLeaderboardEntry(targetUser.uid, save, publicNick, '');
     },
     []
   );
@@ -551,7 +550,7 @@ export default function App() {
       }
 
       const safeName = filterSafeDisplayName(
-        preferredName || targetUser.displayName || guestSnapshot.displayName || 'Bạn Nhỏ Spa',
+        preferredName || guestSnapshot.displayName || 'Bạn Nhỏ Spa',
         'Bạn Nhỏ Spa'
       ).name;
       const seeded = await ensureCloudSaveExists(targetUser.uid, {
@@ -605,10 +604,12 @@ export default function App() {
           stateRef.current = latest;
           setState(latest);
           const safeName = filterSafeDisplayName(
-            latest.displayName || linked.user.displayName || 'Bạn Nhỏ Spa',
+            latest.displayName && latest.displayName !== 'Khách Spa'
+              ? latest.displayName
+              : 'Bạn Nhỏ Spa',
             'Bạn Nhỏ Spa'
           ).name;
-          if (latest.displayName === 'Khách Spa' && linked.user.displayName) {
+          if (latest.displayName === 'Khách Spa' || latest.displayName === 'Người chơi Spa') {
             void updateCloudPreferences(linked.user.uid, { displayName: safeName });
           }
           await syncSignedInLeaderboard(linked.user, { ...latest, displayName: safeName }, safeName);
@@ -928,7 +929,7 @@ export default function App() {
           await syncLeaderboardEntry(
             user.uid,
             latest,
-            latest.displayName || user.displayName || 'Bạn Nhỏ Spa',
+            filterSafeDisplayName(latest.displayName || '', 'Bạn Nhỏ Spa').name,
             ''
           );
         }
@@ -1528,7 +1529,7 @@ export default function App() {
               void syncLeaderboardEntry(
                 activeUser.uid,
                 result.state,
-                result.state.displayName || activeUser.displayName || 'Bạn Nhỏ Spa',
+                filterSafeDisplayName(result.state.displayName || '', 'Bạn Nhỏ Spa').name,
                 ''
               );
             }
@@ -1714,7 +1715,7 @@ export default function App() {
           void syncLeaderboardEntry(
             activeUser.uid,
             result.state,
-            result.state.displayName || activeUser.displayName || 'Bạn Nhỏ Spa',
+            filterSafeDisplayName(result.state.displayName || '', 'Bạn Nhỏ Spa').name,
             ''
           );
         }
@@ -1777,7 +1778,7 @@ export default function App() {
   const playerStatsKey = `${user?.uid || 'guest'}_${state.level}_${state.totalTingles}_${state.wins}_${state.weeklyScore}`;
 
   const displayNameForUI = user
-    ? state.displayName || user.displayName || user.email || 'Bạn Nhỏ Spa'
+    ? filterSafeDisplayName(state.displayName || '', 'Bạn Nhỏ Spa').name
     : null;
 
   return (

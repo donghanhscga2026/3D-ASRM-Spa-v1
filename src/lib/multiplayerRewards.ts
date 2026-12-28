@@ -1,6 +1,6 @@
 import { FinalMatchResults, FinalResultMember, RoomDoc, RoomMember } from '../types/game';
 import { normalizeCharacterStyle, normalizeViewAngle } from './characterStyles';
-import { sanitizePublicAvatarUrl } from '../data/education';
+import { filterSafeDisplayName, sanitizePublicAvatarUrl } from '../data/education';
 
 export const RANKING_RULE_TEXT =
   'Xếp hạng theo Điểm — % hoàn thành chỉ dùng khi bằng điểm';
@@ -176,7 +176,7 @@ export function buildFinalResultsSnapshot(
     const finishedAtMs = isDnf ? 0 : syncedForMatch ? sanitizeTimestamp(m.finishedAtMs) : 0;
     return {
       memberId: m.memberId,
-      displayName: (m.displayName || 'Người chơi').slice(0, 28),
+      displayName: filterSafeDisplayName(m.displayName, 'Bạn Nhỏ Spa').name.slice(0, 28),
       avatarUrl: sanitizePublicAvatarUrl(m.avatarUrl),
       charId: m.charId || 'mai',
       charStyle: normalizeCharacterStyle(m.charStyle),

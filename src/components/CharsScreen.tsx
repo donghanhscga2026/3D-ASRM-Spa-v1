@@ -47,9 +47,9 @@ interface CharsScreenProps {
 }
 
 const DIFFICULTY_BADGE: Record<CharacterData['challengeDifficulty'], { label: string; cls: string }> = {
-  'Dễ': { label: 'Thử thách Dễ (×1.0)', cls: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
-  'Vừa': { label: 'Thử thách Vừa (×1.1)', cls: 'bg-sky-50 text-sky-800 border-sky-200' },
-  'Nâng cao': { label: 'Thử thách Nâng cao (×1.2)', cls: 'bg-violet-50 text-violet-800 border-violet-200' },
+  'Dễ': { label: 'Chơi đơn: Dễ (×1.0)', cls: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
+  'Vừa': { label: 'Chơi đơn: Vừa (×1.1)', cls: 'bg-sky-50 text-sky-800 border-sky-200' },
+  'Nâng cao': { label: 'Chơi đơn: Nâng cao (×1.2)', cls: 'bg-violet-50 text-violet-800 border-violet-200' },
 };
 
 export const CharsScreen: React.FC<CharsScreenProps> = ({
@@ -376,7 +376,7 @@ export const CharsScreen: React.FC<CharsScreenProps> = ({
                     </span>
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Tính cách: {inspectedChar.personality} · Sở thích: {inspectedChar.interests}
+                    {inspectedChar.ageBand} · Tính cách: {inspectedChar.personality} · Sở thích: {inspectedChar.interests}
                   </p>
                 </div>
                 <span className={`rounded-full border px-3 py-1 text-[11px] font-bold ${diffMeta.cls}`}>
@@ -430,6 +430,19 @@ export const CharsScreen: React.FC<CharsScreenProps> = ({
                     </div>
                   )}
                 </div>
+              </div>
+
+              {/* Per-character safety checklist consistent across all 3 styles */}
+              <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/70 px-3.5 py-2.5 text-[11px]">
+                <div className="flex items-center gap-1.5 font-bold text-emerald-900 mb-1">
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                  Hồ sơ an toàn của {inspectedChar.name} ({inspectedChar.ageBand} — áp dụng chung cả 3 phong cách)
+                </div>
+                <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-0.5 text-emerald-900/90 list-disc pl-4">
+                  {inspectedChar.safetyChecklist.map((line, i) => (
+                    <li key={i}>{line}</li>
+                  ))}
+                </ul>
               </div>
 
               {!inspectedUnlocked && (
