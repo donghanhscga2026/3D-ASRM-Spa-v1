@@ -13,18 +13,25 @@ import {
   where,
 } from 'firebase/firestore';
 import {
+  CharacterStyle,
+  CharacterViewAngle,
   CoinTransaction,
   GameState,
   LeaderboardEntry,
   MarketListing,
 } from '../types/game';
-import { SHOP_ITEM_MAP } from '../data/gameData';
+import { CHARACTERS, SHOP_ITEM_MAP } from '../data/gameData';
 import {
   filterSafeDisplayName,
   getMarketPriceBounds,
   isTradableCosmeticItem,
   sanitizePublicAvatarUrl,
 } from '../data/education';
+import {
+  normalizeCharacterStyle,
+  normalizeViewAngle,
+  resolveCharacterPortraitUrl,
+} from './characterStyles';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { getCurrentWeekKey } from './storage';
 
@@ -41,6 +48,9 @@ export const SAMPLE_LEADERBOARD: LeaderboardEntry[] = [
     userId: 'sample_1',
     displayName: 'Ngọc Lan (MẪU)',
     avatarUrl: '/src/assets/images/anime_magic_portrait_1798389485462.webp',
+    charId: 'linh',
+    charStyle: 'anime2d',
+    viewAngle: 'front',
     level: 12,
     totalTingles: 18450,
     wins: 14,
@@ -53,6 +63,9 @@ export const SAMPLE_LEADERBOARD: LeaderboardEntry[] = [
     userId: 'sample_2',
     displayName: 'Minh Thư (MẪU)',
     avatarUrl: '/src/assets/images/pixar_mai_portrait_1798388492186.webp',
+    charId: 'mai',
+    charStyle: 'pixar3d',
+    viewAngle: 'left',
     level: 9,
     totalTingles: 12300,
     wins: 8,
@@ -65,6 +78,9 @@ export const SAMPLE_LEADERBOARD: LeaderboardEntry[] = [
     userId: 'sample_3',
     displayName: 'Bảo Vy (MẪU)',
     avatarUrl: '/src/assets/images/anime_elf_portrait_1798389485199.webp',
+    charId: 'vy',
+    charStyle: 'anime2d',
+    viewAngle: 'right',
     level: 7,
     totalTingles: 8920,
     wins: 5,
@@ -187,17 +203,24 @@ function isGuestOrTestRow(
   if (data.accountType !== 'official' && isGenericGuestName(normName)) {
     return true;
   }
-  // Hide abandoned zero-activity legacy rows (no official marker and 0 score/wins/matches)
-  if (data.accountType !== 'official') {
-    const t = typeof data.totalTingles === 'number' ? data.totalTingles : 0;
-    const w = typeof data.wins === 'number' ? data.wins : 0;
-    const mp = typeof data.matchesPlayed === 'number' ? data.matchesPlayed : 0;
-    const ws = typeof data.weeklyScore === 'number' ? data.weeklyScore : 0;
-    if (t <= 0 && w <= 0 && mp <= 0 && ws <= 0) {
-      return true;
-    }
+  // Hide ALL zero-activity rows (0 points, 0 wins, 0 matches, 0 weekly) even if marked official,
+  // so empty/legacy Google profiles never clutter the public honor board.
+  const t = typeof data.totalTingles === 'number' && Number.isFinite(data.totalTingles) ? data.totalTingles : 0;
+  const w = typeof data.wins === 'number' && Number.isFinite(data.wins) ? data.wins : 0;
+  const mp = typeof data.matchesPlayed === 'number' && Number.isFinite(data.matchesPlayed) ? data.matchesPlayed : 0;
+  const ws = typeof data.weeklyScore === 'number' && Number.isFinite(data.weeklyScore) ? data.weeklyScore : 0;
+  if (t <= 0 && w <= 0 && mp <= 0 && ws <= 0) {
+    return true;
   }
   return false;
+}
+
+export function shouldHideLeaderboardRow(
+  docId: string,
+  data: Record<string, unknown>,
+  excludeAnonymousUid?: string | null
+): boolean {
+  return isGuestOrTestRow(docId, data, excludeAnonymousUid);
 }
 
 function pickPreferredEntry(a: LeaderboardEntry, b: LeaderboardEntry): LeaderboardEntry {
@@ -207,6 +230,7 @@ function pickPreferredEntry(a: LeaderboardEntry, b: LeaderboardEntry): Leaderboa
   const bUpdated = b.updatedAtMs ?? 0;
   if (aUpdated !== bUpdated) return aUpdated > bUpdated ? a : b;
   if (a.totalTingles !== b.totalTingles) return a.totalTingles > b.totalTingles ? a : b;
+  if (Boolean(a.charId) !== Boolean(b.charId)) return a.charId ? a : b;
   if (Boolean(a.avatarUrl) !== Boolean(b.avatarUrl)) return a.avatarUrl ? a : b;
   if (a.wins !== b.wins) return a.wins > b.wins ? a : b;
   if (a.level !== b.level) return a.level > b.level ? a : b;
@@ -214,18 +238,28 @@ function pickPreferredEntry(a: LeaderboardEntry, b: LeaderboardEntry): Leaderboa
 }
 
 function mergeTwoEntries(primary: LeaderboardEntry, secondary: LeaderboardEntry): LeaderboardEntry {
+  const safeAvatar = sanitizePublicAvatarUrl(primary.avatarUrl) || sanitizePublicAvatarUrl(secondary.avatarUrl);
+  const charId = primary.charId || secondary.charId;
+  const charStyle = primary.charId ? primary.charStyle : secondary.charStyle || primary.charStyle;
+  const viewAngle = primary.charId ? primary.viewAngle : secondary.viewAngle || primary.viewAngle;
   // When the winning row is an active official account with real score, keep its canonical stats
   // so legacy/guest duplicates never inflate an official account's score or wins.
   if (primary.accountType === 'official' && primary.totalTingles > 0) {
     return {
       ...primary,
-      avatarUrl: primary.avatarUrl || secondary.avatarUrl,
+      avatarUrl: safeAvatar,
+      charId,
+      charStyle,
+      viewAngle,
       updatedAtMs: Math.max(primary.updatedAtMs ?? 0, secondary.updatedAtMs ?? 0),
     };
   }
   return {
     ...primary,
-    avatarUrl: primary.avatarUrl || secondary.avatarUrl,
+    avatarUrl: safeAvatar,
+    charId,
+    charStyle,
+    viewAngle,
     level: Math.max(primary.level, secondary.level),
     totalTingles: Math.max(primary.totalTingles, secondary.totalTingles),
     wins: Math.max(primary.wins, secondary.wins),
@@ -260,13 +294,22 @@ export async function syncLeaderboardEntry(
   ).name;
   const safeWeeklyScore =
     state.weeklyKey === currentWeek ? Math.max(0, Math.round(state.weeklyScore)) : 0;
+  const chosenChar = CHARACTERS.find((c) => c.id === state.selectedChar) || CHARACTERS[0];
+  const chosenStyle = normalizeCharacterStyle(state.characterStyle);
+  const chosenAngle = normalizeViewAngle(state.viewAngle);
+  const safeAvatarUrl =
+    sanitizePublicAvatarUrl(avatarUrl) ||
+    sanitizePublicAvatarUrl(resolveCharacterPortraitUrl(chosenChar, chosenStyle));
   try {
     await setDoc(
       doc(db, LEADERBOARD_COL, uid),
       {
         userId: uid,
         displayName: safeName.trim().slice(0, 32),
-        avatarUrl: sanitizePublicAvatarUrl(avatarUrl),
+        avatarUrl: safeAvatarUrl,
+        charId: chosenChar.id,
+        charStyle: chosenStyle,
+        viewAngle: chosenAngle,
         level: Math.max(1, Math.min(999, Math.round(state.level))),
         totalTingles: Math.max(0, Math.round(state.totalTingles)),
         wins: Math.max(0, Math.round(state.wins)),
@@ -310,13 +353,18 @@ export async function fetchLeaderboardWithMeta(
       }
       const accountType: LeaderboardEntry['accountType'] =
         data.accountType === 'official' ? 'official' : 'legacy';
+      const rawCharId = typeof data.charId === 'string' && data.charId.trim() ? data.charId.trim() : undefined;
       const entry: LeaderboardEntry = {
         userId: d.id,
         displayName: filterSafeDisplayName(
           typeof data.displayName === 'string' ? data.displayName : '',
           'Bạn Nhỏ Spa'
         ).name,
-        avatarUrl: typeof data.avatarUrl === 'string' ? data.avatarUrl : '',
+        // NEVER let legacy Google photoURLs pass through to public leaderboard!
+        avatarUrl: sanitizePublicAvatarUrl(typeof data.avatarUrl === 'string' ? data.avatarUrl : ''),
+        charId: rawCharId,
+        charStyle: data.charStyle ? normalizeCharacterStyle(data.charStyle) : undefined,
+        viewAngle: data.viewAngle ? normalizeViewAngle(data.viewAngle) : undefined,
         level: typeof data.level === 'number' && Number.isFinite(data.level) ? Math.max(1, data.level) : 1,
         totalTingles: typeof data.totalTingles === 'number' && Number.isFinite(data.totalTingles) ? Math.max(0, data.totalTingles) : 0,
         wins: typeof data.wins === 'number' && Number.isFinite(data.wins) ? Math.max(0, data.wins) : 0,
@@ -457,6 +505,12 @@ function mapListingDoc(id: string, data: Record<string, unknown>): MarketListing
       typeof data.sellerName === 'string' ? data.sellerName : '',
       'Bạn Nhỏ Spa'
     ).name,
+    sellerCharId:
+      typeof data.sellerCharId === 'string' && data.sellerCharId.trim()
+        ? data.sellerCharId.trim()
+        : undefined,
+    sellerCharStyle: data.sellerCharStyle ? normalizeCharacterStyle(data.sellerCharStyle) : undefined,
+    sellerViewAngle: data.sellerViewAngle ? normalizeViewAngle(data.sellerViewAngle) : undefined,
     itemId: String(data.itemId || ''),
     price: typeof data.price === 'number' ? data.price : 0,
     status:
@@ -474,7 +528,12 @@ export async function createMarketListing(
   uid: string,
   sellerName: string,
   itemId: string,
-  price: number
+  price: number,
+  sellerLook?: {
+    charId?: string;
+    charStyle?: CharacterStyle;
+    viewAngle?: CharacterViewAngle;
+  }
 ): Promise<{
   nextOwned: string[];
   nextEquipped: GameState['equipped'];
@@ -529,6 +588,9 @@ export async function createMarketListing(
       txn.set(listingRef, {
         sellerId: uid,
         sellerName: safeSellerName.slice(0, 28),
+        sellerCharId: sellerLook?.charId || 'mai',
+        sellerCharStyle: normalizeCharacterStyle(sellerLook?.charStyle),
+        sellerViewAngle: normalizeViewAngle(sellerLook?.viewAngle),
         itemId,
         price: rawPrice,
         status: 'active',

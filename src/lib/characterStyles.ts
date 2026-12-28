@@ -178,3 +178,31 @@ export function pickRandomCharacterLook(
     angles[Math.floor(Math.random() * angles.length)];
   return { charId, charStyle, viewAngle };
 }
+
+/**
+ * Deterministic safe fictional character fallback for legacy leaderboard/market rows
+ * that do not yet carry a persisted charId. Never exposes Google photos or letter badges.
+ */
+export function pickDeterministicCharId(seed: string, validIds: string[]): string {
+  const pool = validIds.length > 0 ? validIds : ['mai'];
+  const src = String(seed || 'mai');
+  let hash = 0;
+  for (let i = 0; i < src.length; i++) {
+    hash = (hash * 31 + src.charCodeAt(i)) >>> 0;
+  }
+  return pool[hash % pool.length];
+}
+
+/**
+ * Resolves the bundled safe illustration portrait URL for a character and style.
+ */
+export function resolveCharacterPortraitUrl(
+  ch: { portraitUrl: string; animePortraitUrl: string; pixarPortraitUrl: string },
+  style: unknown
+): string {
+  const safeStyle = normalizeCharacterStyle(style);
+  if (safeStyle === 'anime2d') return ch.animePortraitUrl || ch.portraitUrl;
+  if (safeStyle === 'pixar3d') return ch.pixarPortraitUrl || ch.portraitUrl;
+  return ch.portraitUrl;
+}
+

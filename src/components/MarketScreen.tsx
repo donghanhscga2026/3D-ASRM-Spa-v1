@@ -11,13 +11,18 @@ import {
   ShieldCheck,
   PiggyBank,
 } from 'lucide-react';
-import { SHOP_ITEM_MAP, SHOP_ITEMS } from '../data/gameData';
+import { CHARACTERS, SHOP_ITEM_MAP, SHOP_ITEMS } from '../data/gameData';
 import {
   COIN_DISCLAIMER,
   FINANCE_TIPS,
   getMarketPriceBounds,
   isTradableCosmeticItem,
 } from '../data/education';
+import {
+  normalizeCharacterStyle,
+  normalizeViewAngle,
+  pickDeterministicCharId,
+} from '../lib/characterStyles';
 import {
   buyMarketListing,
   cancelMarketListing,
@@ -28,6 +33,7 @@ import {
 import { sanitizeUserError } from '../lib/authHelpers';
 import { useModalA11y } from '../lib/useModalA11y';
 import { GameState, MarketListing, ScreenId } from '../types/game';
+import { CharacterAvatar } from './CharacterAvatar';
 
 interface MarketScreenProps {
   state: GameState;
@@ -187,7 +193,12 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
         userUid,
         state.displayName || userDisplayName || 'Bạn Nhỏ Spa',
         sellItemId,
-        numericPrice
+        numericPrice,
+        {
+          charId: state.selectedChar,
+          charStyle: normalizeCharacterStyle(state.characterStyle),
+          viewAngle: normalizeViewAngle(state.viewAngle),
+        }
       );
       onSyncFromMarket(
         {
@@ -390,8 +401,28 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
                         <div className="text-sm font-extrabold text-violet-950 truncate">
                           {it?.name || listing.itemId}
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate">
-                          Người bán: <strong>{listing.sellerName}</strong>
+                        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500 min-w-0">
+                          {(() => {
+                            const validIds = CHARACTERS.map((c) => c.id);
+                            const sellerCharId =
+                              listing.sellerCharId && validIds.includes(listing.sellerCharId)
+                                ? listing.sellerCharId
+                                : pickDeterministicCharId(listing.sellerId, validIds);
+                            const sellerChar =
+                              CHARACTERS.find((c) => c.id === sellerCharId) || CHARACTERS[0];
+                            return (
+                              <div className="h-5 w-5 rounded-full overflow-hidden border border-white shadow-sm shrink-0">
+                                <CharacterAvatar
+                                  character={sellerChar}
+                                  style={normalizeCharacterStyle(listing.sellerCharStyle)}
+                                  angle={normalizeViewAngle(listing.sellerViewAngle)}
+                                />
+                              </div>
+                            );
+                          })()}
+                          <span className="truncate">
+                            Người bán: <strong>{listing.sellerName}</strong>
+                          </span>
                         </div>
                         {shopPrice > 0 && (
                           <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px] font-bold">
@@ -546,8 +577,28 @@ export const MarketScreen: React.FC<MarketScreenProps> = ({
                 <h3 className="text-lg font-extrabold text-violet-950">
                   Xác nhận mua trên Chợ: {buyItemDef?.name || pendingBuyListing.itemId}
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Người bán: <strong>{pendingBuyListing.sellerName}</strong>
+                <p className="text-xs text-slate-500 mt-1 flex items-center justify-center gap-1.5">
+                  {(() => {
+                    const validIds = CHARACTERS.map((c) => c.id);
+                    const sellerCharId =
+                      pendingBuyListing.sellerCharId && validIds.includes(pendingBuyListing.sellerCharId)
+                        ? pendingBuyListing.sellerCharId
+                        : pickDeterministicCharId(pendingBuyListing.sellerId, validIds);
+                    const sellerChar =
+                      CHARACTERS.find((c) => c.id === sellerCharId) || CHARACTERS[0];
+                    return (
+                      <span className="inline-block h-5 w-5 rounded-full overflow-hidden border border-white shadow-sm shrink-0">
+                        <CharacterAvatar
+                          character={sellerChar}
+                          style={normalizeCharacterStyle(pendingBuyListing.sellerCharStyle)}
+                          angle={normalizeViewAngle(pendingBuyListing.sellerViewAngle)}
+                        />
+                      </span>
+                    );
+                  })()}
+                  <span>
+                    Người bán: <strong>{pendingBuyListing.sellerName}</strong>
+                  </span>
                 </p>
               </div>
 

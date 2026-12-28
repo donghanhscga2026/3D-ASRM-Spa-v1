@@ -202,6 +202,39 @@ export async function joinRoom(
           'Trận đấu đã bắt đầu — bạn không thể vào giữa chừng. Hãy đợi ván sau hoặc tạo phòng mới nhé!'
         );
       }
+      // If a tab-close or transient race deleted the participant's member doc during the match,
+      // recreate it safely so live panel, challenge counter, and final flush keep working!
+      if (!memberSnap.exists() && isParticipant) {
+        const now = Date.now();
+        const matchKey = room.startedAtMs > 0 ? makeMatchKey(room.roomCode, room.startedAtMs) : '';
+        txn.set(memberRef, {
+          memberId: uid,
+          displayName: filterSafeDisplayName(displayName, 'Bạn Nhỏ Spa').name.slice(0, 28),
+          avatarUrl: sanitizePublicAvatarUrl(avatarUrl),
+          charId,
+          charStyle: normalizeCharacterStyle(charStyle),
+          viewAngle: normalizeViewAngle(viewAngle),
+          isBot: false,
+          ready: true,
+          buildVersion: BUILD_VERSION,
+          matchKey,
+          progress: 0,
+          score: 0,
+          combo: 1,
+          spotsCleared: 0,
+          challengeCount: 0,
+          challengeDone: false,
+          flushedForMatchKey: '',
+          flushedAtMs: 0,
+          mood: 'idle',
+          activeTool: 'foam',
+          slowedUntilMs: 0,
+          lastHeartbeatMs: now,
+          finishedAtMs: 0,
+          rank: 0,
+          rematchVote: 'none',
+        });
+      }
       return room;
     }
 
@@ -554,7 +587,13 @@ export async function startMatch(
 export async function ensureOwnMemberForMatch(
   roomCode: string,
   uid: string,
-  matchKey: string
+  matchKey: string,
+  identityHint?: {
+    displayName?: string;
+    charId?: string;
+    charStyle?: CharacterStyle;
+    viewAngle?: CharacterViewAngle;
+  }
 ): Promise<{ restored: boolean; member: RoomMember | null }> {
   const memberRef = doc(db, ROOMS_COL, roomCode, 'members', uid);
   try {
@@ -568,16 +607,24 @@ export async function ensureOwnMemberForMatch(
   } catch {
     // Fall through to reset write
   }
-  await resetOwnMemberForMatch(roomCode, uid, matchKey);
+  await resetOwnMemberForMatch(roomCode, uid, matchKey, identityHint);
   return { restored: false, member: null };
 }
 
 export async function resetOwnMemberForMatch(
   roomCode: string,
   uid: string,
-  matchKey = ''
+  matchKey = '',
+  identityHint?: {
+    displayName?: string;
+    charId?: string;
+    charStyle?: CharacterStyle;
+    viewAngle?: CharacterViewAngle;
+  }
 ): Promise<void> {
-  await updateDoc(doc(db, ROOMS_COL, roomCode, 'members', uid), {
+  const memberRef = doc(db, ROOMS_COL, roomCode, 'members', uid);
+  const now = Date.now();
+  const basePayload: Record<string, unknown> = {
     matchKey,
     progress: 0,
     score: 0,
@@ -592,8 +639,30 @@ export async function resetOwnMemberForMatch(
     finishedAtMs: 0,
     rank: 0,
     rematchVote: 'none',
-    lastHeartbeatMs: Date.now(),
-  });
+    lastHeartbeatMs: now,
+  };
+  try {
+    await updateDoc(memberRef, basePayload);
+  } catch {
+    // Recreate cleanly if member doc was deleted by an old tab or network race
+    await setDoc(
+      memberRef,
+      {
+        memberId: uid,
+        displayName: filterSafeDisplayName(identityHint?.displayName || '', 'Bạn Nhỏ Spa').name.slice(0, 28),
+        avatarUrl: '',
+        charId: identityHint?.charId || 'mai',
+        charStyle: normalizeCharacterStyle(identityHint?.charStyle),
+        viewAngle: normalizeViewAngle(identityHint?.viewAngle),
+        isBot: false,
+        ready: true,
+        buildVersion: BUILD_VERSION,
+        activeTool: 'foam',
+        ...basePayload,
+      },
+      { merge: true }
+    );
+  }
 }
 
 export async function syncMemberProgress(
@@ -613,41 +682,70 @@ export async function syncMemberProgress(
     activeTool: ToolId;
     finishedAtMs?: number;
     slowedUntilMs?: number;
+    displayName?: string;
+    charId?: string;
+    charStyle?: CharacterStyle;
+    viewAngle?: CharacterViewAngle;
   }
 ): Promise<boolean> {
+  const memberRef = doc(db, ROOMS_COL, roomCode, 'members', memberId);
+  const now = Date.now();
+  const updatePayload: Record<string, unknown> = {
+    progress: sanitizeProgress(payload.progress),
+    score: sanitizeScore(payload.score),
+    combo: sanitizeCombo(payload.combo),
+    spotsCleared: sanitizeSpots(payload.spotsCleared),
+    mood: payload.mood,
+    activeTool: payload.activeTool,
+    lastHeartbeatMs: now,
+  };
+  if (payload.matchKey) {
+    updatePayload.matchKey = payload.matchKey;
+  }
+  if (payload.challengeCount !== undefined) {
+    updatePayload.challengeCount = sanitizeChallengeCount(payload.challengeCount);
+  }
+  if (payload.challengeDone !== undefined) {
+    updatePayload.challengeDone = Boolean(payload.challengeDone);
+  }
+  if (payload.flushedForMatchKey) {
+    updatePayload.flushedForMatchKey = payload.flushedForMatchKey;
+    updatePayload.flushedAtMs = payload.flushedAtMs ? sanitizeTimestamp(payload.flushedAtMs) : now;
+  }
+  if (payload.finishedAtMs && Number.isFinite(payload.finishedAtMs)) {
+    updatePayload.finishedAtMs = sanitizeTimestamp(payload.finishedAtMs);
+  }
+  if (payload.slowedUntilMs !== undefined && Number.isFinite(payload.slowedUntilMs)) {
+    updatePayload.slowedUntilMs = sanitizeTimestamp(payload.slowedUntilMs);
+  }
   try {
-    const now = Date.now();
-    const updatePayload: Record<string, unknown> = {
-      progress: sanitizeProgress(payload.progress),
-      score: sanitizeScore(payload.score),
-      combo: sanitizeCombo(payload.combo),
-      spotsCleared: sanitizeSpots(payload.spotsCleared),
-      mood: payload.mood,
-      activeTool: payload.activeTool,
-      lastHeartbeatMs: now,
-    };
-    if (payload.matchKey) {
-      updatePayload.matchKey = payload.matchKey;
-    }
-    if (payload.challengeCount !== undefined) {
-      updatePayload.challengeCount = sanitizeChallengeCount(payload.challengeCount);
-    }
-    if (payload.challengeDone !== undefined) {
-      updatePayload.challengeDone = Boolean(payload.challengeDone);
-    }
-    if (payload.flushedForMatchKey) {
-      updatePayload.flushedForMatchKey = payload.flushedForMatchKey;
-      updatePayload.flushedAtMs = payload.flushedAtMs ? sanitizeTimestamp(payload.flushedAtMs) : now;
-    }
-    if (payload.finishedAtMs && Number.isFinite(payload.finishedAtMs)) {
-      updatePayload.finishedAtMs = sanitizeTimestamp(payload.finishedAtMs);
-    }
-    if (payload.slowedUntilMs !== undefined && Number.isFinite(payload.slowedUntilMs)) {
-      updatePayload.slowedUntilMs = sanitizeTimestamp(payload.slowedUntilMs);
-    }
-    await updateDoc(doc(db, ROOMS_COL, roomCode, 'members', memberId), updatePayload);
+    await updateDoc(memberRef, updatePayload);
     return true;
-  } catch {
+  } catch (err) {
+    const code = (err as { code?: unknown } | null)?.code;
+    if (code === 'not-found' || /no document to update/i.test(String(err))) {
+      try {
+        await setDoc(
+          memberRef,
+          {
+            memberId,
+            displayName: filterSafeDisplayName(payload.displayName || '', 'Bạn Nhỏ Spa').name.slice(0, 28),
+            avatarUrl: '',
+            charId: payload.charId || 'mai',
+            charStyle: normalizeCharacterStyle(payload.charStyle),
+            viewAngle: normalizeViewAngle(payload.viewAngle),
+            isBot: false,
+            ready: true,
+            buildVersion: BUILD_VERSION,
+            ...updatePayload,
+          },
+          { merge: true }
+        );
+        return true;
+      } catch {
+        return false;
+      }
+    }
     return false;
   }
 }

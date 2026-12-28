@@ -21,7 +21,7 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
   angle = 'front',
   size = 'thumb',
 }) => {
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
   const safeStyle = normalizeCharacterStyle(style);
   const safeAngle = normalizeViewAngle(angle);
 
@@ -32,10 +32,12 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
         ? character.pixarPortraitUrl
         : character.portraitUrl;
 
-  const targetUrl =
+  const thumbUrl =
     size === 'thumb' && fullUrl.startsWith('/src/assets/images/') && !fullUrl.includes('/thumbs/')
       ? fullUrl.replace('/src/assets/images/', '/src/assets/images/thumbs/')
       : fullUrl;
+
+  const activeUrl = failedUrls[thumbUrl] ? fullUrl : thumbUrl;
 
   const targetFilter =
     safeStyle === 'anime2d'
@@ -47,29 +49,28 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
   const imgClass = getAvatarImageClass(safeStyle, safeAngle);
   const altText = `${getStyleLabel(safeStyle)} · ${character.name} (${getAngleLabel(safeAngle)})`;
 
-  if (failedUrl === targetUrl) {
+  if (failedUrls[activeUrl]) {
     return (
       <div
-        className="flex h-full w-full items-center justify-center text-lg font-extrabold text-violet-900 select-none"
+        className="h-full w-full select-none"
         style={{
           background: `linear-gradient(135deg, ${character.towel}, ${character.skin1})`,
         }}
-        aria-label={character.name}
-      >
-        {character.name.charAt(0)}
-      </div>
+        role="img"
+        aria-label={altText}
+      />
     );
   }
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#f7eef2]">
       <img
-        src={targetUrl}
+        src={activeUrl}
         alt={altText}
         loading="lazy"
         decoding="async"
         referrerPolicy="no-referrer"
-        onError={() => setFailedUrl(targetUrl)}
+        onError={() => setFailedUrls((prev) => (prev[activeUrl] ? prev : { ...prev, [activeUrl]: true }))}
         className={imgClass}
         style={targetFilter ? { filter: targetFilter } : undefined}
         draggable={false}

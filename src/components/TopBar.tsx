@@ -7,9 +7,12 @@ import {
   Sparkles,
   User as UserIcon,
 } from 'lucide-react';
+import { CHARACTERS } from '../data/gameData';
 import { GameState, ScreenId } from '../types/game';
 import { COIN_DISCLAIMER } from '../data/education';
+import { normalizeCharacterStyle, normalizeViewAngle } from '../lib/characterStyles';
 import { expNeededFor } from '../lib/storage';
+import { CharacterAvatar } from './CharacterAvatar';
 
 interface TopBarProps {
   state: GameState;
@@ -29,7 +32,6 @@ export const TopBar: React.FC<TopBarProps> = ({
   activeScreen,
   isMuted,
   userDisplayName,
-  userPhotoUrl,
   isCloudBusy,
   isAnonymous = false,
   onNavigate,
@@ -38,6 +40,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 }) => {
   const need = expNeededFor(state.level);
   const pct = Math.min(100, Math.round((state.exp / need) * 100));
+  const selectedChar = CHARACTERS.find((c) => c.id === state.selectedChar) || CHARACTERS[0];
 
   const navItems: { id: ScreenId; label: string }[] = [
     { id: 'chars', label: 'Nhân vật' },
@@ -162,22 +165,13 @@ export const TopBar: React.FC<TopBarProps> = ({
             }`}
           >
             {userDisplayName ? (
-              userPhotoUrl ? (
-                <img
-                  src={userPhotoUrl}
-                  alt={userDisplayName}
-                  referrerPolicy="no-referrer"
-                  className="h-6.5 w-6.5 rounded-full object-cover border border-white"
+              <span className="h-6.5 w-6.5 rounded-full overflow-hidden border border-white shadow-sm shrink-0">
+                <CharacterAvatar
+                  character={selectedChar}
+                  style={normalizeCharacterStyle(state.characterStyle)}
+                  angle={normalizeViewAngle(state.viewAngle)}
                 />
-              ) : (
-                <span
-                  className={`flex h-6.5 w-6.5 items-center justify-center rounded-full text-white text-[11px] ${
-                    isAnonymous ? 'bg-sky-500' : 'bg-emerald-500'
-                  }`}
-                >
-                  {userDisplayName.charAt(0).toUpperCase()}
-                </span>
-              )
+              </span>
             ) : (
               <UserIcon className="h-3.5 w-3.5 text-violet-500" />
             )}

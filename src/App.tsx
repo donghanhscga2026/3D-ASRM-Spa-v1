@@ -470,10 +470,12 @@ export default function App() {
   const handleChangeCharacterStyle = useCallback(
     (style: CharacterStyle) => {
       audioEngine.playChime('click');
-      const nextAchievements = evaluateAchievements({
+      const nextStateSnapshot: GameState = {
         ...stateRef.current,
         characterStyle: style,
-      });
+      };
+      const nextAchievements = evaluateAchievements(nextStateSnapshot);
+      const mergedState: GameState = { ...nextStateSnapshot, achievements: nextAchievements };
       setState((prev) => ({
         ...prev,
         characterStyle: style,
@@ -485,6 +487,14 @@ export default function App() {
           characterStyle: style,
           achievements: nextAchievements,
         });
+        if (isOfficialFirebaseUser(activeUser)) {
+          void syncLeaderboardEntry(
+            activeUser.uid,
+            mergedState,
+            filterSafeDisplayName(mergedState.displayName || '', 'Bạn Nhỏ Spa').name,
+            ''
+          );
+        }
       }
       const labels: Record<CharacterStyle, string> = {
         realistic: 'Đã chuyển sang Minh họa tả thực (hư cấu)!',
@@ -498,6 +508,7 @@ export default function App() {
 
   const handleChangeViewAngle = useCallback((angle: CharacterViewAngle) => {
     audioEngine.playChime('click');
+    const mergedState: GameState = { ...stateRef.current, viewAngle: angle };
     setState((prev) => ({
       ...prev,
       viewAngle: angle,
@@ -505,6 +516,14 @@ export default function App() {
     const activeUser = userRef.current;
     if (activeUser) {
       void updateCloudPreferences(activeUser.uid, { viewAngle: angle });
+      if (isOfficialFirebaseUser(activeUser)) {
+        void syncLeaderboardEntry(
+          activeUser.uid,
+          mergedState,
+          filterSafeDisplayName(mergedState.displayName || '', 'Bạn Nhỏ Spa').name,
+          ''
+        );
+      }
     }
   }, []);
 
@@ -1268,10 +1287,19 @@ export default function App() {
         return;
       }
       audioEngine.playChime('click');
+      const mergedState: GameState = { ...stateRef.current, selectedChar: id };
       setState((prev) => ({ ...prev, selectedChar: id }));
       const activeUser = userRef.current;
       if (activeUser) {
         void updateCloudPreferences(activeUser.uid, { selectedChar: id });
+        if (isOfficialFirebaseUser(activeUser)) {
+          void syncLeaderboardEntry(
+            activeUser.uid,
+            mergedState,
+            filterSafeDisplayName(mergedState.displayName || '', 'Bạn Nhỏ Spa').name,
+            ''
+          );
+        }
       }
     },
     [showToast]
@@ -1802,7 +1830,7 @@ export default function App() {
           activeScreen={screen}
           isMuted={isMuted}
           userDisplayName={displayNameForUI}
-          userPhotoUrl={user?.photoURL || null}
+          userPhotoUrl={null}
           isAnonymous={isGuestSession}
           isCloudBusy={isCloudBusy}
           onNavigate={handleNavigate}

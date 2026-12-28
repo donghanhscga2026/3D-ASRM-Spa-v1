@@ -1,7 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Award, RefreshCw, Sparkles, Heart, Flame, ShieldCheck, Info } from 'lucide-react';
 import { fetchLeaderboardWithMeta, SAMPLE_LEADERBOARD } from '../lib/socialService';
+import { CHARACTERS } from '../data/gameData';
+import {
+  normalizeCharacterStyle,
+  normalizeViewAngle,
+  pickDeterministicCharId,
+} from '../lib/characterStyles';
 import { LeaderboardEntry, ScreenId } from '../types/game';
+import { CharacterAvatar } from './CharacterAvatar';
 import { SignInInviteCard } from './SignInInviteCard';
 
 interface LeaderboardScreenProps {
@@ -265,18 +272,26 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
                       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-amber-100 text-xs font-black text-amber-800 tabular-nums">
                         {idx === 0 ? '🌟' : idx === 1 ? '💖' : idx === 2 ? '🌸' : `#${idx + 1}`}
                       </span>
-                      {entry.avatarUrl ? (
-                        <img
-                          src={entry.avatarUrl}
-                          alt={entry.displayName}
-                          referrerPolicy="no-referrer"
-                          className="h-10 w-10 rounded-full object-cover border border-white shadow-sm shrink-0"
-                        />
-                      ) : (
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-pink-400 to-violet-500 text-sm font-black text-white">
-                          {entry.displayName.charAt(0).toUpperCase()}
-                        </div>
-                      )}
+                      {(() => {
+                        const validIds = CHARACTERS.map((c) => c.id);
+                        const resolvedCharId =
+                          entry.charId && validIds.includes(entry.charId)
+                            ? entry.charId
+                            : pickDeterministicCharId(entry.userId, validIds);
+                        const entryChar =
+                          CHARACTERS.find((c) => c.id === resolvedCharId) || CHARACTERS[0];
+                        const entryStyle = normalizeCharacterStyle(entry.charStyle);
+                        const entryAngle = normalizeViewAngle(entry.viewAngle);
+                        return (
+                          <div className="h-10 w-10 rounded-full overflow-hidden border-2 border-white shadow-sm shrink-0">
+                            <CharacterAvatar
+                              character={entryChar}
+                              style={entryStyle}
+                              angle={entryAngle}
+                            />
+                          </div>
+                        );
+                      })()}
                       <div className="min-w-0">
                         <div className="text-sm font-extrabold text-violet-950 truncate flex items-center gap-1.5">
                           <span>{entry.displayName}</span>
@@ -340,12 +355,24 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
                     <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-amber-200/70 text-[11px] font-black text-amber-900 tabular-nums">
                       #{idx + 1}
                     </span>
-                    <img
-                      src={entry.avatarUrl}
-                      alt={entry.displayName}
-                      referrerPolicy="no-referrer"
-                      className="h-9 w-9 rounded-full object-cover border border-white shrink-0"
-                    />
+                    {(() => {
+                      const validIds = CHARACTERS.map((c) => c.id);
+                      const resolvedCharId =
+                        entry.charId && validIds.includes(entry.charId)
+                          ? entry.charId
+                          : pickDeterministicCharId(entry.userId, validIds);
+                      const entryChar =
+                        CHARACTERS.find((c) => c.id === resolvedCharId) || CHARACTERS[0];
+                      return (
+                        <div className="h-9 w-9 rounded-full overflow-hidden border border-white shrink-0">
+                          <CharacterAvatar
+                            character={entryChar}
+                            style={normalizeCharacterStyle(entry.charStyle)}
+                            angle={normalizeViewAngle(entry.viewAngle)}
+                          />
+                        </div>
+                      );
+                    })()}
                     <div className="min-w-0">
                       <div className="text-xs font-extrabold text-amber-950 truncate">
                         {entry.displayName}

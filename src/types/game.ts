@@ -275,6 +275,9 @@ export interface LeaderboardEntry {
   userId: string;
   displayName: string;
   avatarUrl: string;
+  charId?: string;
+  charStyle?: CharacterStyle;
+  viewAngle?: CharacterViewAngle;
   level: number;
   totalTingles: number;
   wins: number;
@@ -291,6 +294,9 @@ export interface MarketListing {
   id: string;
   sellerId: string;
   sellerName: string;
+  sellerCharId?: string;
+  sellerCharStyle?: CharacterStyle;
+  sellerViewAngle?: CharacterViewAngle;
   itemId: string;
   price: number;
   status: 'active' | 'sold' | 'cancelled';

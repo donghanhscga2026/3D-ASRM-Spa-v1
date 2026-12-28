@@ -355,3 +355,114 @@ export function isCompleteFinalResults(
   return true;
 }
 
+/**
+ * Merges live Firestore member docs with room.participantIds during active/finished matches
+ * so a participant whose doc is temporarily missing/disconnected NEVER vanishes from the panel
+ * or turns their bed into an "empty bed".
+ */
+export function mergeParticipantsForLivePanel(
+  humanMembers: RoomMember[],
+  participantIds: string[] | undefined,
+  isMatchActiveOrFinished: boolean,
+  fallbackNames?: Record<string, { displayName?: string; charId?: string; charStyle?: RoomMember['charStyle']; viewAngle?: RoomMember['viewAngle'] }>
+): Array<RoomMember & { isMissingDoc?: boolean }> {
+  const byId = new Map<string, RoomMember & { isMissingDoc?: boolean }>();
+  for (const m of humanMembers) {
+    if (!m.isBot) {
+      byId.set(m.memberId, { ...m, isMissingDoc: false });
+    }
+  }
+  if (!isMatchActiveOrFinished || !Array.isArray(participantIds) || participantIds.length === 0) {
+    return Array.from(byId.values());
+  }
+  const ordered: Array<RoomMember & { isMissingDoc?: boolean }> = [];
+  const seen = new Set<string>();
+  for (const uid of participantIds) {
+    if (!uid || seen.has(uid)) continue;
+    seen.add(uid);
+    const existing = byId.get(uid);
+    if (existing) {
+      ordered.push(existing);
+    } else {
+      const hint = fallbackNames?.[uid];
+      ordered.push({
+        memberId: uid,
+        displayName: filterSafeDisplayName(hint?.displayName || 'Đang kết nối lại', 'Đang kết nối lại').name.slice(0, 28),
+        avatarUrl: '',
+        charId: hint?.charId || 'mai',
+        charStyle: normalizeCharacterStyle(hint?.charStyle),
+        viewAngle: normalizeViewAngle(hint?.viewAngle),
+        isBot: false,
+        ready: false,
+        matchKey: '',
+        progress: 0,
+        score: 0,
+        combo: 1,
+        spotsCleared: 0,
+        challengeCount: 0,
+        challengeDone: false,
+        flushedForMatchKey: '',
+        flushedAtMs: 0,
+        mood: 'idle',
+        activeTool: 'foam',
+        slowedUntilMs: 0,
+        lastHeartbeatMs: 0,
+        finishedAtMs: 0,
+        rank: 0,
+        rematchVote: 'none',
+        isMissingDoc: true,
+      });
+    }
+  }
+  for (const [uid, m] of byId.entries()) {
+    if (!seen.has(uid)) {
+      ordered.push(m);
+    }
+  }
+  return ordered;
+}
+
+/**
+ * Pure helper to determine restored state on mid-match rejoin (preserves score, progress,
+ * challengeCount, challengeDone, charId, charStyle, viewAngle, and safe displayName).
+ */
+export function extractRejoinMemberState(
+  member: RoomMember | null | undefined,
+  expectedMatchKey: string,
+  maxSpots = 6
+): {
+  restored: boolean;
+  progress: number;
+  score: number;
+  combo: number;
+  spotsCleared: number;
+  challengeCount: number;
+  challengeDone: boolean;
+  mood: RoomMember['mood'];
+  activeTool: RoomMember['activeTool'];
+  finishedAtMs: number;
+  displayName: string;
+  charId: string;
+  charStyle: RoomMember['charStyle'];
+  viewAngle: NonNullable<RoomMember['viewAngle']>;
+} | null {
+  if (!member || !expectedMatchKey || member.matchKey !== expectedMatchKey) return null;
+  return {
+    restored: true,
+    progress: sanitizeProgressFloat(member.progress),
+    score: sanitizeScore(member.score),
+    combo: sanitizeCombo(member.combo),
+    spotsCleared: Math.min(maxSpots, sanitizeSpots(member.spotsCleared)),
+    challengeCount: sanitizeChallengeCount(member.challengeCount ?? 0),
+    challengeDone: Boolean(member.challengeDone),
+    mood: member.mood || 'idle',
+    activeTool: member.activeTool || 'foam',
+    finishedAtMs: sanitizeTimestamp(member.finishedAtMs),
+    displayName: filterSafeDisplayName(member.displayName, 'Bạn Nhỏ Spa').name.slice(0, 28),
+    charId: member.charId || 'mai',
+    charStyle: normalizeCharacterStyle(member.charStyle),
+    viewAngle: normalizeViewAngle(member.viewAngle),
+  };
+}
+
+

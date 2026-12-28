@@ -1,7 +1,7 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.3.2-2026.12.28';
+export const BUILD_VERSION = 'B5.3.3-2026.12.28';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
 
 export interface BuildChangelogEntry {
@@ -12,6 +12,18 @@ export interface BuildChangelogEntry {
 }
 
 export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.3.3-2026.12.28',
+    date: '28/12/2026',
+    title: 'Giữ dữ liệu khi vào lại trận, đồng bộ ảnh nhân vật & lọc sạch bảng vinh danh',
+    items: [
+      'Không còn xóa hồ sơ người chơi khỏi trận khi tab bị đóng giữa chừng — vào lại sẽ giữ nguyên điểm, tiến độ, thử thách (kể cả Dưỡng ẩm dịu nhẹ), biệt danh và phong cách nhân vật.',
+      'Bảng trực tiếp luôn giữ đủ mọi người trong danh sách participantIds (hiển thị "Mất kết nối" thay vì biến mất hay hiện giường trống), đồng thời tự tạo lại bản ghi nếu thiếu để không rơi nhịp đồng bộ.',
+      'Giữ chặt biệt danh an toàn bạn tự chọn trong phòng chơi (không tự đổi về tên tài khoản khi vào lại hay tải lại trang).',
+      'Tất cả khu vực công khai (thanh trên, sảnh chờ, giường chơi, bảng hạng, kết quả, chợ, bảng vinh danh) dùng ảnh nhân vật minh họa bạn đã chọn — không hiện ảnh Google hay vòng tròn chữ cái.',
+      'Bảng vinh danh tự ẩn mọi dòng 0 điểm/0 trận (kể cả hồ sơ cũ có nhãn chính thức) và chặn tuyệt đối ảnh Google cũ ngay khi đọc dữ liệu.',
+    ],
+  },
   {
     version: 'B5.3.2-2026.12.28',
     date: '28/12/2026',

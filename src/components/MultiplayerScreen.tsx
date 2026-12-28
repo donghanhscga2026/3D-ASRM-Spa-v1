@@ -56,8 +56,10 @@ import {
   updateMemberDisplayName,
 } from '../lib/multiplayerService';
 import {
+  extractRejoinMemberState,
   isCompleteFinalResults,
   makeMatchKey,
+  mergeParticipantsForLivePanel,
   RANKING_RULE_TEXT,
   sanitizeChallengeCount,
   sanitizeCombo,
@@ -157,6 +159,7 @@ const FINALIZE_TIMEOUT_MS = 25000;
 
 type DisplayRoomMember = RoomMember & {
   syncedForMatch: boolean;
+  isMissingDoc?: boolean;
 };
 
 export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
@@ -275,6 +278,17 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   const highWaterRef = useRef<Map<string, { score: number; progress: number }>>(new Map());
   const prevMatchKeyRef = useRef<string | null>(null);
   const prevPeerNamesRef = useRef<Map<string, string>>(new Map());
+  const peerInfoCacheRef = useRef<
+    Record<
+      string,
+      {
+        displayName?: string;
+        charId?: string;
+        charStyle?: CharacterStyle;
+        viewAngle?: CharacterViewAngle;
+      }
+    >
+  >({});
   const rematchTriggeredKeyRef = useRef<string | null>(null);
   const challengeCountRef = useRef(0);
   const challengeDoneRef = useRef(false);
@@ -314,12 +328,6 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     finishedAtMs: 0,
   });
 
-  const myDisplayName = (
-    state.displayName ||
-    userDisplayName ||
-    guestNameInput.trim() ||
-    'Khách Spa'
-  ).slice(0, 28);
   const isHost = Boolean(
     userUid &&
       ((room && room.hostId === userUid) ||
@@ -333,6 +341,18 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     () => humanMembers.find((m) => m.memberId === userUid) || null,
     [humanMembers, userUid]
   );
+  // Prefer the active room's already-chosen safe nickname over a stale profile default
+  // so rejoining/reloading NEVER silently reverts e.g. "Mây Nhỏ" back to "Wi.Can"!
+  const myDisplayName = (
+    (roomCode && myMember?.displayName && room?.status !== 'lobby'
+      ? myMember.displayName
+      : '') ||
+    guestNameInput.trim() ||
+    (state.displayName && state.displayName !== 'Khách Spa' ? state.displayName.trim() : '') ||
+    myMember?.displayName ||
+    userDisplayName ||
+    'Bạn Nhỏ Spa'
+  ).slice(0, 28);
 
   // Mirror latest state into refs for callbacks/listeners
   useEffect(() => {
@@ -408,6 +428,9 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       if (finishedAtMs > 0 && p.finishedAtMs === 0) {
         lastLivePayloadRef.current = { ...p, finishedAtMs };
       }
+      const myCharIdHint = myMember?.charId || state.selectedChar;
+      const myStyleHint = normalizeCharacterStyle(myMember?.charStyle ?? state.characterStyle);
+      const myAngleHint = normalizeViewAngle(myMember?.viewAngle ?? state.viewAngle);
       const ok = await syncMemberProgress(code, userUid, {
         matchKey,
         progress: p.progress,
@@ -420,6 +443,10 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         flushedAtMs: now,
         mood: p.mood,
         activeTool: p.activeTool,
+        displayName: myDisplayName,
+        charId: myCharIdHint,
+        charStyle: myStyleHint,
+        viewAngle: myAngleHint,
         ...(finishedAtMs > 0 ? { finishedAtMs } : {}),
       });
       if (ok) {
@@ -427,7 +454,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       }
       return ok;
     },
-    [userUid]
+    [userUid, myMember?.charId, myMember?.charStyle, myMember?.viewAngle, state.selectedChar, state.characterStyle, state.viewAngle, myDisplayName]
   );
 
   // Keep local ref synced with latest own match stats for immediate/trailing flushes
@@ -467,13 +494,26 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     }
   }, [roomCode, state.displayName]);
 
-  // If player renames while inside a room, sync the new name to the room member doc immediately
+  // Cache latest known safe name/look for every peer so a brief disconnect never wipes their avatar/name
   useEffect(() => {
-    if (!roomCode || !userUid || !myMember) return;
+    for (const m of humanMembers) {
+      peerInfoCacheRef.current[m.memberId] = {
+        displayName: m.displayName,
+        charId: m.charId,
+        charStyle: normalizeCharacterStyle(m.charStyle),
+        viewAngle: normalizeViewAngle(m.viewAngle),
+      };
+    }
+  }, [humanMembers]);
+
+  // If player renames while in LOBBY, sync the new safe name to the room member doc immediately.
+  // NEVER overwrite an existing room member's safe nickname during playing/finished (prevents rejoin revert!).
+  useEffect(() => {
+    if (!roomCode || !userUid || !myMember || room?.status !== 'lobby') return;
     const clean = myDisplayName.trim().slice(0, 28);
     if (!clean || myMember.displayName === clean) return;
     void updateMemberDisplayName(roomCode, userUid, clean).catch(() => {});
-  }, [roomCode, userUid, myMember, myDisplayName]);
+  }, [roomCode, userUid, myMember, myDisplayName, room?.status]);
 
   // Real-time clock tick every 1s for accurate disconnect/staleness detection
   useEffect(() => {
@@ -575,7 +615,10 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     return () => window.clearInterval(hb);
   }, [roomCode, userUid, room?.status]);
 
-  // Best-effort cleanup when user closes tab/window (NEVER delete room in playing/finished!)
+  // Best-effort cleanup when user closes tab/window.
+  // CRITICAL: NEVER delete members/{uid} during 'playing' or 'finished'!
+  // Only delete in 'lobby' — mid-match tab close/reload must keep the player's doc alive
+  // so their score, progress, challenge counter, name, and style survive rejoin!
   useEffect(() => {
     if (!roomCode || !userUid) return;
     const handleUnload = () => {
@@ -585,7 +628,9 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       } else if (isHost && (curStatus === 'finished' || curStatus === 'playing' || frozenResultsRef.current)) {
         void markHostLeftRoom(roomCode, curStatus === 'playing' ? 'playing' : 'finished');
       }
-      void leaveRoom(roomCode, userUid);
+      if (curStatus === 'lobby') {
+        void leaveRoom(roomCode, userUid);
+      }
     };
     window.addEventListener('pagehide', handleUnload);
     window.addEventListener('beforeunload', handleUnload);
@@ -728,33 +773,41 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       setSkillCooldowns({ speed: 0, precision: 0, combo: 0, slow: 0 });
       setTimeLeft(Math.max(0, Math.ceil((room.endsAtMs - Date.now()) / 1000)));
 
-      void ensureOwnMemberForMatch(roomCode, userUid, matchKey).then(({ restored, member }) => {
+      void ensureOwnMemberForMatch(roomCode, userUid, matchKey, {
+        displayName: myDisplayName,
+        charId: myMember?.charId || state.selectedChar,
+        charStyle: normalizeCharacterStyle(myMember?.charStyle ?? state.characterStyle),
+        viewAngle: normalizeViewAngle(myMember?.viewAngle ?? state.viewAngle),
+      }).then(({ restored, member }) => {
         if (prevMatchKeyRef.current !== matchKey) return;
-        if (restored && member) {
-          const restoredSpots = Array.from(
-            { length: Math.min(BLEMISH_POSITIONS.length, member.spotsCleared) },
-            (_, i) => i
-          );
-          setMyProgress(sanitizeProgressFloat(member.progress));
-          setMyScore(sanitizeScore(member.score));
-          setMyCombo(sanitizeCombo(member.combo));
-          setMyMood(member.mood);
+        const rejoin = restored
+          ? extractRejoinMemberState(member, matchKey, BLEMISH_POSITIONS.length)
+          : null;
+        if (rejoin) {
+          const restoredSpots = Array.from({ length: rejoin.spotsCleared }, (_, i) => i);
+          setMyProgress(rejoin.progress);
+          setMyScore(rejoin.score);
+          setMyCombo(rejoin.combo);
+          setMyMood(rejoin.mood);
           setClearedSpots(restoredSpots);
-          setChallengeCount(sanitizeChallengeCount(member.challengeCount ?? 0));
-          setChallengeDone(Boolean(member.challengeDone));
-          challengeCountRef.current = sanitizeChallengeCount(member.challengeCount ?? 0);
-          challengeDoneRef.current = Boolean(member.challengeDone);
+          setChallengeCount(rejoin.challengeCount);
+          setChallengeDone(rejoin.challengeDone);
+          challengeCountRef.current = rejoin.challengeCount;
+          challengeDoneRef.current = rejoin.challengeDone;
+          if (rejoin.displayName && rejoin.displayName !== 'Bạn Nhỏ Spa') {
+            setGuestNameInput(rejoin.displayName);
+          }
           lastLivePayloadRef.current = {
             matchKey,
-            progress: sanitizeProgressFloat(member.progress),
-            score: sanitizeScore(member.score),
-            combo: sanitizeCombo(member.combo),
+            progress: rejoin.progress,
+            score: rejoin.score,
+            combo: rejoin.combo,
             spotsCleared: restoredSpots.length,
-            challengeCount: sanitizeChallengeCount(member.challengeCount ?? 0),
-            challengeDone: Boolean(member.challengeDone),
-            mood: member.mood,
-            activeTool: member.activeTool,
-            finishedAtMs: member.finishedAtMs || 0,
+            challengeCount: rejoin.challengeCount,
+            challengeDone: rejoin.challengeDone,
+            mood: rejoin.mood,
+            activeTool: rejoin.activeTool,
+            finishedAtMs: rejoin.finishedAtMs,
           };
           return;
         }
@@ -996,9 +1049,16 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     const isPlayingOrFinishing =
       (room?.status === 'playing' || room?.status === 'finished') && Boolean(matchKey);
 
-    return humanMembers.map((m) => {
+    const combined = mergeParticipantsForLivePanel(
+      humanMembers,
+      room?.participantIds,
+      isPlayingOrFinishing,
+      peerInfoCacheRef.current
+    );
+
+    return combined.map((m) => {
       const isMe = m.memberId === userUid && isPlayingOrFinishing && prevMatchKeyRef.current === matchKey;
-      const docMatchesMatch = Boolean(matchKey && m.matchKey === matchKey);
+      const docMatchesMatch = Boolean(matchKey && m.matchKey === matchKey && !m.isMissingDoc);
 
       if (isMe) {
         const hwKey = `${matchKey}:${m.memberId}`;
@@ -1019,11 +1079,11 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
           mood: myMood,
           activeTool,
           syncedForMatch: true,
+          isMissingDoc: false,
         };
       }
 
       if (!isPlayingOrFinishing || !docMatchesMatch) {
-        // Remote player has NOT synced data for this match yet — show neutral 0 / syncing, NEVER stale old match data!
         return {
           ...m,
           score: 0,
@@ -1033,6 +1093,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
           challengeCount: 0,
           challengeDone: false,
           syncedForMatch: false,
+          isMissingDoc: Boolean(m.isMissingDoc),
         };
       }
 
@@ -1048,6 +1109,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         combo: sanitizeCombo(m.combo),
         spotsCleared: m.spotsCleared,
         syncedForMatch: true,
+        isMissingDoc: false,
       };
     });
   }, [
@@ -1056,6 +1118,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     room?.status,
     room?.roomCode,
     room?.startedAtMs,
+    room?.participantIds,
     myScore,
     myProgress,
     myCombo,
@@ -1481,6 +1544,10 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
           challengeDone: latest.challengeDone,
           mood: latest.mood,
           activeTool: latest.activeTool,
+          displayName: myDisplayName,
+          charId: myMember?.charId || state.selectedChar,
+          charStyle: normalizeCharacterStyle(myMember?.charStyle ?? state.characterStyle),
+          viewAngle: normalizeViewAngle(myMember?.viewAngle ?? state.viewAngle),
           ...(finAt > 0 ? { finishedAtMs: finAt } : {}),
         });
       };
@@ -1514,6 +1581,10 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
           challengeDone: nextChallengeDone,
           mood: nextMood,
           activeTool,
+          displayName: myDisplayName,
+          charId: myMember?.charId || state.selectedChar,
+          charStyle: normalizeCharacterStyle(myMember?.charStyle ?? state.characterStyle),
+          viewAngle: normalizeViewAngle(myMember?.viewAngle ?? state.viewAngle),
           ...(finAt > 0 ? { finishedAtMs: finAt } : {}),
         });
       } else if (trailingSyncTimerRef.current === null) {
@@ -1524,7 +1595,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         }, delay);
       }
     },
-    [roomCode, userUid, activeTool]
+    [roomCode, userUid, activeTool, myDisplayName, myMember?.charId, myMember?.charStyle, myMember?.viewAngle, state.selectedChar, state.characterStyle, state.viewAngle]
   );
 
   // Clean up trailing sync timer
@@ -2588,20 +2659,20 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         }
         const ch = CHARACTERS.find((c) => c.id === m.charId) || CHARACTERS[0];
         const isMe = m.memberId === userUid;
-        const stale = !isMemberConnected(m);
+        const stale = Boolean(m.isMissingDoc) || !isMemberConnected(m);
         const mpEmoji = MOOD_PRESETS.find((x) => x.id === m.mood)?.emoji || '😌';
         return (
           <div
             key={m.memberId}
             className={`rounded-xl border p-1.5 min-w-0 ${
-              isMe ? 'bg-pink-50 border-pink-300' : 'bg-purple-50/40 border-purple-100'
+              isMe ? 'bg-pink-50 border-pink-300' : stale ? 'bg-rose-50/40 border-rose-200' : 'bg-purple-50/40 border-purple-100'
             }`}
           >
             <div className="flex items-center gap-1.5 mb-1 min-w-0">
               <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-violet-600 text-[10px] font-black text-white tabular-nums">
                 {slotIdx + 1}
               </span>
-              <div className="h-7 w-7 rounded-lg overflow-hidden border border-white shrink-0">
+              <div className={`h-7 w-7 rounded-lg overflow-hidden border border-white shrink-0 ${stale ? 'grayscale opacity-75' : ''}`}>
                 <CharacterAvatar
                   character={ch}
                   style={normalizeCharacterStyle(m.charStyle)}
@@ -2618,7 +2689,9 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                   )}
                 </div>
                 <div className="text-[10px] text-slate-600 tabular-nums font-semibold truncate">
-                  {m.syncedForMatch ? (
+                  {m.isMissingDoc ? (
+                    <span className="text-rose-600 font-bold">Mất kết nối</span>
+                  ) : m.syncedForMatch ? (
                     <>
                       {mpEmoji} {TOOL_MAP[m.activeTool]?.icon || '🫧'}{' '}
                       <strong className="text-violet-900">{m.score.toLocaleString('vi-VN')}đ</strong>
@@ -2887,7 +2960,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                     : 'bg-purple-50 text-violet-900'
                 }`}
               >
-                4 giường ({humanMembers.filter((m) => isMemberConnected(m)).length})
+                4 giường ({rankedMembers.filter((m) => !m.isMissingDoc && isMemberConnected(m)).length}/{rankedMembers.length || 0})
               </button>
             </div>
             <button
@@ -2974,7 +3047,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                   <span className="truncate">4 giường trực tiếp</span>
                 </span>
                 <span className="text-[10px] font-bold text-slate-500 tabular-nums shrink-0">
-                  {humanMembers.filter((m) => isMemberConnected(m)).length}/4
+                  Trực tuyến {rankedMembers.filter((m) => !m.isMissingDoc && isMemberConnected(m)).length}/{rankedMembers.length || 0}
                 </span>
               </div>
               {renderLiveBedsList()}

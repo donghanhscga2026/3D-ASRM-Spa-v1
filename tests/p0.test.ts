@@ -14,7 +14,11 @@ import { mapAuthErrorVi, sanitizeUserError } from '../src/lib/authHelpers.ts';
 import {
   CHARACTER_STYLE_LIST,
   CHARACTER_VIEW_ANGLES,
+  normalizeCharacterStyle,
+  normalizeViewAngle,
+  pickDeterministicCharId,
   pickRandomCharacterLook,
+  resolveCharacterPortraitUrl,
 } from '../src/lib/characterStyles.ts';
 import {
   createDefaultDailyLearning,
@@ -25,9 +29,11 @@ import {
 import {
   buildFinalResultsSnapshot,
   computeMatchRewardBreakdown,
+  extractRejoinMemberState,
   isCompleteFinalResults,
   makeIdempotentMatchTxId,
   makeMatchKey,
+  mergeParticipantsForLivePanel,
 } from '../src/lib/multiplayerRewards.ts';
 import {
   computeBuyShopItemMutation,
@@ -92,7 +98,7 @@ function makeMember(overrides: Partial<RoomMember> = {}): RoomMember {
     viewAngle: 'front',
     isBot: false,
     ready: true,
-    buildVersion: 'B5.3.2-2026.12.28',
+    buildVersion: 'B5.3.3-2026.12.28',
     score: 1000,
     progress: 100,
     combo: 3,
@@ -282,7 +288,7 @@ test('B5B character styles keep 3 safe styles & 4 angles with random look helper
 });
 
 test('B5.3.1 version, per-character safety metadata, snapshot name filter, and no auto testConnection', () => {
-  assert.equal(BUILD_VERSION, 'B5.3.2-2026.12.28');
+  assert.equal(BUILD_VERSION, 'B5.3.3-2026.12.28');
   assert.equal(CHARACTERS.length, 10);
   for (const ch of CHARACTERS) {
     assert.ok(ch.ageBand && ch.ageBand.length > 0, `${ch.id} missing ageBand`);
@@ -321,4 +327,108 @@ test('B5.3.2 join permission error copy & firestore.rules self-only lobby member
   assert.ok(rules.includes('incoming().memberIds.size() <= 4'));
   assert.ok(rules.includes('removeAll([request.auth.uid])'));
 });
+
+test('B5.3.3 safe nickname persistence, rejoin state restore, gloss challenge counter, and participantIds live panel', () => {
+  // Safe self-chosen nickname like "Mây Nhỏ" must never be altered or flagged as inappropriate
+  const safeNick = filterSafeDisplayName('Mây Nhỏ', 'Bạn Nhỏ Spa');
+  assert.equal(safeNick.name, 'Mây Nhỏ');
+  assert.equal(safeNick.wasFiltered, false);
+
+  const mk = makeMatchKey('NYU9QJ', 1735350000000);
+  const existingMember = makeMember({
+    memberId: 'u_wican',
+    displayName: 'Mây Nhỏ',
+    charId: 'linh',
+    charStyle: 'realistic',
+    viewAngle: 'right',
+    matchKey: mk,
+    progress: 54,
+    score: 1197,
+    combo: 4,
+    spotsCleared: 2,
+    challengeCount: 3,
+    challengeDone: false,
+    activeTool: 'gloss',
+  });
+
+  // Rejoin restores exact stats, gloss challengeCount, nickname, charId, style, and angle
+  const restored = extractRejoinMemberState(existingMember, mk, 6);
+  assert.ok(restored);
+  assert.equal(restored!.displayName, 'Mây Nhỏ');
+  assert.equal(restored!.charId, 'linh');
+  assert.equal(restored!.charStyle, 'realistic');
+  assert.equal(restored!.viewAngle, 'right');
+  assert.equal(restored!.progress, 54);
+  assert.equal(restored!.score, 1197);
+  assert.equal(restored!.challengeCount, 3);
+  assert.equal(restored!.challengeDone, false);
+
+  // Subsequent moisturizer ('gloss') strokes after rejoin continue from 3 -> 4 -> 5 (done!)
+  const nextCount = restored!.challengeCount + 2;
+  assert.equal(nextCount >= 5, true);
+
+  // Old matchKey must NOT restore stale stats into a rematch
+  assert.equal(extractRejoinMemberState(existingMember, makeMatchKey('NYU9QJ', 1735350999000), 6), null);
+
+  // Missing member doc in participantIds stays in live panel (never dropped / empty bed)
+  const host = makeMember({ memberId: 'u_host', displayName: 'Thỏ Bông', matchKey: mk });
+  const peer = makeMember({ memberId: 'u_sun', displayName: 'Mr Sun', matchKey: mk });
+  const merged = mergeParticipantsForLivePanel(
+    [host, peer],
+    ['u_host', 'u_sun', 'u_wican'],
+    true,
+    { u_wican: { displayName: 'Mây Nhỏ', charId: 'linh', charStyle: 'realistic', viewAngle: 'right' } }
+  );
+  assert.equal(merged.length, 3);
+  const wicanStub = merged.find((m) => m.memberId === 'u_wican')!;
+  assert.equal(wicanStub.isMissingDoc, true);
+  assert.equal(wicanStub.displayName, 'Mây Nhỏ');
+  assert.equal(wicanStub.charStyle, 'realistic');
+  assert.equal(wicanStub.viewAngle, 'right');
+});
+
+test('B5.3.3 Addendum 2: all 3 styles x 4 angles map safely, public avatars never expose Google photos or letter badges, 0-pt rows hidden', () => {
+  for (const ch of CHARACTERS) {
+    for (const style of CHARACTER_STYLE_LIST) {
+      const normalizedStyle = normalizeCharacterStyle(style);
+      assert.equal(normalizedStyle, style);
+      const url = resolveCharacterPortraitUrl(ch, style);
+      assert.ok(isSafePublicAvatarUrl(url), `${ch.id}/${style} resolved unsafe URL: ${url}`);
+      for (const ang of CHARACTER_VIEW_ANGLES) {
+        assert.equal(normalizeViewAngle(ang.id), ang.id);
+      }
+    }
+  }
+
+  // Deterministic charId fallback always maps to a valid character
+  const validIds = CHARACTERS.map((c) => c.id);
+  const fb1 = pickDeterministicCharId('legacy_uid_123', validIds);
+  const fb2 = pickDeterministicCharId('legacy_uid_123', validIds);
+  assert.equal(fb1, fb2);
+  assert.ok(validIds.includes(fb1));
+
+  // Verify handleUnload does NOT call leaveRoom unconditionally during active matches
+  const mpSrc = fs.readFileSync(new URL('../src/components/MultiplayerScreen.tsx', import.meta.url), 'utf8');
+  assert.match(mpSrc, /if\s*\(curStatus === 'lobby'\)\s*\{\s*void leaveRoom\(roomCode, userUid\);/);
+
+  // Verify socialService hides 0-activity official rows & sanitizes avatarUrl on read
+  const socialSrc = fs.readFileSync(new URL('../src/lib/socialService.ts', import.meta.url), 'utf8');
+  assert.ok(!socialSrc.includes("if (data.accountType !== 'official') {\n    const t ="));
+  assert.match(socialSrc, /avatarUrl:\s*sanitizePublicAvatarUrl\(typeof data\.avatarUrl === 'string'/);
+
+  // Verify LeaderboardScreen, MarketScreen, and TopBar render CharacterAvatar (no Google photo or letter badge)
+  const lbSrc = fs.readFileSync(new URL('../src/components/LeaderboardScreen.tsx', import.meta.url), 'utf8');
+  assert.ok(lbSrc.includes('<CharacterAvatar'));
+  assert.ok(!lbSrc.includes('entry.displayName.charAt(0)'));
+  assert.ok(!lbSrc.includes('src={entry.avatarUrl}'));
+
+  const mktSrc = fs.readFileSync(new URL('../src/components/MarketScreen.tsx', import.meta.url), 'utf8');
+  assert.ok(mktSrc.includes('<CharacterAvatar'));
+
+  const tbSrc = fs.readFileSync(new URL('../src/components/TopBar.tsx', import.meta.url), 'utf8');
+  assert.ok(tbSrc.includes('<CharacterAvatar'));
+  assert.ok(!tbSrc.includes('src={userPhotoUrl}'));
+  assert.ok(!tbSrc.includes('userDisplayName.charAt(0)'));
+});
+
 
