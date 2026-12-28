@@ -196,7 +196,7 @@ export function createFullSceneAlpha(): THREE.CanvasTexture {
   const image = ctx.createImageData(size, size);
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
     const edge = Math.min(x, y, size - 1 - x, size - 1 - y);
-    const v = Math.round(Math.max(0, Math.min(1, edge / 64)) * 255);
+    const v = Math.round(Math.max(0, Math.min(1, edge / 10)) * 255);
     const i = (y * size + x) * 4;
     image.data[i] = v; image.data[i + 1] = v; image.data[i + 2] = v; image.data[i + 3] = 255;
   }

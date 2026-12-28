@@ -1582,7 +1582,7 @@ export const GameStage: React.FC<GameStageProps> = ({
                           key={cam.id}
                           type="button"
                           onClick={() => handleSelectCamera(cam.id)}
-                          className={`min-h-[23px] rounded-lg px-0.5 py-0.5 font-bold leading-tight cursor-pointer ${
+                          className={`min-h-[23px] whitespace-nowrap rounded-lg px-0.5 py-0.5 text-[8px] font-bold leading-tight cursor-pointer ${
                             cameraPreset === cam.id ? 'bg-pink-500 text-white' : subtleBtn
                           }`}
                         >
@@ -1606,7 +1606,7 @@ export const GameStage: React.FC<GameStageProps> = ({
                               audioEngine.playChime('click');
                               onChangeLighting(lid);
                             }}
-                            className={`min-h-[23px] rounded-lg px-0.5 py-0.5 font-bold leading-tight cursor-pointer ${
+                            className={`min-h-[23px] whitespace-nowrap rounded-lg px-0.5 py-0.5 text-[8px] font-bold leading-tight cursor-pointer ${
                               active ? 'bg-amber-400 text-amber-950' : subtleBtn
                             }`}
                           >
