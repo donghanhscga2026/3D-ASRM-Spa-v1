@@ -50,7 +50,7 @@ import {
   updateMemberDisplayName,
 } from '../lib/multiplayerService';
 import {
-  buildFinalResultsSnapshot,
+  isCompleteFinalResults,
   makeMatchKey,
   RANKING_RULE_TEXT,
   sanitizeChallengeCount,
@@ -109,7 +109,10 @@ interface MultiplayerScreenProps {
     rank: number;
     score: number;
     challengeDone: boolean;
-    challengeBonusCoins: number;
+    rankCoins: number;
+    challengeCoins: number;
+    totalCoins: number;
+    expGained: number;
   }) => Promise<MultiplayerRewardSummary>;
   onNavigate: (screen: ScreenId) => void;
 }
@@ -127,9 +130,8 @@ const HEARTBEAT_INTERVAL_MS = 2500;
 const STALE_LOBBY_MS = 8500;
 const HOST_GONE_MS = 10500;
 const PROGRESS_SYNC_THROTTLE_MS = 350;
-const HOST_FINALIZE_WAIT_MS = 2500;
-const NON_HOST_FINALIZE_WAIT_MS = 4000;
-const NON_HOST_ALL_FLUSHED_WAIT_MS = 1200;
+const FINALIZE_POLL_MS = 600;
+const FLUSH_RETRY_MS = 1000;
 
 type DisplayRoomMember = RoomMember & {
   syncedForMatch: boolean;
@@ -222,7 +224,9 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   const [frozenHostId, setFrozenHostId] = useState('');
   const [hostLeftSticky, setHostLeftSticky] = useState(false);
   const [roomClosedSticky, setRoomClosedSticky] = useState(false);
+  const [roomClosedBeforeFinalize, setRoomClosedBeforeFinalize] = useState(false);
   const [finalizingStatus, setFinalizingStatus] = useState<string | null>(null);
+  const [pendingFinalizeNames, setPendingFinalizeNames] = useState<string[]>([]);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const strokingRef = useRef(false);
@@ -325,9 +329,12 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
 
   const applyCanonicalFrozen = useCallback(
     (canonical: FinalMatchResults, hostIdHint?: string, opts?: { hostLeft?: boolean; roomClosed?: boolean }) => {
+      if (!isCompleteFinalResults(canonical)) return false;
       frozenResultsRef.current = canonical;
       setFrozenResults(canonical);
       setFinalizingStatus(null);
+      setPendingFinalizeNames([]);
+      setRoomClosedBeforeFinalize(false);
       if (hostIdHint) {
         frozenHostIdRef.current = hostIdHint;
         setFrozenHostId(hostIdHint);
@@ -340,51 +347,9 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         roomClosedStickyRef.current = true;
         setRoomClosedSticky(true);
       }
+      return true;
     },
     []
-  );
-
-  // Fallback snapshot ONLY used if the room was closed/deleted before Firestore finalResults was written.
-  // Built strictly from last synced Firestore member data (never fabricated!).
-  const captureEmergencyFallback = useCallback(
-    (baseRoom: RoomDoc, memberList: RoomMember[], opts?: { hostLeft?: boolean; roomClosed?: boolean }) => {
-      const existing = frozenResultsRef.current;
-      const expectedKey = makeMatchKey(baseRoom.roomCode, baseRoom.startedAtMs);
-      if (existing && existing.matchKey === expectedKey) {
-        if (opts?.hostLeft) {
-          hostLeftStickyRef.current = true;
-          setHostLeftSticky(true);
-        }
-        if (opts?.roomClosed) {
-          roomClosedStickyRef.current = true;
-          setRoomClosedSticky(true);
-        }
-        return existing;
-      }
-      // Build strictly from synced Firestore member docs + own flushed live payload ONLY if own doc wasn't synced yet
-      const humanOnly = memberList.filter((m) => !m.isBot);
-      const patched = humanOnly.map((m) => {
-        if (m.memberId === userUid && lastLivePayloadRef.current.matchKey === expectedKey) {
-          const self = lastLivePayloadRef.current;
-          return {
-            ...m,
-            matchKey: expectedKey,
-            score: Math.max(sanitizeScore(m.score), sanitizeScore(self.score)),
-            progress: Math.max(sanitizeProgress(m.progress), sanitizeProgress(self.progress)),
-            combo: Math.max(sanitizeCombo(m.combo), sanitizeCombo(self.combo)),
-            spotsCleared: Math.max(m.spotsCleared, self.spotsCleared),
-            challengeCount: Math.max(m.challengeCount ?? 0, self.challengeCount),
-            challengeDone: Boolean(m.challengeDone || self.challengeDone),
-            flushedForMatchKey: m.flushedForMatchKey || expectedKey,
-          };
-        }
-        return m;
-      });
-      const fallback = buildFinalResultsSnapshot(baseRoom, patched, userUid || 'local', Date.now());
-      applyCanonicalFrozen(fallback, baseRoom.hostId, opts);
-      return fallback;
-    },
-    [userUid, applyCanonicalFrozen]
   );
 
   // Immediately flush own latest state & mark flushedForMatchKey so other players wait cleanly and get exact final stats
@@ -503,7 +468,11 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
           if (
             nextRoom.status === 'finished' &&
             nextRoom.finalResults &&
-            nextRoom.finalResults.matchKey === nextMatchKey
+            isCompleteFinalResults(
+              nextRoom.finalResults,
+              nextMatchKey,
+              lastMembersRef.current.map((m) => m.memberId)
+            )
           ) {
             applyCanonicalFrozen(nextRoom.finalResults, nextRoom.hostId, {
               hostLeft: Boolean(nextRoom.hostLeft),
@@ -523,16 +492,24 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
             return;
           }
           if (prevRoom && (prevRoom.status === 'finished' || prevRoom.status === 'playing')) {
-            if (prevRoom.finalResults && prevRoom.finalResults.matchKey === makeMatchKey(prevRoom.roomCode, prevRoom.startedAtMs)) {
+            const prevMatchKey = makeMatchKey(prevRoom.roomCode, prevRoom.startedAtMs);
+            if (
+              prevRoom.finalResults &&
+              isCompleteFinalResults(prevRoom.finalResults, prevMatchKey)
+            ) {
               applyCanonicalFrozen(prevRoom.finalResults, prevRoom.hostId, {
                 hostLeft: true,
                 roomClosed: true,
               });
             } else {
-              captureEmergencyFallback(prevRoom, lastMembersRef.current, {
-                hostLeft: true,
-                roomClosed: true,
-              });
+              // NEVER invent a local snapshot or grant Coin if Firestore closed before finalResults existed!
+              hostLeftStickyRef.current = true;
+              roomClosedStickyRef.current = true;
+              setHostLeftSticky(true);
+              setRoomClosedSticky(true);
+              setRoomClosedBeforeFinalize(true);
+              setFinalizingStatus(null);
+              setPendingFinalizeNames([]);
             }
             setRoom(null);
             return;
@@ -549,7 +526,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       onEffects: setEffects,
     });
     return unsub;
-  }, [roomCode, applyCanonicalFrozen, captureEmergencyFallback]);
+  }, [roomCode, applyCanonicalFrozen]);
 
   // Heartbeat in lobby, playing, and finished so disconnect/closed tab is caught within seconds
   useEffect(() => {
@@ -654,7 +631,9 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         roomClosedStickyRef.current = false;
         setHostLeftSticky(false);
         setRoomClosedSticky(false);
+        setRoomClosedBeforeFinalize(false);
         setFinalizingStatus(null);
+        setPendingFinalizeNames([]);
         rewardedMatchKeyRef.current = null;
         flushedMatchKeyRef.current = null;
         finalizingStartedAtRef.current = null;
@@ -679,7 +658,9 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       roomClosedStickyRef.current = false;
       setHostLeftSticky(false);
       setRoomClosedSticky(false);
+      setRoomClosedBeforeFinalize(false);
       setFinalizingStatus(null);
+      setPendingFinalizeNames([]);
       rewardedMatchKeyRef.current = null;
       flushedMatchKeyRef.current = null;
       finalizingStartedAtRef.current = null;
@@ -772,7 +753,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
 
       if (rem <= 0 && !matchEndedRef.current) {
         matchEndedRef.current = true;
-        setFinalizingStatus('Đang gửi điểm cuối cùng của bạn lên phòng...');
+        setFinalizingStatus('Đang chốt kết quả…');
         void flushOwnFinalProgress(roomCode, matchKey, false).finally(() => {
           void finishRoomMatch(roomCode);
         });
@@ -790,12 +771,22 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     [nowMs, userUid]
   );
 
-  // Coordinated final flush & canonical freeze in Firestore rooms/{roomCode}.finalResults
+  // Coordinated final flush & STRICT canonical freeze in Firestore rooms/{roomCode}.finalResults
+  // NEVER falls back to a local invented snapshot! Keeps waiting/retrying until every member flushes
+  // and Firestore stores a complete finalResults doc.
   useEffect(() => {
     if (!room || room.status !== 'finished' || !roomCode || !userUid) return;
     const matchKey = makeMatchKey(room.roomCode, room.startedAtMs);
     if (frozenResultsRef.current?.matchKey === matchKey) return;
-    if (room.finalResults && room.finalResults.matchKey === matchKey) {
+
+    if (
+      room.finalResults &&
+      isCompleteFinalResults(
+        room.finalResults,
+        matchKey,
+        lastMembersRef.current.map((m) => m.memberId)
+      )
+    ) {
       applyCanonicalFrozen(room.finalResults, room.hostId, {
         hostLeft: Boolean(room.hostLeft),
         roomClosed: false,
@@ -803,56 +794,51 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       return;
     }
 
-    // Mark ended locally & ensure our own final flush is sent immediately!
     matchEndedRef.current = true;
     if (finalizingStartedAtRef.current === null) {
       finalizingStartedAtRef.current = Date.now();
     }
-    if (flushedMatchKeyRef.current !== matchKey) {
-      setFinalizingStatus('Đang gửi điểm cuối & chờ bạn chơi đồng bộ...');
-      void flushOwnFinalProgress(roomCode, matchKey, false);
-    } else {
-      setFinalizingStatus('Đang chờ bạn chơi đồng bộ điểm cuối...');
-    }
+    setFinalizingStatus('Đang chốt kết quả…');
+
+    let lastFlushAttemptMs = 0;
+    const ensureOwnFlushed = async () => {
+      if (flushedMatchKeyRef.current === matchKey) return true;
+      const now = Date.now();
+      if (now - lastFlushAttemptMs < FLUSH_RETRY_MS) return false;
+      lastFlushAttemptMs = now;
+      return flushOwnFinalProgress(roomCode, matchKey, false);
+    };
 
     const attemptFinalize = async () => {
       if (finalizeInFlightRef.current) return;
       if (frozenResultsRef.current?.matchKey === matchKey) return;
-      const elapsed = Date.now() - (finalizingStartedAtRef.current ?? Date.now());
-      const curHumans = lastMembersRef.current;
-      const connectedNow = curHumans.filter(
-        (m) => m.memberId === userUid || Date.now() - m.lastHeartbeatMs <= STALE_LOBBY_MS
-      );
-      const allFlushed =
-        connectedNow.length > 0 &&
-        connectedNow.every((m) =>
-          m.memberId === userUid
-            ? flushedMatchKeyRef.current === matchKey
-            : m.flushedForMatchKey === matchKey
-        );
-
-      const hostNow = room.hostId === userUid;
-      const shouldFinalize = hostNow
-        ? allFlushed || elapsed >= HOST_FINALIZE_WAIT_MS
-        : (allFlushed && elapsed >= NON_HOST_ALL_FLUSHED_WAIT_MS) ||
-          elapsed >= NON_HOST_FINALIZE_WAIT_MS;
-
-      if (!shouldFinalize) return;
       finalizeInFlightRef.current = true;
-      setFinalizingStatus('Đang khóa bảng kết quả chung trên đám mây...');
       try {
-        const canonical = await finalizeRoomResults(roomCode, room.startedAtMs, userUid);
-        if (canonical && canonical.matchKey === matchKey) {
-          applyCanonicalFrozen(canonical, room.hostId, {
-            hostLeft: Boolean(lastRoomRef.current?.hostLeft),
-            roomClosed: false,
-          });
-        } else if (elapsed >= NON_HOST_FINALIZE_WAIT_MS + 1500) {
-          // Last-resort emergency fallback only if Firestore write is completely blocked/offline
-          captureEmergencyFallback(room, lastMembersRef.current, {
-            hostLeft: Boolean(lastRoomRef.current?.hostLeft),
-            roomClosed: false,
-          });
+        // Always flush own final score/progress/challenge FIRST before attempting freeze!
+        await ensureOwnFlushed();
+
+        const res = await finalizeRoomResults(roomCode, room.startedAtMs, userUid);
+        if (res.status === 'finalized') {
+          if (
+            isCompleteFinalResults(
+              res.canonical,
+              matchKey,
+              lastMembersRef.current.map((m) => m.memberId)
+            )
+          ) {
+            applyCanonicalFrozen(res.canonical, room.hostId, {
+              hostLeft: Boolean(lastRoomRef.current?.hostLeft),
+              roomClosed: false,
+            });
+          } else {
+            setPendingFinalizeNames([]);
+            setFinalizingStatus('Đang chốt kết quả… (đang chờ đủ dữ liệu thành viên)');
+          }
+        } else if (res.status === 'waiting') {
+          setPendingFinalizeNames(res.pendingNames);
+          setFinalizingStatus('Đang chốt kết quả…');
+        } else if (res.status === 'error') {
+          setFinalizingStatus('Đang chốt kết quả… (đang thử đồng bộ lại với máy chủ)');
         }
       } finally {
         finalizeInFlightRef.current = false;
@@ -862,7 +848,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     void attemptFinalize();
     const pollId = window.setInterval(() => {
       void attemptFinalize();
-    }, 350);
+    }, FINALIZE_POLL_MS);
     return () => window.clearInterval(pollId);
   }, [
     room?.status,
@@ -875,7 +861,6 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     userUid,
     flushOwnFinalProgress,
     applyCanonicalFrozen,
-    captureEmergencyFallback,
   ]);
 
   // Single Source of Truth for bed panels & live leaderboard:
@@ -1003,12 +988,15 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         rank: myEntry.rank,
         score: myEntry.score,
         challengeDone: myEntry.challengeDone,
-        challengeBonusCoins: canonical.challenge.bonusCoins,
+        rankCoins: myEntry.rankCoins,
+        challengeCoins: myEntry.challengeCoins,
+        totalCoins: myEntry.totalCoins,
+        expGained: myEntry.expGained,
       });
       setRewardSummary(summary);
       setRewardLoading(false);
       if (!summary.error) {
-        audioEngine.playChime(summary.rank === 1 ? 'levelup' : 'complete');
+        audioEngine.playChime(myEntry.rank === 1 ? 'levelup' : 'complete');
       }
     },
     [userUid, onFinishMultiplayer, state.coins, state.level, state.exp]
@@ -1207,7 +1195,9 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     setFrozenHostId('');
     setHostLeftSticky(false);
     setRoomClosedSticky(false);
+    setRoomClosedBeforeFinalize(false);
     setFinalizingStatus(null);
+    setPendingFinalizeNames([]);
     lastRoomRef.current = null;
     lastMembersRef.current = [];
     setRoomCode(null);
@@ -1586,6 +1576,25 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       'tickle',
       justCompletedChallenge || nextProg >= 100
     );
+
+    if (nextProg >= 100 && roomCode) {
+      void flushOwnFinalProgress(roomCode, matchKey, true).then(() => {
+        if (isHost) {
+          const activeParticipants = lastMembersRef.current.filter(
+            (m) => m.memberId === userUid || Date.now() - m.lastHeartbeatMs <= STALE_LOBBY_MS
+          );
+          const allDone = activeParticipants.every((m) =>
+            m.memberId === userUid
+              ? true
+              : m.matchKey === matchKey && m.progress >= 100
+          );
+          if (allDone) {
+            matchEndedRef.current = true;
+            void finishRoomMatch(roomCode);
+          }
+        }
+      });
+    }
   };
 
   const handleUseSkill = async (skillId: SkillCardId) => {
@@ -1626,6 +1635,29 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
 
   // ================= VIEW 1: ROOM ENTRY (or Room Closed Notice) =================
   // NEVER kick player back to Entry if frozenResults is active!
+  if (roomClosedBeforeFinalize && !frozenResults) {
+    return (
+      <section className="animate-screen-reveal relative z-10 flex-1 overflow-y-auto px-4 py-6 md:px-10 flex flex-col items-center justify-center">
+        <div className="w-full max-w-md rounded-3xl bg-white p-7 text-center shadow-2xl border border-amber-200 space-y-4">
+          <WifiOff className="h-10 w-10 text-amber-500 mx-auto" />
+          <h3 className="text-xl font-black text-violet-950">
+            Phòng đã đóng trước khi kịp chốt kết quả
+          </h3>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Để tránh lệch điểm giữa các thiết bị, trò chơi chưa hiển thị kết quả ước tính và chưa cộng Coin cho ván này. Bạn có thể quay lại để tạo hoặc vào phòng mới.
+          </p>
+          <button
+            type="button"
+            onClick={() => void handleLeave()}
+            className="rounded-full bg-gradient-to-r from-pink-500 to-violet-500 px-6 py-2.5 text-sm font-bold text-white shadow-md cursor-pointer"
+          >
+            Quay lại chọn phòng
+          </button>
+        </div>
+      </section>
+    );
+  }
+
   if ((!roomCode || !room) && !frozenResults) {
     return (
       <section className="animate-screen-reveal relative z-10 flex-1 overflow-y-auto px-4 py-6 md:px-10 flex flex-col items-center justify-center">
@@ -2292,59 +2324,50 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         </div>
       </div>
 
-      {/* Match Results Modal (ALWAYS driven by canonical Firestore finalResults so every device matches identically!) */}
+      {/* Match Results Modal (ALWAYS driven strictly by complete frozen Firestore finalResults!) */}
       {isResultsVisible && (
         <div className="fixed inset-0 z-[95] flex items-center justify-center bg-violet-950/60 backdrop-blur-sm p-3 sm:p-4">
           <div className="w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-3xl bg-white p-5 sm:p-6 shadow-2xl border border-purple-100 text-center">
             <Trophy className="h-10 w-10 text-amber-500 mx-auto mb-2" />
-            <h3 className="text-2xl font-black text-violet-950 mb-1">Chúc mừng buổi chơi thật vui!</h3>
-            {myFinalEntry && (
+            <h3 className="text-2xl font-black text-violet-950 mb-1">
+              {frozenResults && myFinalEntry
+                ? 'Chúc mừng buổi chơi thật vui!'
+                : 'Đang chốt kết quả…'}
+            </h3>
+            {frozenResults && myFinalEntry && (
               <p className="text-xs font-bold text-emerald-700 mb-2">
-                {getPositiveRankPraise(rewardSummary?.rank || myFinalEntry.rank)}
+                {getPositiveRankPraise(myFinalEntry.rank)}
               </p>
             )}
             <p className="text-[11px] font-semibold text-violet-700 bg-purple-50 border border-purple-100 rounded-xl px-3 py-1.5 mb-3">
               {RANKING_RULE_TEXT}
             </p>
 
-            {/* Reward Breakdown Card (honest pending / error / exact before→after!) */}
+            {/* Reward Breakdown Card — EXACTLY ONE breakdown read strictly from frozen finalResults entry! */}
             <div className="mb-3 rounded-2xl border border-amber-200 bg-gradient-to-br from-amber-50 to-pink-50 p-3.5 text-left">
-              {!frozenResults ? (
-                <div className="text-xs font-bold text-amber-900 text-center py-2 space-y-1">
-                  <div>{finalizingStatus || 'Đang đồng bộ điểm cuối của tất cả người chơi...'}</div>
+              {!frozenResults || !myFinalEntry ? (
+                <div className="text-xs font-bold text-amber-900 text-center py-3 space-y-1.5">
+                  <div className="animate-pulse">
+                    {finalizingStatus || 'Đang chốt kết quả…'}
+                  </div>
+                  {pendingFinalizeNames.length > 0 && (
+                    <div className="text-[11px] font-semibold text-amber-800">
+                      Đang chờ đồng bộ dữ liệu cuối: {pendingFinalizeNames.join(', ')}
+                    </div>
+                  )}
                   <div className="text-[10px] font-semibold text-amber-700">
-                    Chưa cộng Coin cho đến khi bảng kết quả chung được chốt chính xác.
+                    Chưa hiển thị điểm tạm và chưa cộng Coin cho đến khi bảng kết quả chung trên máy chủ hoàn tất.
                   </div>
                 </div>
-              ) : rewardLoading ? (
-                <div className="text-xs font-bold text-amber-900 text-center py-2">
-                  Đang cộng Coin & XP vào ví đám mây...
-                </div>
-              ) : rewardSummary?.error ? (
-                <div className="text-center space-y-2">
-                  <div className="text-xs font-bold text-rose-700">
-                    Chưa cộng được Coin: {rewardSummary.error}
-                  </div>
-                  <div className="text-[10px] font-semibold text-slate-600">
-                    Kết quả đã chốt an toàn. Bấm thử lại sẽ không bị nhân đôi Coin.
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void applyMatchReward(frozenResults)}
-                    className="rounded-full bg-rose-600 px-4 py-1.5 text-xs font-bold text-white cursor-pointer"
-                  >
-                    Thử lại cộng Coin
-                  </button>
-                </div>
-              ) : rewardSummary ? (
+              ) : (
                 <div className="space-y-1.5 text-xs">
                   <div className="flex items-center justify-between font-bold text-violet-950">
                     <span className="inline-flex items-center gap-1">
                       <Coins className="h-3.5 w-3.5 text-amber-500" />
-                      Coin thưởng hạng #{rewardSummary.rank}
+                      Coin thưởng hạng #{myFinalEntry.rank}
                     </span>
                     <span className="tabular-nums text-amber-800">
-                      +{rewardSummary.rankCoins} Coin
+                      +{myFinalEntry.rankCoins} Coin
                     </span>
                   </div>
                   <div className="flex items-center justify-between font-bold text-violet-950">
@@ -2353,15 +2376,15 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                       Coin thử thách
                     </span>
                     <span className="tabular-nums text-pink-700">
-                      {rewardSummary.challengeDone && rewardSummary.challengeCoins > 0
-                        ? `+${rewardSummary.challengeCoins} Coin (Đã hoàn thành)`
+                      {myFinalEntry.challengeDone && myFinalEntry.challengeCoins > 0
+                        ? `+${myFinalEntry.challengeCoins} Coin (Đã hoàn thành)`
                         : '+0 Coin (Chưa hoàn thành)'}
                     </span>
                   </div>
                   <div className="flex items-center justify-between font-black text-violet-950 pt-1 border-t border-amber-200/70">
                     <span>Tổng Coin trận này</span>
                     <span className="tabular-nums text-emerald-700">
-                      +{rewardSummary.totalCoins} Coin
+                      +{myFinalEntry.totalCoins} Coin
                     </span>
                   </div>
                   <div className="flex items-center justify-between font-bold text-violet-950">
@@ -2370,24 +2393,52 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                       XP nhận được
                     </span>
                     <span className="tabular-nums text-violet-700">
-                      +{rewardSummary.expGained} XP
+                      +{myFinalEntry.expGained} XP
                     </span>
                   </div>
-                  <div className="flex items-center justify-between pt-1.5 mt-1 border-t border-amber-200 font-black text-emerald-800">
-                    <span>Số dư Coin</span>
-                    <span className="tabular-nums text-sm">
-                      {typeof rewardSummary.balanceBefore === 'number'
-                        ? `${rewardSummary.balanceBefore.toLocaleString('vi-VN')} → ${rewardSummary.newCoins.toLocaleString('vi-VN')} Coin`
-                        : `${rewardSummary.newCoins.toLocaleString('vi-VN')} Coin`}
-                    </span>
+
+                  {/* Wallet Settlement Status */}
+                  <div className="pt-1.5 mt-1 border-t border-amber-200">
+                    {rewardLoading ? (
+                      <div className="text-[11px] font-bold text-amber-900 text-center">
+                        Đang cộng Coin & XP vào ví đám mây...
+                      </div>
+                    ) : rewardSummary?.error ? (
+                      <div className="text-center space-y-1.5">
+                        <div className="text-[11px] font-bold text-rose-700">
+                          Chưa cộng được Coin: {rewardSummary.error}
+                        </div>
+                        <div className="text-[10px] font-semibold text-slate-600">
+                          Kết quả đã chốt an toàn. Bấm thử lại sẽ không bị nhân đôi Coin.
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void applyMatchReward(frozenResults)}
+                          className="rounded-full bg-rose-600 px-4 py-1 text-[11px] font-bold text-white cursor-pointer"
+                        >
+                          Thử lại cộng Coin
+                        </button>
+                      </div>
+                    ) : rewardSummary ? (
+                      <>
+                        <div className="flex items-center justify-between font-black text-emerald-800">
+                          <span>Số dư Coin</span>
+                          <span className="tabular-nums text-sm">
+                            {typeof rewardSummary.balanceBefore === 'number'
+                              ? `${rewardSummary.balanceBefore.toLocaleString('vi-VN')} → ${rewardSummary.newCoins.toLocaleString('vi-VN')} Coin`
+                              : `${rewardSummary.newCoins.toLocaleString('vi-VN')} Coin`}
+                          </span>
+                        </div>
+                        {rewardSummary.alreadyApplied && (
+                          <div className="text-[10px] font-semibold text-slate-600 pt-0.5">
+                            Coin buổi này đã được ghi nhận trước đó (chống nhân đôi) — hiển thị đúng số dư đã cộng.
+                          </div>
+                        )}
+                      </>
+                    ) : null}
                   </div>
-                  {rewardSummary.alreadyApplied && (
-                    <div className="text-[10px] font-semibold text-slate-600 pt-0.5">
-                      Coin buổi này đã được ghi nhận trước đó (chống nhân đôi) — đang hiển thị đúng số đã cộng.
-                    </div>
-                  )}
                 </div>
-              ) : null}
+              )}
             </div>
 
             {/* Dismissible Sign-in Invite on Results Modal for Guests ONLY */}
@@ -2420,9 +2471,9 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
               </div>
             )}
 
-            {/* Ranked Players List — strictly from canonical frozen snapshot once finalized */}
+            {/* Ranked Players List — ONLY from complete canonical Firestore finalResults (NO live fallback!) */}
             <div className="space-y-2 mb-4 text-left">
-              {frozenResults ? (
+              {frozenResults && myFinalEntry ? (
                 frozenResults.rankedMembers.map((m) => {
                   const isMe = m.memberId === userUid;
                   const liveMember = humanMembers.find((lm) => lm.memberId === m.memberId) || null;
@@ -2459,15 +2510,13 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                       </div>
                       <div className="mt-0.5 flex flex-wrap items-center justify-between gap-1 text-[10px] font-semibold">
                         <span>
-                          {!m.syncedForMatch ? (
-                            <span className="text-slate-400">Chưa nhận được đồng bộ</span>
-                          ) : m.challengeDone ? (
+                          {m.challengeDone ? (
                             <span className="text-emerald-700">
-                              Hạng +{m.rankCoins} · ✓ Thử thách +{m.challengeCoins}
+                              Hạng +{m.rankCoins} · ✓ Thử thách +{m.challengeCoins} · +{m.expGained} XP
                             </span>
                           ) : (
                             <span className="text-slate-500">
-                              Hạng +{m.rankCoins} · Chưa xong thử thách (+0)
+                              Hạng +{m.rankCoins} · Chưa xong thử thách (+0) · +{m.expGained} XP
                             </span>
                           )}
                         </span>
@@ -2491,21 +2540,9 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                   );
                 })
               ) : (
-                rankedMembers.map((m, idx) => (
-                  <div
-                    key={m.memberId}
-                    className="rounded-xl px-3.5 py-2 text-xs font-bold bg-purple-50/50 text-slate-700 flex items-center justify-between gap-2"
-                  >
-                    <span className="truncate">
-                      #{idx + 1} · {m.displayName}
-                    </span>
-                    <span className="tabular-nums text-slate-500 shrink-0">
-                      {m.syncedForMatch
-                        ? `${m.score.toLocaleString('vi-VN')}đ · ${m.progress}%`
-                        : 'Đang đồng bộ...'}
-                    </span>
-                  </div>
-                ))
+                <div className="rounded-xl px-4 py-3 text-xs font-semibold bg-purple-50 border border-purple-100 text-violet-900 text-center">
+                  Đang đồng bộ và khóa bảng kết quả chung từ máy chủ. Tất cả thiết bị sẽ hiển thị cùng một kết quả ngay khi hoàn tất.
+                </div>
               )}
             </div>
 

@@ -211,3 +211,94 @@ export function buildFinalResultsSnapshot(
     rankedMembers,
   };
 }
+
+/**
+ * Strictly validates that a FinalMatchResults object is complete, internally consistent,
+ * and contains every required field for every member (never allowing missing/partial data).
+ */
+export function isCompleteFinalResults(
+  fr: FinalMatchResults | null | undefined,
+  expectedMatchKey?: string,
+  requiredMemberIds?: string[]
+): fr is FinalMatchResults {
+  if (!fr || typeof fr !== 'object') return false;
+  if (!fr.matchKey || !fr.roomCode) return false;
+  if (expectedMatchKey && fr.matchKey !== expectedMatchKey) return false;
+  if (!Array.isArray(fr.rankedMembers) || fr.rankedMembers.length === 0) return false;
+
+  const seenIds = new Set<string>();
+  for (const m of fr.rankedMembers) {
+    if (!m || typeof m !== 'object') return false;
+    if (typeof m.memberId !== 'string' || !m.memberId.trim()) return false;
+    if (seenIds.has(m.memberId)) return false;
+    seenIds.add(m.memberId);
+
+    if (typeof m.displayName !== 'string' || !m.displayName.trim()) return false;
+    if (m.syncedForMatch !== true || m.flushed !== true) return false;
+    if (typeof m.challengeDone !== 'boolean') return false;
+
+    if (
+      typeof m.score !== 'number' ||
+      !Number.isFinite(m.score) ||
+      m.score < 0 ||
+      m.score > 1000000
+    ) {
+      return false;
+    }
+    if (
+      typeof m.progress !== 'number' ||
+      !Number.isFinite(m.progress) ||
+      m.progress < 0 ||
+      m.progress > 100
+    ) {
+      return false;
+    }
+    if (
+      typeof m.rank !== 'number' ||
+      !Number.isFinite(m.rank) ||
+      m.rank < 1 ||
+      m.rank > 4
+    ) {
+      return false;
+    }
+    if (
+      typeof m.rankCoins !== 'number' ||
+      !Number.isFinite(m.rankCoins) ||
+      m.rankCoins < 0
+    ) {
+      return false;
+    }
+    if (
+      typeof m.challengeCoins !== 'number' ||
+      !Number.isFinite(m.challengeCoins) ||
+      m.challengeCoins < 0
+    ) {
+      return false;
+    }
+    if (
+      typeof m.totalCoins !== 'number' ||
+      !Number.isFinite(m.totalCoins) ||
+      m.totalCoins < 0
+    ) {
+      return false;
+    }
+    if (
+      typeof m.expGained !== 'number' ||
+      !Number.isFinite(m.expGained) ||
+      m.expGained < 0
+    ) {
+      return false;
+    }
+    if (!m.challengeDone && m.challengeCoins !== 0) return false;
+    if (m.totalCoins !== m.rankCoins + m.challengeCoins) return false;
+  }
+
+  if (requiredMemberIds && requiredMemberIds.length > 0) {
+    for (const id of requiredMemberIds) {
+      if (id && !seenIds.has(id)) return false;
+    }
+  }
+
+  return true;
+}
+

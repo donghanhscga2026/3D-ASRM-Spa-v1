@@ -487,15 +487,48 @@ export function computeMultiplayerRewardMutation(
     rank: number;
     score: number;
     challengeDone: boolean;
-    challengeBonusCoins: number;
+    challengeBonusCoins?: number;
+    rankCoins?: number;
+    challengeCoins?: number;
+    totalCoins?: number;
+    expGained?: number;
     weekKey?: string;
   }
 ): MutationResult {
-  const rw = computeMatchRewardBreakdown(
-    params.rank,
-    params.challengeDone,
-    params.challengeBonusCoins
-  );
+  const hasFrozenReward =
+    typeof params.rankCoins === 'number' &&
+    Number.isFinite(params.rankCoins) &&
+    typeof params.challengeCoins === 'number' &&
+    Number.isFinite(params.challengeCoins) &&
+    typeof params.totalCoins === 'number' &&
+    Number.isFinite(params.totalCoins) &&
+    typeof params.expGained === 'number' &&
+    Number.isFinite(params.expGained);
+
+  const rw = hasFrozenReward
+    ? (() => {
+        const safeRank = clampInt(params.rank, 1, 4);
+        const safeDone = Boolean(params.challengeDone);
+        const safeRankCoins = clampInt(params.rankCoins!, 0, 100000);
+        const safeChallengeCoins = safeDone
+          ? clampInt(params.challengeCoins!, 0, 100000)
+          : 0;
+        const safeTotal = safeRankCoins + safeChallengeCoins;
+        const safeExp = clampInt(params.expGained!, 0, 100000);
+        return {
+          rank: safeRank,
+          rankCoins: safeRankCoins,
+          challengeCoins: safeChallengeCoins,
+          challengeDone: safeDone,
+          totalCoins: safeTotal,
+          expGained: safeExp,
+        };
+      })()
+    : computeMatchRewardBreakdown(
+        params.rank,
+        params.challengeDone,
+        params.challengeBonusCoins ?? 0
+      );
   const cleanScore = clampInt(params.score, 0, 1000000);
   const balanceBefore = clampInt(server.coins, 0, 10000000);
 

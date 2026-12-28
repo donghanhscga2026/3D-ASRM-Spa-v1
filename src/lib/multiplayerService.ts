@@ -31,6 +31,7 @@ import { CHARACTERS, ROOM_CHALLENGES } from '../data/gameData';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import {
   buildFinalResultsSnapshot,
+  isCompleteFinalResults,
   makeMatchKey,
   sanitizeChallengeCount,
   sanitizeCombo,
@@ -566,52 +567,93 @@ export async function fetchFreshRoomMembers(roomCode: string): Promise<RoomMembe
   }
 }
 
+export type FinalizeRoomResult =
+  | { status: 'finalized'; canonical: FinalMatchResults }
+  | { status: 'waiting'; pendingNames: string[] }
+  | { status: 'missing_room' }
+  | { status: 'error' };
+
 /**
  * Atomically freezes and persists canonical finalResults on rooms/{roomCode}
  * strictly from fresh Firestore member docs.
- * First writer for the matchKey wins — subsequent callers return the exact stored snapshot!
+ * NEVER freezes stale member docs: every human member currently in the room MUST have
+ * matchKey === expectedKey AND flushedForMatchKey === expectedKey BEFORE finalResults is written!
+ * First complete writer for the matchKey wins — subsequent callers return the exact stored snapshot.
  */
 export async function finalizeRoomResults(
   roomCode: string,
   expectedStartedAtMs: number,
   finalizedBy: string
-): Promise<FinalMatchResults | null> {
+): Promise<FinalizeRoomResult> {
   const roomRef = doc(db, ROOMS_COL, roomCode);
   const expectedKey = makeMatchKey(roomCode, expectedStartedAtMs);
 
-  // Pull authoritative server state for all members BEFORE locking the snapshot
+  // Pull authoritative server state for all members BEFORE attempting to lock the snapshot
   let freshMembers: RoomMember[] = [];
   try {
     freshMembers = await fetchFreshRoomMembers(roomCode);
   } catch {
-    return null;
+    return { status: 'error' };
   }
+  const humanMembers = freshMembers.filter((m) => !m.isBot);
 
   try {
     return await runTransaction(db, async (txn) => {
       const snap = await txn.get(roomRef);
-      if (!snap.exists()) return null;
+      if (!snap.exists()) return { status: 'missing_room' as const };
       const room = mapRoomDoc(snap.data());
       if (room.startedAtMs !== expectedStartedAtMs) {
         // Stale call from a previous rematch — never overwrite!
-        return null;
+        return { status: 'missing_room' as const };
       }
-      if (room.finalResults && room.finalResults.matchKey === expectedKey) {
+      if (
+        room.finalResults &&
+        isCompleteFinalResults(room.finalResults, expectedKey)
+      ) {
         // Already frozen canonically by another device — return exact stored snapshot!
-        return room.finalResults;
+        return { status: 'finalized' as const, canonical: room.finalResults };
       }
+
+      if (humanMembers.length === 0) {
+        return { status: 'waiting' as const, pendingNames: [] };
+      }
+
+      // STRICT GUARD: every human member MUST have flushed final score/progress/challenge for this matchKey!
+      const notFlushed = humanMembers.filter(
+        (m) => m.matchKey !== expectedKey || m.flushedForMatchKey !== expectedKey
+      );
+      if (notFlushed.length > 0) {
+        return {
+          status: 'waiting' as const,
+          pendingNames: notFlushed.map((m) => m.displayName || 'Người chơi'),
+        };
+      }
+
       const now = Date.now();
-      const canonical = buildFinalResultsSnapshot(room, freshMembers, finalizedBy, now);
+      const canonical = buildFinalResultsSnapshot(room, humanMembers, finalizedBy, now);
+      if (
+        !isCompleteFinalResults(
+          canonical,
+          expectedKey,
+          humanMembers.map((m) => m.memberId)
+        )
+      ) {
+        return {
+          status: 'waiting' as const,
+          pendingNames: humanMembers.map((m) => m.displayName || 'Người chơi'),
+        };
+      }
+
       txn.update(roomRef, {
         status: 'finished',
         finalResults: canonical,
         updatedAtMs: now,
         updatedAt: serverTimestamp(),
       });
-      return canonical;
+      return { status: 'finalized' as const, canonical };
     });
   } catch {
-    return null;
+    return { status: 'error' };
   }
 }
 
@@ -676,34 +718,81 @@ export async function leaveRoom(roomCode: string, uid: string): Promise<void> {
   }
 }
 
+function isFiniteNum(val: unknown): val is number {
+  return typeof val === 'number' && Number.isFinite(val);
+}
+
 function mapFinalResultMember(raw: unknown): FinalResultMember | null {
   if (!raw || typeof raw !== 'object') return null;
   const d = raw as Record<string, unknown>;
-  const memberId = String(d.memberId || '').trim();
-  if (!memberId) return null;
+  const memberId = typeof d.memberId === 'string' ? d.memberId.trim() : '';
+  const displayName = typeof d.displayName === 'string' ? d.displayName.trim().slice(0, 28) : '';
+  if (!memberId || !displayName) return null;
+
+  // Strictly reject missing or invalid numeric/boolean fields — never default missing results to 0!
+  if (
+    !isFiniteNum(d.score) ||
+    !isFiniteNum(d.progress) ||
+    !isFiniteNum(d.rank) ||
+    !isFiniteNum(d.rankCoins) ||
+    !isFiniteNum(d.challengeCoins) ||
+    !isFiniteNum(d.totalCoins) ||
+    !isFiniteNum(d.expGained) ||
+    typeof d.challengeDone !== 'boolean' ||
+    d.syncedForMatch !== true ||
+    d.flushed !== true
+  ) {
+    return null;
+  }
+
+  const score = Math.round(d.score);
+  const progress = Math.round(d.progress);
+  const rank = Math.round(d.rank);
+  const rankCoins = Math.round(d.rankCoins);
+  const challengeCoins = Math.round(d.challengeCoins);
+  const totalCoins = Math.round(d.totalCoins);
+  const expGained = Math.round(d.expGained);
+
+  if (
+    score < 0 ||
+    score > 1000000 ||
+    progress < 0 ||
+    progress > 100 ||
+    rank < 1 ||
+    rank > 4 ||
+    rankCoins < 0 ||
+    challengeCoins < 0 ||
+    totalCoins < 0 ||
+    expGained < 0 ||
+    (!d.challengeDone && challengeCoins !== 0) ||
+    totalCoins !== rankCoins + challengeCoins
+  ) {
+    return null;
+  }
+
   return {
     memberId,
-    displayName: String(d.displayName || 'Người chơi').slice(0, 28),
-    avatarUrl: String(d.avatarUrl || '').slice(0, 260),
-    charId: String(d.charId || 'mai'),
+    displayName,
+    avatarUrl: typeof d.avatarUrl === 'string' ? d.avatarUrl.slice(0, 260) : '',
+    charId: typeof d.charId === 'string' && d.charId ? d.charId : 'mai',
     charStyle:
       d.charStyle === 'anime2d' || d.charStyle === 'pixar3d'
         ? d.charStyle
         : 'realistic',
-    score: sanitizeScore(d.score),
-    progress: sanitizeProgress(d.progress),
+    score,
+    progress,
     combo: sanitizeCombo(d.combo),
     spotsCleared: sanitizeSpots(d.spotsCleared),
     challengeCount: sanitizeChallengeCount(d.challengeCount),
-    challengeDone: Boolean(d.challengeDone),
+    challengeDone: d.challengeDone,
     finishedAtMs: sanitizeTimestamp(d.finishedAtMs),
-    rank: Math.max(1, Math.min(4, sanitizeChallengeCount(d.rank) || 4)),
-    rankCoins: Math.max(0, Math.round(Number(d.rankCoins) || 0)),
-    challengeCoins: Math.max(0, Math.round(Number(d.challengeCoins) || 0)),
-    totalCoins: Math.max(0, Math.round(Number(d.totalCoins) || 0)),
-    expGained: Math.max(0, Math.round(Number(d.expGained) || 0)),
-    syncedForMatch: Boolean(d.syncedForMatch),
-    flushed: Boolean(d.flushed),
+    rank,
+    rankCoins,
+    challengeCoins,
+    totalCoins,
+    expGained,
+    syncedForMatch: true,
+    flushed: true,
   };
 }
 
@@ -722,13 +811,19 @@ function mapChallenge(raw: unknown): RoomChallenge {
 function mapFinalResults(raw: unknown): FinalMatchResults | null {
   if (!raw || typeof raw !== 'object') return null;
   const fr = raw as Record<string, unknown>;
-  const matchKey = String(fr.matchKey || '').trim();
-  const roomCode = String(fr.roomCode || '').trim();
-  if (!matchKey || !roomCode || !Array.isArray(fr.rankedMembers)) return null;
-  const rankedMembers = fr.rankedMembers
-    .map(mapFinalResultMember)
-    .filter((m): m is FinalResultMember => m !== null);
-  return {
+  const matchKey = typeof fr.matchKey === 'string' ? fr.matchKey.trim() : '';
+  const roomCode = typeof fr.roomCode === 'string' ? fr.roomCode.trim() : '';
+  if (!matchKey || !roomCode || !Array.isArray(fr.rankedMembers) || fr.rankedMembers.length === 0) {
+    return null;
+  }
+  const rankedMembers: FinalResultMember[] = [];
+  for (const item of fr.rankedMembers) {
+    const mapped = mapFinalResultMember(item);
+    // Reject the entire snapshot if ANY member entry is missing required fields!
+    if (!mapped) return null;
+    rankedMembers.push(mapped);
+  }
+  const candidate: FinalMatchResults = {
     matchKey,
     roomCode,
     startedAtMs: sanitizeTimestamp(fr.startedAtMs),
@@ -738,6 +833,7 @@ function mapFinalResults(raw: unknown): FinalMatchResults | null {
     challenge: mapChallenge(fr.challenge),
     rankedMembers,
   };
+  return isCompleteFinalResults(candidate, matchKey) ? candidate : null;
 }
 
 function mapMemberDoc(id: string, data: Record<string, unknown>): RoomMember {
