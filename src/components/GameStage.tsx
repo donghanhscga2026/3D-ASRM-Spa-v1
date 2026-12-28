@@ -80,7 +80,7 @@ interface GameStageProps {
 }
 
 const CAMERA_TARGETS: Record<CameraPresetId, { pos: THREE.Vector3; target: THREE.Vector3 }> = {
-  front: { pos: new THREE.Vector3(0, 0.72, 3.85), target: new THREE.Vector3(0, 0.02, -0.05) },
+  front: { pos: new THREE.Vector3(0, 0.55, 5.45), target: new THREE.Vector3(0, -0.25, -0.05) },
   angle: { pos: new THREE.Vector3(1.25, 1.05, 3.85), target: new THREE.Vector3(0, -0.12, -0.05) },
 };
 
@@ -633,7 +633,7 @@ export const GameStage: React.FC<GameStageProps> = ({
     controls.dampingFactor = 0.07;
     controls.enablePan = false;
     controls.minDistance = 2.6;
-    controls.maxDistance = 4.6;
+    controls.maxDistance = 5.8;
     controls.minPolarAngle = Math.PI * 0.28;
     controls.maxPolarAngle = Math.PI * 0.52;
     controls.minAzimuthAngle = -Math.PI * 0.14;
