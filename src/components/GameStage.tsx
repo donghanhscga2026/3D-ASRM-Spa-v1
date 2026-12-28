@@ -151,6 +151,7 @@ export const GameStage: React.FC<GameStageProps> = ({
   const [whispers, setWhispers] = useState<WhisperWord[]>([]);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [dockTab, setDockTab] = useState<'tools' | 'scene'>('tools');
+  const [guideExpanded, setGuideExpanded] = useState(false);
   const [cameraPreset, setCameraPreset] = useState<CameraPresetId>('front');
   const [reward, setReward] = useState<SessionReward | null>(null);
   const [beforeSnap, setBeforeSnap] = useState<string | null>(null);
@@ -920,6 +921,10 @@ export const GameStage: React.FC<GameStageProps> = ({
       renderer.setSize(w, h);
     };
     window.addEventListener('resize', onResize);
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => onResize()) : null;
+    if (resizeObserver && mount) resizeObserver.observe(mount);
+    onResize();
 
     // Backup initial "before" snapshot if cached texture loaded synchronously
     window.setTimeout(() => {
@@ -1036,6 +1041,7 @@ export const GameStage: React.FC<GameStageProps> = ({
       window.clearTimeout(frameId);
       clearTimers();
       window.removeEventListener('resize', onResize);
+      resizeObserver?.disconnect();
       window.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
@@ -1067,480 +1073,535 @@ export const GameStage: React.FC<GameStageProps> = ({
   const pct = Math.min(100, Math.round(relax));
   const currentStepCfg = SPA_STEPS.find((s) => s.id === activeStep) || SPA_STEPS[0];
   const isDarkTheme = state.lighting === 'lavender';
+  const panelSurface = isDarkTheme
+    ? 'bg-[#261b3d] border-violet-400/35 text-violet-50'
+    : 'bg-white/95 border-purple-100 text-violet-950';
+  const subtleBtn = isDarkTheme
+    ? 'bg-violet-900/70 text-violet-100 hover:bg-violet-800 border-violet-500/30'
+    : 'bg-purple-50 text-violet-900 hover:bg-purple-100 border-purple-100';
+
+  const renderEnvButtons = (compactIconsOnly = false) => (
+    <>
+      <button
+        type="button"
+        onClick={() => setFreeRelaxMode((v) => !v)}
+        aria-label="Chế độ thư giãn tự do không điểm"
+        title="Chế độ tự do (không điểm / không giờ)"
+        className={`inline-flex items-center justify-center gap-1 rounded-xl border min-h-[40px] min-w-[40px] px-2 text-[11px] font-bold transition-colors cursor-pointer shrink-0 ${
+          freeRelaxMode
+            ? 'bg-emerald-500 border-emerald-500 text-white'
+            : subtleBtn
+        }`}
+      >
+        <Feather className="h-4 w-4 shrink-0" />
+        {!compactIconsOnly && <span className="truncate">Tự do</span>}
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          const next = !isAudioMuted;
+          audioEngine.setMuted(next);
+          setIsAudioMuted(next);
+        }}
+        aria-label={isAudioMuted ? 'Bật âm thanh' : 'Tắt âm thanh'}
+        title={isAudioMuted ? 'Bật âm thanh' : 'Tắt âm thanh'}
+        className={`inline-flex items-center justify-center rounded-xl border min-h-[40px] min-w-[40px] px-2 text-[11px] font-bold transition-colors cursor-pointer shrink-0 ${
+          isAudioMuted
+            ? 'bg-rose-100 border-rose-200 text-rose-700'
+            : subtleBtn
+        }`}
+      >
+        {isAudioMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+      </button>
+      <button
+        type="button"
+        onClick={onToggleRain}
+        aria-label="Bật/tắt tiếng mưa nền"
+        title="Tiếng mưa nền"
+        className={`inline-flex items-center justify-center gap-1 rounded-xl border min-h-[40px] min-w-[40px] px-2 text-[11px] font-bold transition-colors cursor-pointer shrink-0 ${
+          isRainOn ? 'bg-sky-500 border-sky-500 text-white' : subtleBtn
+        }`}
+      >
+        <CloudRain className="h-4 w-4 shrink-0" />
+        {!compactIconsOnly && <span className="truncate">Mưa</span>}
+      </button>
+      <button
+        type="button"
+        onClick={onTogglePad}
+        aria-label="Bật/tắt chuông thiền Spa"
+        title="Chuông thiền Spa"
+        className={`inline-flex items-center justify-center gap-1 rounded-xl border min-h-[40px] min-w-[40px] px-2 text-[11px] font-bold transition-colors cursor-pointer shrink-0 ${
+          isPadOn ? 'bg-emerald-500 border-emerald-500 text-white' : subtleBtn
+        }`}
+      >
+        <Music className="h-4 w-4 shrink-0" />
+        {!compactIconsOnly && <span className="truncate">Thiền</span>}
+      </button>
+      <button
+        type="button"
+        onClick={() => onNavigate('chars')}
+        aria-label="Đổi nhân vật"
+        title="Đổi nhân vật"
+        className={`inline-flex items-center justify-center gap-1 rounded-xl border min-h-[40px] min-w-[40px] px-2 text-[11px] font-bold transition-colors cursor-pointer shrink-0 ${subtleBtn}`}
+      >
+        <Users className="h-4 w-4 shrink-0" />
+        {!compactIconsOnly && <span className="truncate">NV</span>}
+      </button>
+    </>
+  );
+
+  const renderStepButtons = (vertical: boolean) =>
+    SPA_STEPS.map((step) => {
+      const pctStep = Math.round(stepProgress[step.id]);
+      const active = activeStep === step.id;
+      const done = pctStep >= 100;
+      const unlocked = freeRelaxMode || isStepUnlocked(step.id, stepProgress);
+      return (
+        <button
+          key={step.id}
+          type="button"
+          onClick={() => handleSelectStep(step.id)}
+          aria-disabled={!unlocked}
+          className={`inline-flex items-center gap-1.5 rounded-xl border px-2 text-[11px] font-bold transition-all shrink-0 ${
+            vertical ? 'w-full min-h-[40px] justify-between' : 'min-h-[40px] whitespace-nowrap'
+          } ${
+            !unlocked
+              ? isDarkTheme
+                ? 'bg-slate-800/70 border-slate-700 text-slate-400 cursor-not-allowed'
+                : 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+              : active
+                ? 'bg-pink-500 border-pink-500 text-white shadow-sm cursor-pointer'
+                : done
+                  ? isDarkTheme
+                    ? 'bg-emerald-900/60 border-emerald-500/60 text-emerald-200 cursor-pointer'
+                    : 'bg-emerald-50 border-emerald-300 text-emerald-800 cursor-pointer'
+                  : `${subtleBtn} cursor-pointer`
+          }`}
+        >
+          <span className="inline-flex items-center gap-1 min-w-0 truncate">
+            {done ? (
+              <Check className="h-3.5 w-3.5 shrink-0" />
+            ) : !unlocked ? (
+              <Lock className="h-3 w-3 shrink-0" />
+            ) : (
+              <span className="shrink-0">{step.index}.</span>
+            )}
+            <span className="truncate">{step.shortTitle}</span>
+          </span>
+          {vertical && (
+            <span className="text-[10px] opacity-80 tabular-nums shrink-0">{pctStep}%</span>
+          )}
+        </button>
+      );
+    });
 
   return (
-    <section className="relative z-10 flex-1 w-full max-w-full min-w-0 overflow-hidden bg-[#f7e7ef]">
-      {/* Isolated WebGL Mount Container */}
-      <div
-        ref={mountRef}
-        className="absolute inset-0 h-full w-full"
-        aria-label={`Phòng Spa 3D chăm sóc ${character.name}`}
-      />
-
-      {!webglReady && (
-        <div className="absolute inset-0 z-40 flex items-center justify-center bg-purple-50 p-6 text-center">
-          <div className="max-w-sm rounded-3xl bg-white p-6 shadow-md">
-            <h3 className="text-lg font-bold text-violet-950 mb-2">
-              Trình duyệt chưa hỗ trợ WebGL 3D
-            </h3>
-            <p className="text-sm text-slate-600 mb-4">
-              Hãy bật tăng tốc phần cứng trong trình duyệt để trải nghiệm phòng Spa 3D đầy đủ.
-            </p>
-            <button
-              type="button"
-              onClick={() => onNavigate('home')}
-              className="rounded-full bg-violet-600 px-5 py-2 text-sm font-bold text-white cursor-pointer"
-            >
-              Quay lại Trang chủ
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Floating ASMR whisper words */}
-      <div className="pointer-events-none absolute inset-0 overflow-hidden z-20">
-        {whispers.map((w) => (
-          <div
-            key={w.id}
-            className="fx-text absolute text-sm font-extrabold italic text-violet-950 whitespace-nowrap"
-            style={{
-              left: `${w.x}px`,
-              top: `${w.y}px`,
-              textShadow: '0 2px 10px rgba(255,255,255,0.95)',
-            }}
-          >
-            {w.text}
-          </div>
-        ))}
-      </div>
-
-      {/* Minimal Top HUD Strip (No backdrop-filter over WebGL!) */}
-      <div className="pointer-events-none absolute top-3 inset-x-3 md:inset-x-5 z-30 flex flex-wrap items-center justify-between gap-2">
-        {/* Session + Mood badge */}
+    <section
+      className={`relative z-10 flex-1 w-full max-w-full min-w-0 min-h-0 overflow-hidden ${
+        isDarkTheme ? 'bg-[#1c132e]' : 'bg-[#f7e7ef]'
+      }`}
+    >
+      <div className="play-stage-layout">
+        {/* ================= PORTRAIT TOP SLIM BAR (Outside Canvas) ================= */}
         <div
-          className={`pointer-events-auto flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-bold shadow-sm whitespace-nowrap ${
-            isDarkTheme
-              ? 'bg-[#2a1f42]/92 border-violet-400/40 text-violet-50'
-              : 'bg-white/94 border-purple-100 text-violet-950'
-          }`}
+          className={`play-area-top border-b px-2.5 py-1 flex items-center gap-2 min-w-0 shrink-0 ${panelSurface}`}
         >
-          <span>
-            Màn {state.sessionsCompleted + 1} · {character.name}
+          <span className="text-[11px] font-extrabold truncate shrink-0 max-w-[36%]">
+            {character.name}
           </span>
-          <span className="opacity-40">|</span>
-          <span className={isDarkTheme ? 'text-pink-200' : 'text-pink-700'}>
-            {moodText}
-          </span>
-        </div>
-
-        {/* Center Relaxation Meter / Free Relax Mode Badge */}
-        <div
-          className={`pointer-events-auto w-full sm:w-[320px] rounded-2xl border px-3.5 py-1.5 shadow-sm order-3 sm:order-2 ${
-            isDarkTheme
-              ? 'bg-[#2a1f42]/92 border-violet-400/40 text-white'
-              : 'bg-white/94 border-purple-100 text-violet-950'
-          }`}
-        >
           {freeRelaxMode ? (
-            <div className="flex items-center justify-between text-[11px] font-bold py-0.5">
-              <span className="inline-flex items-center gap-1 text-emerald-700">
-                <Feather className="h-3.5 w-3.5" />
-                Thư giãn tự do · Không điểm / Không giờ
-              </span>
-            </div>
+            <span className="text-[10px] font-bold text-emerald-600 truncate flex-1 text-right">
+              Tự do · Không điểm / giờ
+            </span>
           ) : (
-            <>
-              <div className="flex items-center justify-between text-[11px] font-bold mb-1 tabular-nums">
-                <span>
-                  Thư giãn {pct}% · Sạch da {spotsCleared}/8
-                </span>
-                <span className={isDarkTheme ? 'text-amber-300' : 'text-pink-700'}>
-                  +{sessionScore.toLocaleString('vi-VN')}
-                  {showCombo && combo > 1 ? ` (nhịp x${combo})` : ''}
-                </span>
-              </div>
-              <div className="h-2.5 w-full overflow-hidden rounded-full bg-purple-200/60">
+            <div className="flex items-center gap-1.5 flex-1 min-w-0">
+              <div className="h-1.5 flex-1 min-w-[40px] overflow-hidden rounded-full bg-purple-200/70">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-pink-400 to-amber-300 transition-[width] duration-150 ease-out"
+                  className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-pink-400 to-amber-300 transition-[width] duration-150"
                   style={{ width: `${pct}%` }}
                 />
               </div>
-            </>
+              <span className="text-[10px] font-black tabular-nums shrink-0 whitespace-nowrap">
+                {pct}% · {spotsCleared}/8
+              </span>
+            </div>
           )}
         </div>
 
-        {/* Right Controls */}
-        <div
-          className={`pointer-events-auto order-2 sm:order-3 flex flex-wrap items-center gap-1 rounded-full border px-2 py-1 shadow-sm ${
-            isDarkTheme
-              ? 'bg-[#2a1f42]/92 border-violet-400/40 text-violet-100'
-              : 'bg-white/94 border-purple-100 text-violet-950'
-          }`}
+        {/* ================= LANDSCAPE LEFT VERTICAL COLUMN (Outside Canvas) ================= */}
+        <aside
+          className={`play-area-left border-r p-2 gap-2 ${panelSurface}`}
+          aria-label="Thanh bước chăm sóc và tiến độ"
         >
-          <div className="hidden md:flex items-center gap-[2px] h-4 px-1" aria-hidden="true">
-            {waveHeights.map((h, i) => (
-              <div
-                key={i}
-                className="w-[3px] rounded-full bg-gradient-to-b from-pink-400 to-violet-400 transition-[height] duration-100"
-                style={{ height: `${h}px` }}
-              />
-            ))}
-          </div>
-          <button
-            type="button"
-            onClick={() => setFreeRelaxMode((v) => !v)}
-            title="Chuyển chế độ thư giãn không điểm"
-            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap min-h-[32px] ${
-              freeRelaxMode
-                ? 'bg-emerald-500 text-white'
-                : isDarkTheme
-                  ? 'bg-violet-900/70 text-violet-100 hover:bg-violet-800'
-                  : 'bg-purple-50 text-violet-900 hover:bg-purple-100'
-            }`}
-          >
-            <Feather className="h-3.5 w-3.5" />
-            Tự do
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const next = !isAudioMuted;
-              audioEngine.setMuted(next);
-              setIsAudioMuted(next);
-            }}
-            aria-label={isAudioMuted ? 'Bật âm thanh' : 'Tắt âm thanh'}
-            title={isAudioMuted ? 'Bật âm thanh' : 'Tắt âm thanh'}
-            className={`inline-flex items-center justify-center rounded-full px-2 py-1 text-[11px] font-bold transition-colors cursor-pointer min-h-[32px] ${
-              isAudioMuted
-                ? 'bg-rose-100 text-rose-700'
-                : isDarkTheme
-                  ? 'bg-violet-900/70 text-violet-100 hover:bg-violet-800'
-                  : 'bg-purple-50 text-violet-900 hover:bg-purple-100'
-            }`}
-          >
-            {isAudioMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
-          </button>
-          <button
-            type="button"
-            onClick={onToggleRain}
-            title="Bật/tắt tiếng mưa nền"
-            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap min-h-[32px] ${
-              isRainOn
-                ? 'bg-sky-500 text-white'
-                : isDarkTheme
-                  ? 'bg-violet-900/70 text-violet-100 hover:bg-violet-800'
-                  : 'bg-purple-50 text-violet-900 hover:bg-purple-100'
-            }`}
-          >
-            <CloudRain className="h-3.5 w-3.5" />
-            Mưa
-          </button>
-          <button
-            type="button"
-            onClick={onTogglePad}
-            title="Bật/tắt chuông thiền Spa"
-            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap min-h-[32px] ${
-              isPadOn
-                ? 'bg-emerald-500 text-white'
-                : isDarkTheme
-                  ? 'bg-violet-900/70 text-violet-100 hover:bg-violet-800'
-                  : 'bg-purple-50 text-violet-900 hover:bg-purple-100'
-            }`}
-          >
-            <Music className="h-3.5 w-3.5" />
-            Thiền
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('chars')}
-            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap min-h-[32px] ${
-              isDarkTheme
-                ? 'bg-violet-900/70 text-violet-100 hover:bg-violet-800'
-                : 'bg-purple-50 text-violet-900 hover:bg-purple-100'
-            }`}
-          >
-            <Users className="h-3.5 w-3.5" />
-            NV
-          </button>
-        </div>
-      </div>
-
-      {stepHintNotice && (
-        <div className="pointer-events-none absolute top-24 inset-x-0 z-30 flex justify-center px-3">
-          <div className="rounded-full bg-amber-50 border border-amber-300 px-4 py-1.5 text-xs font-bold text-amber-950 shadow-md">
-            {stepHintNotice}
-          </div>
-        </div>
-      )}
-
-      {/* Collapsible Unified Bottom Control Dock */}
-      <div className="pointer-events-none absolute bottom-3 inset-x-0 z-30 flex flex-col items-center px-3">
-        {/* Collapse Toggle Button */}
-        <button
-          type="button"
-          onClick={() => setDockCollapsed((c) => !c)}
-          className={`pointer-events-auto mb-1 inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-bold shadow-sm transition-colors cursor-pointer whitespace-nowrap ${
-            isDarkTheme
-              ? 'bg-[#2a1f42]/92 border-violet-400/40 text-violet-100'
-              : 'bg-white/95 border-purple-100 text-violet-950'
-          }`}
-        >
-          {dockCollapsed ? (
-            <>
-              <ChevronUp className="h-3.5 w-3.5" />
-              Mở bảng dụng cụ
-            </>
-          ) : (
-            <>
-              <ChevronDown className="h-3.5 w-3.5" />
-              Thu gọn (ngắm 3D)
-            </>
-          )}
-        </button>
-
-        {!dockCollapsed && (
-          <div
-            className={`pointer-events-auto w-full max-w-[940px] rounded-2xl border p-2.5 shadow-[0_12px_32px_rgba(32,16,58,0.22)] ${
-              isDarkTheme
-                ? 'bg-[#261b3d]/94 border-violet-400/35 text-white'
-                : 'bg-white/95 border-purple-100 text-violet-950'
-            }`}
-          >
-            {/* Top row of dock: 4 Skincare Steps + Tab switch */}
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-2 pb-2 border-b border-purple-200/40">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {SPA_STEPS.map((step) => {
-                  const pctStep = Math.round(stepProgress[step.id]);
-                  const active = activeStep === step.id;
-                  const done = pctStep >= 100;
-                  const unlocked = freeRelaxMode || isStepUnlocked(step.id, stepProgress);
-                  return (
-                    <button
-                      key={step.id}
-                      type="button"
-                      onClick={() => handleSelectStep(step.id)}
-                      aria-disabled={!unlocked}
-                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold whitespace-nowrap shrink-0 transition-all border ${
-                        !unlocked
-                          ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
-                          : active
-                            ? 'bg-pink-500 border-pink-500 text-white shadow-sm cursor-pointer'
-                            : done
-                              ? isDarkTheme
-                                ? 'bg-emerald-900/60 border-emerald-500/60 text-emerald-200 cursor-pointer'
-                                : 'bg-emerald-50 border-emerald-300 text-emerald-800 cursor-pointer'
-                              : isDarkTheme
-                                ? 'bg-violet-900/50 border-violet-500/30 text-violet-200 hover:bg-violet-800/60 cursor-pointer'
-                                : 'bg-purple-50 border-purple-100 text-violet-900 hover:bg-purple-100 cursor-pointer'
-                      }`}
-                    >
-                      {done ? (
-                        <Check className="h-3 w-3" />
-                      ) : !unlocked ? (
-                        <Lock className="h-3 w-3" />
-                      ) : (
-                        <span>{step.index}.</span>
-                      )}
-                      <span>{step.shortTitle}</span>
-                    </button>
-                  );
-                })}
+          <div className="rounded-2xl border border-purple-200/40 p-2 space-y-1">
+            <div className="text-xs font-extrabold leading-tight truncate">
+              Màn {state.sessionsCompleted + 1} · {character.name}
+            </div>
+            <div
+              className={`text-[10px] font-semibold truncate ${
+                isDarkTheme ? 'text-pink-200' : 'text-pink-700'
+              }`}
+            >
+              {moodText}
+            </div>
+            {freeRelaxMode ? (
+              <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-2 py-1 text-[10px] font-bold text-emerald-800">
+                Tự do · Không điểm
               </div>
+            ) : (
+              <div className="space-y-1 pt-0.5">
+                <div className="h-2 w-full overflow-hidden rounded-full bg-purple-200/60">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-pink-400 to-amber-300 transition-[width] duration-150"
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[10px] font-bold tabular-nums">
+                  <span>
+                    {pct}% · {spotsCleared}/8
+                  </span>
+                  <span className={isDarkTheme ? 'text-amber-300' : 'text-pink-700'}>
+                    +{sessionScore.toLocaleString('vi-VN')}
+                  </span>
+                </div>
+                {showCombo && combo > 1 && (
+                  <div className="text-[10px] font-black text-amber-600">Nhịp dịu ×{combo}</div>
+                )}
+              </div>
+            )}
+            <div className="flex items-center justify-center gap-[2px] h-3.5 pt-0.5" aria-hidden="true">
+              {waveHeights.map((h, i) => (
+                <div
+                  key={i}
+                  className="w-[3px] rounded-full bg-gradient-to-b from-pink-400 to-violet-400 transition-[height] duration-100"
+                  style={{ height: `${Math.min(12, h)}px` }}
+                />
+              ))}
+            </div>
+          </div>
 
-              <div className="flex items-center gap-1 shrink-0">
+          <div className="flex flex-col gap-1.5" aria-label="4 bước chăm sóc">
+            <div className="text-[10px] font-extrabold uppercase tracking-wide opacity-60 px-1">
+              4 bước
+            </div>
+            {renderStepButtons(true)}
+          </div>
+
+          <div className="mt-auto grid grid-cols-2 gap-1.5 pt-2 border-t border-purple-200/40">
+            {renderEnvButtons(false)}
+          </div>
+        </aside>
+
+        {/* ================= CENTER DEDICATED 3D CHARACTER STAGE (UNOBSTRUCTED) ================= */}
+        <div className="play-area-center">
+          <div
+            ref={mountRef}
+            className="h-full w-full"
+            aria-label={`Phòng Spa 3D chăm sóc ${character.name}`}
+          />
+
+          {!webglReady && (
+            <div className="absolute inset-0 z-40 flex items-center justify-center bg-purple-50 p-6 text-center">
+              <div className="max-w-sm rounded-3xl bg-white p-6 shadow-md">
+                <h3 className="text-lg font-bold text-violet-950 mb-2">
+                  Trình duyệt chưa hỗ trợ WebGL 3D
+                </h3>
+                <p className="text-sm text-slate-600 mb-4">
+                  Hãy bật tăng tốc phần cứng trong trình duyệt để trải nghiệm phòng Spa 3D đầy đủ.
+                </p>
                 <button
                   type="button"
-                  onClick={() => setDockTab('tools')}
-                  className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-bold cursor-pointer transition-colors ${
-                    dockTab === 'tools'
-                      ? 'bg-violet-600 text-white'
-                      : isDarkTheme
-                        ? 'text-violet-200 hover:bg-violet-800/50'
-                        : 'text-slate-600 hover:bg-purple-50'
-                  }`}
+                  onClick={() => onNavigate('home')}
+                  className="min-h-[42px] rounded-full bg-violet-600 px-5 py-2 text-sm font-bold text-white cursor-pointer"
                 >
-                  <Sparkles className="h-3 w-3" />
-                  Dụng cụ
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDockTab('scene')}
-                  className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-bold cursor-pointer transition-colors ${
-                    dockTab === 'scene'
-                      ? 'bg-violet-600 text-white'
-                      : isDarkTheme
-                        ? 'text-violet-200 hover:bg-violet-800/50'
-                        : 'text-slate-600 hover:bg-purple-50'
-                  }`}
-                >
-                  <Camera className="h-3 w-3" />
-                  Góc & Biểu cảm
+                  Quay lại Trang chủ
                 </button>
               </div>
             </div>
+          )}
 
-            {dockTab === 'tools' ? (
-              <div>
-                <div className="flex flex-wrap items-center gap-1.5 pb-0.5">
-                  {TOOLS.map((tool) => {
-                    const active = activeTool === tool.id;
-                    const recommended = currentStepCfg.recommendedTools.includes(tool.id);
-                    const isFav = tool.id === character.favTool;
-                    return (
-                      <button
-                        key={tool.id}
-                        type="button"
-                        onClick={() => {
-                          audioEngine.playChime('click');
-                          setActiveTool(tool.id);
-                        }}
-                        title={isFav ? `Sở thích của ${character.name}` : tool.label}
-                        className={`flex items-center gap-1.5 rounded-xl border-2 px-2.5 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
-                          active
-                            ? 'bg-pink-50 border-pink-400 text-pink-900 shadow-sm -translate-y-0.5'
-                            : recommended
-                              ? isDarkTheme
-                                ? 'bg-violet-800/80 border-amber-300/60 text-white hover:bg-violet-700'
-                                : 'bg-amber-50/70 border-amber-300 text-violet-950 hover:bg-amber-100/80'
-                              : isDarkTheme
-                                ? 'bg-violet-900/50 border-transparent text-violet-100 hover:bg-violet-800'
-                                : 'bg-purple-50/70 border-transparent text-violet-900 hover:bg-purple-100'
-                        }`}
-                      >
-                        <span className="text-base leading-none">{tool.icon}</span>
-                        <span>{tool.label}</span>
-                        {isFav && (
-                          <span className="text-[10px] text-rose-500 font-black">♥</span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-                <p
-                  className={`mt-1.5 text-xs font-medium leading-snug ${
-                    isDarkTheme ? 'text-violet-200' : 'text-slate-600'
-                  }`}
-                >
-                  Bước {currentStepCfg.index}: {currentStepCfg.hint} · Không sao nếu chạm nhầm, cứ thử lại nhé!
-                </p>
-                <div
-                  className={`mt-1.5 flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-xs font-semibold ${
-                    isDarkTheme
-                      ? 'bg-sky-900/50 text-sky-100'
-                      : 'bg-sky-50 text-sky-900 border border-sky-200/70'
-                  }`}
-                >
-                  <span className="text-sm shrink-0">{STEP_TIPS[activeStep].icon}</span>
-                  <span>{STEP_TIPS[activeStep].text}</span>
-                </div>
+          {/* Floating ASMR whisper words */}
+          <div className="pointer-events-none absolute inset-0 overflow-hidden z-20">
+            {whispers.map((w) => (
+              <div
+                key={w.id}
+                className="fx-text absolute text-sm font-extrabold italic text-violet-950 whitespace-nowrap"
+                style={{
+                  left: `${w.x}px`,
+                  top: `${w.y}px`,
+                  textShadow: '0 2px 10px rgba(255,255,255,0.95)',
+                }}
+              >
+                {w.text}
               </div>
-            ) : (
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                {/* Camera Presets */}
-                <div className="flex flex-wrap items-center gap-1">
-                  {CAMERA_PRESETS.map((cam) => (
-                    <button
-                      key={cam.id}
-                      type="button"
-                      onClick={() => handleSelectCamera(cam.id)}
-                      className={`rounded-full px-2.5 py-1 text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
-                        cameraPreset === cam.id
-                          ? 'bg-pink-500 text-white'
-                          : isDarkTheme
-                            ? 'bg-violet-900/60 text-violet-100 hover:bg-violet-800'
-                            : 'bg-purple-50 text-violet-900 hover:bg-purple-100'
-                      }`}
-                    >
-                      {cam.label}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Lighting Presets */}
-                <div className="flex flex-wrap items-center gap-1">
-                  {(Object.keys(LIGHTING_PRESETS) as LightingPresetId[]).map((lid) => {
-                    const p = LIGHTING_PRESETS[lid];
-                    const active = state.lighting === lid;
-                    return (
-                      <button
-                        key={lid}
-                        type="button"
-                        onClick={() => {
-                          audioEngine.playChime('click');
-                          onChangeLighting(lid);
-                        }}
-                        className={`rounded-full px-2.5 py-1 text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
-                          active
-                            ? 'bg-amber-400 text-amber-950'
-                            : isDarkTheme
-                              ? 'bg-violet-900/60 text-violet-100 hover:bg-violet-800'
-                              : 'bg-purple-50 text-violet-900 hover:bg-purple-100'
-                        }`}
-                      >
-                        {p.label}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Character Style Switcher (3 Styles) */}
-                <div className="flex flex-wrap items-center gap-1">
-                  {(
-                    [
-                      { id: 'realistic', label: 'Tả thực' },
-                      { id: 'anime2d', label: '2D Nhật' },
-                      { id: 'pixar3d', label: '3D Pixar' },
-                    ] as const
-                  ).map((st) => (
-                    <button
-                      key={st.id}
-                      type="button"
-                      onClick={() => {
-                        audioEngine.playChime('click');
-                        onChangeCharacterStyle(st.id);
-                      }}
-                      className={`rounded-full px-2.5 py-1 text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
-                        state.characterStyle === st.id
-                          ? 'bg-emerald-500 text-white'
-                          : isDarkTheme
-                            ? 'bg-violet-900/60 text-violet-100 hover:bg-violet-800'
-                            : 'bg-purple-50 text-violet-900 hover:bg-purple-100'
-                      }`}
-                    >
-                      {st.label}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Quick 7 Mood Buttons */}
-                <div className="flex flex-wrap items-center gap-1 w-full pt-1 border-t border-purple-200/30">
-                  {MOOD_PRESETS.map((preset) => (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => {
-                        if (idleTimerRef.current !== null) {
-                          window.clearTimeout(idleTimerRef.current);
-                        }
-                        triggerMood(preset.id, preset.pillText);
-                        scheduleSadMood();
-                      }}
-                      className={`rounded-full px-2.5 py-1 text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors ${
-                        mood === preset.id
-                          ? 'bg-rose-500 text-white'
-                          : isDarkTheme
-                            ? 'bg-violet-900/60 text-violet-100 hover:bg-violet-800'
-                            : 'bg-purple-50 text-violet-900 hover:bg-purple-100'
-                      }`}
-                    >
-                      {preset.emoji} {preset.shortLabel}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
+            ))}
           </div>
-        )}
+
+          {/* Ephemeral locked-step notice at very top edge only when triggered */}
+          {stepHintNotice && (
+            <div className="pointer-events-none absolute top-2 inset-x-2 z-30 flex justify-center">
+              <div className="max-w-full rounded-full bg-amber-50/95 border border-amber-300 px-3 py-1 text-[11px] font-bold text-amber-950 shadow-md text-center">
+                {stepHintNotice}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* ================= RIGHT VERTICAL COLUMN (Landscape) / BOTTOM 1/3 DOCK (Portrait) ================= */}
+        <aside
+          className={`play-area-right border-t flex flex-col gap-1.5 p-1.5 md:p-2 ${panelSurface}`}
+          aria-label="Bảng dụng cụ và góc nhìn"
+        >
+          {/* Dock Header: Tab Switch + Portrait Secondary Env Icons + Collapse Handle */}
+          <div className="flex items-center justify-between gap-1 shrink-0 min-w-0">
+            <div className="flex items-center gap-1 min-w-0 overflow-x-auto no-scrollbar">
+              <button
+                type="button"
+                onClick={() => {
+                  setDockCollapsed(false);
+                  setDockTab('tools');
+                }}
+                className={`inline-flex items-center justify-center gap-1 rounded-xl px-2 min-h-[40px] text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  dockTab === 'tools' && !dockCollapsed ? 'bg-violet-600 text-white' : subtleBtn
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                <span>Dụng cụ</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDockCollapsed(false);
+                  setDockTab('scene');
+                }}
+                className={`inline-flex items-center justify-center gap-1 rounded-xl px-2 min-h-[40px] text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  dockTab === 'scene' && !dockCollapsed ? 'bg-violet-600 text-white' : subtleBtn
+                }`}
+              >
+                <Camera className="h-3.5 w-3.5 shrink-0" />
+                <span>Góc</span>
+              </button>
+              <div className="portrait-play-only items-center gap-1 shrink-0">
+                {renderEnvButtons(true)}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDockCollapsed((c) => !c)}
+              aria-label={dockCollapsed ? 'Mở bảng dụng cụ' : 'Thu gọn bảng dụng cụ'}
+              title={dockCollapsed ? 'Mở bảng' : 'Thu gọn'}
+              className={`inline-flex items-center justify-center rounded-xl border min-h-[40px] min-w-[40px] px-2 text-[11px] font-bold cursor-pointer shrink-0 ${subtleBtn}`}
+            >
+              {dockCollapsed ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+            </button>
+          </div>
+
+          {!dockCollapsed && (
+            <>
+              {/* Portrait-only compact single-row 4-step strip */}
+              <div className="portrait-play-only items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 shrink-0">
+                {renderStepButtons(false)}
+              </div>
+
+              {dockTab === 'tools' ? (
+                <div className="flex flex-col gap-1.5 min-w-0">
+                  {/* Single-row horizontal scroll on portrait; crisp 2-col grid on landscape */}
+                  <div className="flex overflow-x-auto no-scrollbar gap-1.5 pb-0.5 portrait-play-only">
+                    {TOOLS.map((tool) => {
+                      const active = activeTool === tool.id;
+                      const recommended = currentStepCfg.recommendedTools.includes(tool.id);
+                      const isFav = tool.id === character.favTool;
+                      return (
+                        <button
+                          key={tool.id}
+                          type="button"
+                          onClick={() => {
+                            audioEngine.playChime('click');
+                            setActiveTool(tool.id);
+                          }}
+                          title={isFav ? `Sở thích của ${character.name}` : tool.label}
+                          className={`flex flex-col items-center justify-center rounded-xl border-2 min-w-[60px] min-h-[48px] px-2 py-1 text-[10px] font-bold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+                            active
+                              ? 'bg-pink-50 border-pink-400 text-pink-900 shadow-sm'
+                              : recommended
+                                ? isDarkTheme
+                                  ? 'bg-violet-800/80 border-amber-300/60 text-white'
+                                  : 'bg-amber-50 border-amber-300 text-violet-950'
+                                : isDarkTheme
+                                  ? 'bg-violet-900/50 border-transparent text-violet-100'
+                                  : 'bg-purple-50 border-transparent text-violet-900'
+                          }`}
+                        >
+                          <span className="text-lg leading-none">
+                            {tool.icon}
+                            {isFav ? <span className="text-[9px] text-rose-500 ml-0.5">♥</span> : null}
+                          </span>
+                          <span className="mt-0.5 leading-tight">{tool.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Landscape vertical 2-col tool grid */}
+                  <div className="hidden landscape-play-grid grid-cols-2 gap-1.5">
+                    {TOOLS.map((tool) => {
+                      const active = activeTool === tool.id;
+                      const recommended = currentStepCfg.recommendedTools.includes(tool.id);
+                      const isFav = tool.id === character.favTool;
+                      return (
+                        <button
+                          key={tool.id}
+                          type="button"
+                          onClick={() => {
+                            audioEngine.playChime('click');
+                            setActiveTool(tool.id);
+                          }}
+                          title={isFav ? `Sở thích của ${character.name}` : tool.label}
+                          className={`flex flex-col items-center justify-center rounded-xl border-2 min-h-[48px] px-1.5 py-1.5 text-[10px] font-bold leading-tight text-center transition-all cursor-pointer ${
+                            active
+                              ? 'bg-pink-50 border-pink-400 text-pink-900 shadow-sm'
+                              : recommended
+                                ? isDarkTheme
+                                  ? 'bg-violet-800/80 border-amber-300/60 text-white hover:bg-violet-700'
+                                  : 'bg-amber-50 border-amber-300 text-violet-950 hover:bg-amber-100'
+                                : isDarkTheme
+                                  ? 'bg-violet-900/50 border-transparent text-violet-100 hover:bg-violet-800'
+                                  : 'bg-purple-50 border-transparent text-violet-900 hover:bg-purple-100'
+                          }`}
+                        >
+                          <span className="text-lg leading-none">
+                            {tool.icon}
+                            {isFav ? <span className="text-[9px] text-rose-500 ml-0.5">♥</span> : null}
+                          </span>
+                          <span className="mt-0.5 truncate max-w-full">{tool.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Short one-line expandable guide */}
+                  <button
+                    type="button"
+                    onClick={() => setGuideExpanded((v) => !v)}
+                    className={`w-full rounded-xl border px-2.5 py-1.5 min-h-[36px] text-left text-[11px] font-semibold cursor-pointer transition-colors ${
+                      isDarkTheme
+                        ? 'bg-sky-900/45 border-sky-700/50 text-sky-100'
+                        : 'bg-sky-50 border-sky-200/80 text-sky-900'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="shrink-0">{STEP_TIPS[activeStep].icon}</span>
+                      <span className={guideExpanded ? 'leading-snug' : 'truncate'}>
+                        {guideExpanded
+                          ? `B${currentStepCfg.index}: ${currentStepCfg.hint} — ${STEP_TIPS[activeStep].text}`
+                          : `B${currentStepCfg.index}: ${currentStepCfg.hint}`}
+                      </span>
+                      <span className="ml-auto shrink-0 text-[10px] opacity-70">
+                        {guideExpanded ? '▲' : '▼'}
+                      </span>
+                    </div>
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2 text-[10px]">
+                  <div>
+                    <div className="font-bold opacity-60 mb-1">Góc máy</div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {CAMERA_PRESETS.map((cam) => (
+                        <button
+                          key={cam.id}
+                          type="button"
+                          onClick={() => handleSelectCamera(cam.id)}
+                          className={`min-h-[38px] rounded-xl px-1.5 font-bold cursor-pointer truncate ${
+                            cameraPreset === cam.id ? 'bg-pink-500 text-white' : subtleBtn
+                          }`}
+                        >
+                          {cam.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="font-bold opacity-60 mb-1">Ánh sáng</div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {(Object.keys(LIGHTING_PRESETS) as LightingPresetId[]).map((lid) => {
+                        const p = LIGHTING_PRESETS[lid];
+                        const active = state.lighting === lid;
+                        return (
+                          <button
+                            key={lid}
+                            type="button"
+                            onClick={() => {
+                              audioEngine.playChime('click');
+                              onChangeLighting(lid);
+                            }}
+                            className={`min-h-[38px] rounded-xl px-1.5 font-bold cursor-pointer truncate ${
+                              active ? 'bg-amber-400 text-amber-950' : subtleBtn
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="font-bold opacity-60 mb-1">Phong cách</div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { id: 'realistic', label: 'Tả thực' },
+                          { id: 'anime2d', label: '2D Nhật' },
+                          { id: 'pixar3d', label: '3D Pixar' },
+                        ] as const
+                      ).map((st) => (
+                        <button
+                          key={st.id}
+                          type="button"
+                          onClick={() => {
+                            audioEngine.playChime('click');
+                            onChangeCharacterStyle(st.id);
+                          }}
+                          className={`min-h-[38px] rounded-xl px-1 font-bold cursor-pointer truncate ${
+                            state.characterStyle === st.id ? 'bg-emerald-500 text-white' : subtleBtn
+                          }`}
+                        >
+                          {st.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="font-bold opacity-60 mb-1">Biểu cảm</div>
+                    <div className="flex flex-wrap gap-1">
+                      {MOOD_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => {
+                            if (idleTimerRef.current !== null) {
+                              window.clearTimeout(idleTimerRef.current);
+                            }
+                            triggerMood(preset.id, preset.pillText);
+                            scheduleSadMood();
+                          }}
+                          className={`min-h-[36px] rounded-xl px-2 font-bold cursor-pointer whitespace-nowrap ${
+                            mood === preset.id ? 'bg-rose-500 text-white' : subtleBtn
+                          }`}
+                        >
+                          {preset.emoji} {preset.shortLabel}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </aside>
       </div>
 
       {/* Glow-Up Before/After Comparison Modal */}

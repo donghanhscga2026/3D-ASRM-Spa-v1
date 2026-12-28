@@ -19,6 +19,8 @@ import {
   Coins,
   Sparkles,
   Shuffle,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { CHARACTERS, MOOD_PRESETS, SKILLS, TOOLS, TOOL_MAP } from '../data/gameData';
 import {
@@ -258,6 +260,9 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
   const [startingMatch, setStartingMatch] = useState(false);
   const [lobbyError, setLobbyError] = useState<string | null>(null);
   const [lookBusy, setLookBusy] = useState(false);
+  const [arenaTab, setArenaTab] = useState<'tools' | 'beds'>('tools');
+  const [arenaGuideOpen, setArenaGuideOpen] = useState(false);
+  const [arenaDockCollapsed, setArenaDockCollapsed] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const strokingRef = useRef(false);
@@ -2549,104 +2554,260 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     );
   }
 
+  const challengeProgressText = (myFinalEntry ? myFinalEntry.challengeDone : challengeDone)
+    ? '✓ Xong'
+    : `${Math.min(
+        activeChallenge.targetTool === 'extract'
+          ? clearedSpots.length
+          : activeChallenge.targetTool === 'combo'
+            ? myCombo
+            : challengeCount,
+        activeChallenge.targetCount
+      )}/${activeChallenge.targetCount}`;
+
+  const renderLiveBedsList = () => (
+    <div className="space-y-1.5 min-w-0">
+      {Array.from({ length: 4 }).map((_, slotIdx) => {
+        const m = rankedMembers[slotIdx];
+        if (!m) {
+          return (
+            <div
+              key={`empty_${slotIdx}`}
+              className="rounded-xl border border-dashed border-purple-200/90 bg-purple-50/40 p-1.5 flex items-center gap-1.5 text-purple-400 min-w-0"
+            >
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-purple-100 text-[10px] font-black text-purple-400 tabular-nums">
+                {slotIdx + 1}
+              </span>
+              <span className="text-[10px] font-bold truncate">Giường {slotIdx + 1} · Trống</span>
+            </div>
+          );
+        }
+        const ch = CHARACTERS.find((c) => c.id === m.charId) || CHARACTERS[0];
+        const isMe = m.memberId === userUid;
+        const stale = !isMemberConnected(m);
+        const mpEmoji = MOOD_PRESETS.find((x) => x.id === m.mood)?.emoji || '😌';
+        return (
+          <div
+            key={m.memberId}
+            className={`rounded-xl border p-1.5 min-w-0 ${
+              isMe ? 'bg-pink-50 border-pink-300' : 'bg-purple-50/40 border-purple-100'
+            }`}
+          >
+            <div className="flex items-center gap-1.5 mb-1 min-w-0">
+              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-violet-600 text-[10px] font-black text-white tabular-nums">
+                {slotIdx + 1}
+              </span>
+              <div className="h-7 w-7 rounded-lg overflow-hidden border border-white shrink-0">
+                <CharacterAvatar
+                  character={ch}
+                  style={normalizeCharacterStyle(m.charStyle)}
+                  angle={normalizeViewAngle(m.viewAngle)}
+                />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-[11px] font-extrabold text-violet-950 truncate flex items-center gap-1 min-w-0">
+                  <span className="truncate">{m.displayName}</span>
+                  {stale && (
+                    <span className="inline-flex shrink-0 text-rose-600" title="Mất kết nối">
+                      <WifiOff className="h-3 w-3" />
+                    </span>
+                  )}
+                </div>
+                <div className="text-[10px] text-slate-600 tabular-nums font-semibold truncate">
+                  {m.syncedForMatch ? (
+                    <>
+                      {mpEmoji} {TOOL_MAP[m.activeTool]?.icon || '🫧'}{' '}
+                      <strong className="text-violet-900">{m.score.toLocaleString('vi-VN')}đ</strong>
+                      {m.challengeDone && <span className="ml-1 text-emerald-700 font-bold">✓</span>}
+                    </>
+                  ) : (
+                    <span className="text-slate-400">Đồng bộ...</span>
+                  )}
+                </div>
+              </div>
+              <span className="text-[10px] font-black text-pink-700 tabular-nums shrink-0 whitespace-nowrap">
+                {m.syncedForMatch ? `${Math.round(m.progress)}%` : '—'}
+              </span>
+            </div>
+            <div className="h-1 w-full overflow-hidden rounded-full bg-white">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-violet-400 to-pink-400 transition-[width] duration-150"
+                style={{ width: `${m.syncedForMatch ? Math.min(100, m.progress) : 0}%` }}
+              />
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+
   return (
-    <section className="relative z-10 flex-1 w-full max-w-full min-w-0 overflow-y-auto overflow-x-clip px-2.5 py-2 md:px-4 md:py-2.5 flex flex-col gap-2">
+    <section className="relative z-10 flex-1 w-full max-w-full min-w-0 min-h-0 overflow-hidden bg-gradient-to-br from-[#fdf2f8] via-[#f5f3ff] to-[#e0f2fe] flex flex-col">
       {/* Effect toast */}
       {effectToast && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 max-w-[92vw] text-center rounded-full bg-violet-950 px-4 py-1.5 text-xs font-bold text-white shadow-lg">
+        <div className="pointer-events-none fixed top-14 left-1/2 -translate-x-1/2 z-50 max-w-[92vw] text-center rounded-full bg-violet-950 px-4 py-1.5 text-xs font-bold text-white shadow-lg">
           {effectToast}
         </div>
       )}
 
       {buildMismatchVersion && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-300 bg-rose-50 px-3 py-1.5 text-[11px] font-bold text-rose-900">
-          <span>
-            Lệch phiên bản ({BUILD_VERSION} ≠ {buildMismatchVersion}) — tải lại trang để tránh sai lệch kết quả!
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-rose-50 border-b border-rose-300 px-3 py-1 text-[11px] font-bold text-rose-900 shrink-0">
+          <span className="truncate">
+            Lệch phiên bản ({BUILD_VERSION} ≠ {buildMismatchVersion}) — hãy tải lại!
           </span>
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="rounded-full bg-rose-600 px-2.5 py-0.5 text-[10px] font-bold text-white cursor-pointer"
+            className="min-h-[32px] rounded-full bg-rose-600 px-3 text-[10px] font-bold text-white cursor-pointer shrink-0"
           >
             Tải lại
           </button>
         </div>
       )}
 
-      {/* Top Match Strip */}
-      <div className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2 rounded-2xl bg-white/95 border border-purple-100 px-3 py-1.5 shadow-sm">
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs font-extrabold text-violet-950">
-          <span className="rounded-full bg-pink-100 px-2.5 py-0.5 text-pink-800 whitespace-nowrap">
-            Phòng {activeRoomCode}
-          </span>
-          <button
-            type="button"
-            onClick={() => void handleCopyInviteLink(activeRoomCode)}
-            className="inline-flex items-center gap-1 rounded-full bg-sky-100 border border-sky-200 px-2 py-0.5 text-[11px] font-bold text-sky-900 hover:bg-sky-200 cursor-pointer whitespace-nowrap"
-          >
-            {copiedLink ? <Check className="h-3 w-3" /> : <Link2 className="h-3 w-3" />}
-            {copiedLink ? 'Đã chép link!' : 'Link mời'}
-          </button>
-          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] text-amber-900 tabular-nums max-w-full truncate">
-            <Target className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{activeChallenge.title}</span>{' '}
-            {(myFinalEntry ? myFinalEntry.challengeDone : challengeDone)
-              ? '✓ Xong'
-              : `(${Math.min(
-                  activeChallenge.targetTool === 'extract'
-                    ? clearedSpots.length
-                    : activeChallenge.targetTool === 'combo'
-                      ? myCombo
-                      : challengeCount,
-                  activeChallenge.targetCount
-                )}/${activeChallenge.targetCount})`}
-          </span>
-        </div>
-        <div className="flex items-center gap-2 text-xs font-black tabular-nums shrink-0">
-          <span className={`${timeLeft <= 15 && isPlayingLive ? 'text-rose-600 animate-pulse' : 'text-violet-900'}`}>
-            ⏱ {isResultsVisible ? '0s' : `${timeLeft}s`}
-          </span>
-          <button
-            type="button"
-            onClick={() => void handleLeave()}
-            className="rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 cursor-pointer"
-          >
-            Rời
-          </button>
-        </div>
-      </div>
-
-      {/* Main 2-column Arena — min-w-0 & flexible grid prevents clipping or horizontal scroll */}
-      <div className="grid w-full min-w-0 grid-cols-1 lg:grid-cols-[minmax(0,1.22fr)_minmax(280px,0.78fr)] gap-2.5 flex-1 min-h-0">
-        {/* MY INTERACTIVE SPA BED */}
-        <div className="min-w-0 overflow-hidden rounded-3xl bg-white/95 border-2 border-pink-300 p-2.5 md:p-3 flex flex-col gap-2 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-1 text-xs font-bold min-w-0">
-            <span className="text-violet-950 flex items-center gap-1.5 min-w-0 truncate">
-              <span className="truncate">
-                Giường của bạn · {myDisplayName} ({myChar.name} · {getStyleShortLabel(myBedStyle)} · {getAngleShortLabel(myBedAngle)})
+      <div className="multi-arena-layout p-1.5 md:p-2">
+        {/* ================= PORTRAIT TOP SLIM BAR (Outside Character Bed) ================= */}
+        <div className="multi-area-top rounded-2xl bg-white/95 border border-purple-100 px-2 py-1.5 shadow-sm flex flex-col gap-1">
+          <div className="flex items-center justify-between gap-1.5 min-w-0">
+            <div className="flex items-center gap-1 min-w-0 text-[11px] font-extrabold text-violet-950">
+              <span className="rounded-lg bg-pink-100 px-2 py-0.5 text-pink-800 whitespace-nowrap shrink-0">
+                {activeRoomCode}
               </span>
-              {isSlowed && (
-                <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-sky-200 px-2 py-0.5 text-[10px] text-sky-900">
-                  <Snowflake className="h-3 w-3" /> Làn gió mát
-                </span>
-              )}
-            </span>
-            <span className="text-pink-700 tabular-nums shrink-0 whitespace-nowrap">
-              {myScore.toLocaleString('vi-VN')} điểm · {Math.round(myProgress)}% (×{myCombo})
+              <span className="text-amber-800 inline-flex items-center gap-0.5 truncate">
+                <Target className="h-3 w-3 shrink-0" />
+                <span className="truncate">{challengeProgressText}</span>
+              </span>
+              <span
+                className={`tabular-nums shrink-0 font-black ${
+                  timeLeft <= 15 && isPlayingLive ? 'text-rose-600 animate-pulse' : 'text-violet-900'
+                }`}
+              >
+                ⏱{isResultsVisible ? '0s' : `${timeLeft}s`}
+              </span>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => void handleCopyInviteLink(activeRoomCode)}
+                aria-label="Sao chép link mời phòng"
+                title="Link mời phòng"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-sky-100 border border-sky-200 text-sky-900 cursor-pointer"
+              >
+                {copiedLink ? <Check className="h-4 w-4" /> : <Link2 className="h-4 w-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleLeave()}
+                aria-label="Rời phòng"
+                className="min-h-[40px] rounded-xl border border-rose-200 bg-rose-50 px-2.5 text-[11px] font-bold text-rose-700 cursor-pointer"
+              >
+                Rời
+              </button>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-purple-100">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-pink-400 to-amber-300 transition-[width] duration-150"
+                style={{ width: `${Math.min(100, myProgress)}%` }}
+              />
+            </div>
+            <span className="text-[10px] font-black text-pink-700 tabular-nums shrink-0">
+              {myScore.toLocaleString('vi-VN')}đ · {Math.round(myProgress)}% ×{myCombo}
             </span>
           </div>
+        </div>
 
-          <div className="h-2 w-full overflow-hidden rounded-full bg-purple-100 shrink-0">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-pink-400 to-amber-300 transition-[width] duration-150"
-              style={{ width: `${Math.min(100, myProgress)}%` }}
-            />
+        {/* ================= LANDSCAPE LEFT VERTICAL COLUMN (Match Info + Tools) ================= */}
+        <aside
+          className="multi-area-left rounded-2xl bg-white/95 border border-purple-100 p-2 gap-2 shadow-sm"
+          aria-label="Thông tin trận và dụng cụ"
+        >
+          <div className="space-y-1.5 border-b border-purple-100 pb-2">
+            <div className="flex items-center justify-between gap-1 text-[11px] font-extrabold">
+              <span className="rounded-lg bg-pink-100 px-2 py-0.5 text-pink-800 whitespace-nowrap">
+                {activeRoomCode}
+              </span>
+              <span
+                className={`tabular-nums font-black ${
+                  timeLeft <= 15 && isPlayingLive ? 'text-rose-600 animate-pulse' : 'text-violet-900'
+                }`}
+              >
+                ⏱ {isResultsVisible ? '0s' : `${timeLeft}s`}
+              </span>
+            </div>
+            <div className="text-[10px] font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 truncate">
+              <Target className="h-3 w-3 inline mr-1" />
+              {activeChallenge.title} ({challengeProgressText})
+            </div>
+            <div className="space-y-1">
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-purple-100">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-pink-400 to-amber-300 transition-[width] duration-150"
+                  style={{ width: `${Math.min(100, myProgress)}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[10px] font-black text-pink-700 tabular-nums">
+                <span>{myScore.toLocaleString('vi-VN')}đ</span>
+                <span>{Math.round(myProgress)}% · ×{myCombo}</span>
+              </div>
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => void handleCopyInviteLink(activeRoomCode)}
+                className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1 rounded-xl bg-sky-100 border border-sky-200 text-[10px] font-bold text-sky-900 cursor-pointer"
+              >
+                {copiedLink ? <Check className="h-3.5 w-3.5" /> : <Link2 className="h-3.5 w-3.5" />}
+                <span>{copiedLink ? 'Đã chép' : 'Link mời'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleLeave()}
+                className="min-h-[38px] rounded-xl border border-rose-200 bg-rose-50 px-2.5 text-[10px] font-bold text-rose-700 cursor-pointer"
+              >
+                Rời
+              </button>
+            </div>
           </div>
 
-          {/* Interactive Character Surface — scales cleanly to fit one desktop screen */}
+          <div className="grid grid-cols-2 gap-1.5">
+            {TOOLS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setActiveTool(t.id)}
+                className={`flex flex-col items-center justify-center min-h-[46px] rounded-xl border-2 px-1 py-1 text-[10px] font-bold leading-tight cursor-pointer ${
+                  activeTool === t.id
+                    ? 'bg-pink-50 border-pink-400 text-pink-900 shadow-sm'
+                    : 'bg-purple-50/80 border-transparent text-violet-900 hover:bg-purple-100'
+                }`}
+              >
+                <span className="text-base leading-none">{t.icon}</span>
+                <span className="mt-0.5 truncate max-w-full">{t.label}</span>
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setArenaGuideOpen((v) => !v)}
+            className="mt-auto w-full rounded-xl bg-sky-50 border border-sky-200 px-2 py-1.5 text-left text-[10px] font-semibold text-sky-900 cursor-pointer"
+          >
+            <div className="flex items-center gap-1 min-w-0">
+              <span className={arenaGuideOpen ? 'leading-snug' : 'truncate'}>
+                {arenaGuideOpen ? RANKING_RULE_TEXT : 'Luật chấm điểm'}
+              </span>
+              <span className="ml-auto shrink-0">{arenaGuideOpen ? '▲' : '▼'}</span>
+            </div>
+          </button>
+        </aside>
+
+        {/* ================= CENTER UNOBSTRUCTED CHARACTER BED ================= */}
+        <div className="multi-area-center p-1">
           <div
-            className={`relative mx-auto w-full max-w-[min(320px,39dvh)] lg:max-w-[min(340px,43dvh)] aspect-square overflow-hidden rounded-3xl border-2 shadow-inner select-none touch-none ${
-              isSlowed ? 'border-sky-400 ring-4 ring-sky-200' : 'border-pink-200'
+            className={`relative h-full max-h-full max-w-full aspect-square overflow-hidden rounded-3xl border-2 shadow-inner select-none touch-none ${
+              isSlowed ? 'border-sky-400 ring-4 ring-sky-200' : 'border-pink-300 bg-white'
             }`}
             onPointerDown={(e) => {
               strokingRef.current = true;
@@ -2677,191 +2838,193 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                   }}
                   aria-label="Gắp mụn"
                   style={{ left: `${pt.x}%`, top: `${pt.y}%` }}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 h-4 w-4 rounded-full bg-rose-400/90 border border-white shadow-sm hover:scale-125 transition-transform cursor-pointer"
+                  className="absolute -translate-x-1/2 -translate-y-1/2 h-5 w-5 rounded-full bg-rose-400/90 border-2 border-white shadow-sm hover:scale-125 transition-transform cursor-pointer"
                 />
               )
             )}
-            <div className="pointer-events-none absolute top-2 left-2 rounded-full bg-white/90 px-2.5 py-0.5 text-[11px] font-bold text-violet-950 shadow-sm">
-              {MOOD_PRESETS.find((mp) => mp.id === myMood)?.emoji || '😌'}{' '}
-              {MOOD_PRESETS.find((mp) => mp.id === myMood)?.shortLabel}
+            <div className="pointer-events-none absolute top-1.5 left-1.5 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-bold text-violet-950 shadow-sm">
+              {MOOD_PRESETS.find((mp) => mp.id === myMood)?.emoji || '😌'}
+              {isSlowed ? ' ✨' : ''}
             </div>
           </div>
+        </div>
 
-          {/* Tools Row — wraps cleanly with NO horizontal scrollbar */}
-          <div className="flex flex-wrap items-center justify-center gap-1.5">
-            {TOOLS.map((t) => (
+        {/* ================= RIGHT VERTICAL COLUMN (Landscape) / BOTTOM 1/3 DOCK (Portrait) ================= */}
+        <aside
+          className="multi-area-right rounded-2xl bg-white/95 border border-purple-100 p-2 shadow-sm flex flex-col gap-1.5"
+          aria-label="Bảng xếp hạng, kỹ năng và dụng cụ"
+        >
+          {/* Portrait Dock Header */}
+          <div className="portrait-play-only items-center justify-between gap-1 shrink-0">
+            <div className="flex items-center gap-1">
               <button
-                key={t.id}
-                type="button"
-                onClick={() => setActiveTool(t.id)}
-                className={`inline-flex items-center gap-1 rounded-xl border-2 px-2 py-1 text-[11px] font-bold whitespace-nowrap cursor-pointer ${
-                  activeTool === t.id
-                    ? 'bg-pink-50 border-pink-400 text-pink-900'
-                    : 'bg-purple-50/70 border-transparent text-violet-900 hover:bg-purple-100'
-                }`}
-              >
-                <span>{t.icon}</span>
-                <span>{t.label}</span>
-              </button>
-            ))}
-          </div>
-
-          {/* 4 Skills with Cooldowns */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 min-w-0">
-            {SKILLS.map((sk) => {
-              const cd = skillCooldowns[sk.id];
-              return (
-                <button
-                  key={sk.id}
-                  type="button"
-                  disabled={cd > 0 || !isPlayingLive}
-                  onClick={() => handleUseSkill(sk.id)}
-                  className={`rounded-xl px-2.5 py-2 text-left text-white shadow-sm transition-all cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed bg-gradient-to-r ${sk.color}`}
-                >
-                  <div className="flex items-center justify-between text-xs font-extrabold">
-                    <span>
-                      {sk.icon} {sk.name}
-                    </span>
-                    {cd > 0 && <span className="tabular-nums">{cd}s</span>}
-                  </div>
-                  <div className="text-[10px] opacity-90 leading-tight mt-0.5 line-clamp-1">
-                    {cd > 0 ? 'Đang hồi chiêu' : sk.desc}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-                {/* Safe Preset Cheer Phrases (No free-text chat!) */}
-          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-purple-100">
-            <span className="text-[11px] font-bold text-violet-700 mr-1">Cổ vũ bạn:</span>
-            {CHEER_PHRASES.map((cp) => (
-              <button
-                key={cp.id}
                 type="button"
                 onClick={() => {
-                  if (!roomCode || !userUid) return;
-                  audioEngine.playChime('click');
-                  const text = `${cp.emoji} ${cp.label}`;
-                  void sendMemberCheer(roomCode, userUid, text);
-                  setEffectToast(`Bạn đã gửi: ${text}`);
-                  window.setTimeout(() => setEffectToast(null), 1800);
+                  setArenaDockCollapsed(false);
+                  setArenaTab('tools');
                 }}
-                className="rounded-full border border-pink-200 bg-pink-50 px-2.5 py-1 text-[11px] font-bold text-pink-800 hover:bg-pink-100 cursor-pointer whitespace-nowrap"
+                className={`min-h-[40px] rounded-xl px-2.5 text-[11px] font-bold cursor-pointer ${
+                  arenaTab === 'tools' && !arenaDockCollapsed
+                    ? 'bg-violet-600 text-white'
+                    : 'bg-purple-50 text-violet-900'
+                }`}
               >
-                {cp.emoji} {cp.label}
+                Dụng cụ &amp; Kỹ năng
               </button>
-            ))}
-          </div>
-        </div>
-
-        {/* LIVE ALL 4 BEDS + RANKING (min-w-0 prevents right-edge clipping!) */}
-        <div className="flex flex-col gap-2 min-w-0 overflow-hidden">
-          <div className="rounded-3xl bg-white/95 border border-purple-100 p-3 shadow-sm flex-1 min-w-0 overflow-hidden">
-            <div className="text-xs font-extrabold text-violet-950 mb-1 flex flex-wrap items-center justify-between gap-1.5 min-w-0">
-              <span className="flex items-center gap-1.5 min-w-0">
-                <Trophy className="h-4 w-4 text-amber-500 shrink-0" />
-                <span className="truncate">Cả 4 giường đấu trực tiếp</span>
-              </span>
-              <span className="text-[10px] font-bold text-slate-500 tabular-nums shrink-0">
-                {humanMembers.filter((m) => isMemberConnected(m)).length}/4 trực tuyến
-              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setArenaDockCollapsed(false);
+                  setArenaTab('beds');
+                }}
+                className={`min-h-[40px] rounded-xl px-2.5 text-[11px] font-bold cursor-pointer ${
+                  arenaTab === 'beds' && !arenaDockCollapsed
+                    ? 'bg-violet-600 text-white'
+                    : 'bg-purple-50 text-violet-900'
+                }`}
+              >
+                4 giường ({humanMembers.filter((m) => isMemberConnected(m)).length})
+              </button>
             </div>
-            <p className="text-[10px] font-semibold text-violet-700 bg-purple-50/80 border border-purple-100 rounded-lg px-2 py-1 mb-2 leading-snug">
-              {RANKING_RULE_TEXT}
-            </p>
-            <div className="space-y-2 min-w-0">
-              {Array.from({ length: 4 }).map((_, slotIdx) => {
-                const m = rankedMembers[slotIdx];
-                if (!m) {
-                  return (
-                    <div
-                      key={`empty_${slotIdx}`}
-                      className="rounded-2xl border-2 border-dashed border-purple-200/90 bg-purple-50/40 p-2.5 flex items-center gap-2 text-purple-400 min-w-0"
-                    >
-                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-purple-100 text-[11px] font-black text-purple-400 tabular-nums">
-                        {slotIdx + 1}
-                      </span>
-                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-dashed border-purple-200 bg-white/70">
-                        <Users className="h-4 w-4 text-purple-300" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-bold text-purple-500 truncate">
-                          Giường {slotIdx + 1} · Trống
-                        </div>
-                        <div className="text-[10px] text-purple-400 truncate">
-                          Không có người chơi / bot
-                        </div>
-                      </div>
-                    </div>
-                  );
-                }
+            <button
+              type="button"
+              onClick={() => setArenaDockCollapsed((c) => !c)}
+              aria-label={arenaDockCollapsed ? 'Mở bảng dưới' : 'Thu gọn bảng dưới'}
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-purple-50 border border-purple-100 text-violet-900 cursor-pointer shrink-0"
+            >
+              {arenaDockCollapsed ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+            </button>
+          </div>
 
-                const ch = CHARACTERS.find((c) => c.id === m.charId) || CHARACTERS[0];
-                const isMe = m.memberId === userUid;
-                const stale = !isMemberConnected(m);
-                const mpEmoji = MOOD_PRESETS.find((x) => x.id === m.mood)?.emoji || '😌';
-                return (
-                  <div
-                    key={m.memberId}
-                    className={`rounded-2xl border p-2 min-w-0 ${
-                      isMe ? 'bg-pink-50 border-pink-300' : 'bg-purple-50/40 border-purple-100'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 mb-1 min-w-0">
-                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-violet-600 text-[11px] font-black text-white tabular-nums">
-                        {slotIdx + 1}
-                      </span>
-                      <div className="h-9 w-9 rounded-xl overflow-hidden border border-white shrink-0">
-                        <CharacterAvatar
-                          character={ch}
-                          style={normalizeCharacterStyle(m.charStyle)}
-                          angle={normalizeViewAngle(m.viewAngle)}
-                        />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-extrabold text-violet-950 truncate flex items-center gap-1 min-w-0">
-                          <span className="truncate">{m.displayName}</span>
-                          {stale && (
-                            <span className="inline-flex shrink-0 items-center gap-0.5 text-[9px] text-rose-600" title="Mất kết nối">
-                              <WifiOff className="h-3 w-3" />
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[10px] text-slate-600 tabular-nums font-semibold truncate">
-                          {m.syncedForMatch ? (
-                            <>
-                              {mpEmoji} {TOOL_MAP[m.activeTool]?.icon || '🫧'}{' '}
-                              <strong className="text-violet-900">
-                                {m.score.toLocaleString('vi-VN')}đ
-                              </strong>
-                              <span className="ml-1 text-[9px] text-slate-500">
-                                ({getStyleShortLabel(m.charStyle)})
-                              </span>
-                              {m.challengeDone && (
-                                <span className="ml-1 text-emerald-700 font-bold">✓ TT</span>
-                              )}
-                            </>
-                          ) : (
-                            <span className="text-slate-400">Đang đồng bộ...</span>
-                          )}
-                        </div>
-                      </div>
-                      <span className="text-xs font-black text-pink-700 tabular-nums shrink-0 whitespace-nowrap pl-1">
-                        {m.syncedForMatch ? `${Math.round(m.progress)}%` : '—'}
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-violet-400 to-pink-400 transition-[width] duration-150"
-                        style={{ width: `${m.syncedForMatch ? Math.min(100, m.progress) : 0}%` }}
-                      />
-                    </div>
+          {/* Portrait Body */}
+          {!arenaDockCollapsed && (
+            <div className="portrait-play-only flex-col gap-1.5 min-w-0">
+              {arenaTab === 'tools' ? (
+                <>
+                  <div className="flex overflow-x-auto no-scrollbar gap-1.5 pb-0.5">
+                    {TOOLS.map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setActiveTool(t.id)}
+                        className={`flex flex-col items-center justify-center min-w-[58px] min-h-[46px] rounded-xl border-2 px-1.5 text-[10px] font-bold whitespace-nowrap shrink-0 cursor-pointer ${
+                          activeTool === t.id
+                            ? 'bg-pink-50 border-pink-400 text-pink-900'
+                            : 'bg-purple-50/70 border-transparent text-violet-900'
+                        }`}
+                      >
+                        <span className="text-base leading-none">{t.icon}</span>
+                        <span className="mt-0.5">{t.label}</span>
+                      </button>
+                    ))}
                   </div>
-                );
-              })}
+                  <div className="flex overflow-x-auto no-scrollbar gap-1.5">
+                    {SKILLS.map((sk) => {
+                      const cd = skillCooldowns[sk.id];
+                      return (
+                        <button
+                          key={sk.id}
+                          type="button"
+                          disabled={cd > 0 || !isPlayingLive}
+                          onClick={() => handleUseSkill(sk.id)}
+                          className={`min-h-[40px] shrink-0 rounded-xl px-2.5 text-[11px] font-extrabold text-white shadow-sm cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed bg-gradient-to-r ${sk.color}`}
+                        >
+                          {sk.icon} {sk.name}
+                          {cd > 0 ? ` ${cd}s` : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="flex overflow-x-auto no-scrollbar gap-1">
+                    {CHEER_PHRASES.map((cp) => (
+                      <button
+                        key={cp.id}
+                        type="button"
+                        onClick={() => {
+                          if (!roomCode || !userUid) return;
+                          audioEngine.playChime('click');
+                          const text = `${cp.emoji} ${cp.label}`;
+                          void sendMemberCheer(roomCode, userUid, text);
+                          setEffectToast(`Bạn đã gửi: ${text}`);
+                          window.setTimeout(() => setEffectToast(null), 1800);
+                        }}
+                        className="min-h-[36px] shrink-0 rounded-full border border-pink-200 bg-pink-50 px-2.5 text-[10px] font-bold text-pink-800 cursor-pointer whitespace-nowrap"
+                      >
+                        {cp.emoji} {cp.label}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                renderLiveBedsList()
+              )}
+            </div>
+          )}
+
+          {/* Landscape Right Column: Live 4 Beds + Support Skills + Cheers */}
+          <div className="landscape-play-only flex-col gap-2 min-w-0">
+            <div>
+              <div className="text-[11px] font-extrabold text-violet-950 mb-1 flex items-center justify-between gap-1">
+                <span className="flex items-center gap-1 truncate">
+                  <Trophy className="h-3.5 w-3.5 text-amber-500 shrink-0" />
+                  <span className="truncate">4 giường trực tiếp</span>
+                </span>
+                <span className="text-[10px] font-bold text-slate-500 tabular-nums shrink-0">
+                  {humanMembers.filter((m) => isMemberConnected(m)).length}/4
+                </span>
+              </div>
+              {renderLiveBedsList()}
+            </div>
+
+            <div className="pt-1.5 border-t border-purple-100">
+              <div className="text-[10px] font-extrabold text-violet-800 mb-1">Thẻ hỗ trợ &amp; cổ vũ</div>
+              <div className="grid grid-cols-2 gap-1">
+                {SKILLS.map((sk) => {
+                  const cd = skillCooldowns[sk.id];
+                  return (
+                    <button
+                      key={sk.id}
+                      type="button"
+                      disabled={cd > 0 || !isPlayingLive}
+                      onClick={() => handleUseSkill(sk.id)}
+                      className={`min-h-[42px] rounded-xl px-1.5 py-1 text-left text-white shadow-sm cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed bg-gradient-to-r ${sk.color}`}
+                    >
+                      <div className="flex items-center justify-between text-[10px] font-extrabold gap-0.5">
+                        <span className="truncate">
+                          {sk.icon} {sk.name}
+                        </span>
+                        {cd > 0 && <span className="tabular-nums shrink-0">{cd}s</span>}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="pt-1.5 border-t border-purple-100">
+              <div className="text-[10px] font-extrabold text-pink-700 mb-1">Cổ vũ nhanh</div>
+              <div className="flex flex-wrap gap-1">
+                {CHEER_PHRASES.map((cp) => (
+                  <button
+                    key={cp.id}
+                    type="button"
+                    onClick={() => {
+                      if (!roomCode || !userUid) return;
+                      audioEngine.playChime('click');
+                      const text = `${cp.emoji} ${cp.label}`;
+                      void sendMemberCheer(roomCode, userUid, text);
+                      setEffectToast(`Bạn đã gửi: ${text}`);
+                      window.setTimeout(() => setEffectToast(null), 1800);
+                    }}
+                    className="min-h-[34px] rounded-full border border-pink-200 bg-pink-50 px-2 text-[10px] font-bold text-pink-800 hover:bg-pink-100 cursor-pointer whitespace-nowrap"
+                  >
+                    {cp.emoji} {cp.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
-        </div>
+        </aside>
       </div>
 
       {/* Match Results Modal — 2-column compact layout on md+ so ranking, rewards, Before/After & buttons fit ONE screen! */}

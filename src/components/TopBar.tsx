@@ -49,20 +49,31 @@ export const TopBar: React.FC<TopBarProps> = ({
   ];
 
   const showMobileNav = activeScreen !== 'game' && activeScreen !== 'multiplayer';
+  const isPlayCompact = activeScreen === 'game' || activeScreen === 'multiplayer';
 
   return (
-    <div className="relative z-30 w-full max-w-full min-w-0 overflow-x-clip bg-white/88 backdrop-blur-md border-b border-purple-100/80">
-      <header className="flex w-full min-w-0 items-center justify-between gap-2 md:gap-4 px-3 py-2 md:px-6 md:py-2.5">
+    <div className="relative z-30 w-full max-w-full min-w-0 overflow-x-clip bg-white/88 backdrop-blur-md border-b border-purple-100/80 shrink-0">
+      <header
+        className={`flex w-full min-w-0 items-center justify-between gap-2 md:gap-4 ${
+          isPlayCompact
+            ? 'px-2.5 py-1 md:px-4 md:py-1.5'
+            : 'px-3 py-2 md:px-6 md:py-2.5'
+        }`}
+      >
         {/* Brand */}
         <button
           type="button"
           onClick={() => onNavigate('home')}
-          className="flex items-center gap-2 text-left shrink-0 whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-pink-400 rounded-xl pr-1 cursor-pointer"
+          className="flex items-center gap-1.5 text-left shrink-0 whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-pink-400 rounded-xl pr-1 cursor-pointer min-h-[40px]"
         >
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-pink-400 to-violet-500 text-white shadow-sm">
-            <Headphones className="h-4.5 w-4.5" />
+          <span
+            className={`flex items-center justify-center rounded-xl bg-gradient-to-br from-pink-400 to-violet-500 text-white shadow-sm ${
+              isPlayCompact ? 'h-8 w-8' : 'h-9 w-9'
+            }`}
+          >
+            <Headphones className="h-4 w-4" />
           </span>
-          <span className="font-bold tracking-tight text-violet-950 text-[15px] md:text-base whitespace-nowrap">
+          <span className="font-bold tracking-tight text-violet-950 text-[14px] md:text-base whitespace-nowrap">
             ASMR Spa
           </span>
         </button>
