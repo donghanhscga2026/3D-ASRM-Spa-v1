@@ -814,3 +814,52 @@ test('B5.3.6 visual overhaul invariants: no picture frame, no stray eye/mouth ar
   assert.ok(!mpSrc.includes('BLEMISH_POSITIONS'), 'Hardcoded BLEMISH_POSITIONS must be removed');
 });
 
+test('B5.3.6 portrait texture regression: safe loader, pure RGB alphaMap, pillow Z-clearance, mount order', () => {
+  const stripComments = (src: string) =>
+    src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+
+  const utilsRaw = fs.readFileSync('src/three/portraitTextureUtils.ts', 'utf8');
+  const utilsCode = stripComments(utilsRaw);
+  assert.ok(!utilsCode.includes('destination-in'), 'portraitTextureUtils must not use destination-in');
+  assert.ok(!utilsCode.includes('TextureLoader'), 'portraitTextureUtils must not use THREE.TextureLoader');
+  assert.ok(utilsCode.includes('naturalWidth > 0'), 'portraitTextureUtils must verify naturalWidth > 0');
+  assert.ok(utilsCode.includes('export function createFeatheredPortraitAlpha'));
+  assert.ok(utilsCode.includes('export function createPortraitPlaceholderTexture'));
+  assert.ok(utilsCode.includes('export function loadSafePortraitTexture'));
+  assert.ok(utilsCode.includes('export const PORTRAIT_RENDER_ORDER'));
+
+  const builderPaths = [
+    'src/three/spaSceneBuilder.ts',
+    'src/three/anime2dCharacterBuilder.ts',
+    'src/three/pixar3dCharacterBuilder.ts',
+  ];
+  for (const p of builderPaths) {
+    const code = stripComments(fs.readFileSync(p, 'utf8'));
+    assert.ok(!code.includes('new THREE.TextureLoader'), `${p} must not use THREE.TextureLoader`);
+    assert.ok(!code.includes('destination-in'), `${p} must not use destination-in`);
+    assert.ok(code.includes('loadSafePortraitTexture'), `${p} must use loadSafePortraitTexture`);
+    assert.ok(code.includes('createFeatheredPortraitAlpha'), `${p} must use createFeatheredPortraitAlpha`);
+    assert.ok(code.includes('createPortraitPlaceholderTexture'), `${p} must use createPortraitPlaceholderTexture`);
+    assert.ok(code.includes('PORTRAIT_RENDER_ORDER'), `${p} must use PORTRAIT_RENDER_ORDER`);
+    assert.ok(code.includes('isDisposed'), `${p} must guard async texture callbacks with isDisposed`);
+  }
+
+  // Verify spa bed pillow sits strictly behind portraitMesh (z >= 0)
+  const spaSrc = fs.readFileSync('src/three/spaSceneBuilder.ts', 'utf8');
+  const scaleMatch = spaSrc.match(/pillowBody\.scale\.set\([^,]+,\s*[^,]+,\s*([-\d.]+)\)/);
+  const posMatch = spaSrc.match(/pillowBody\.position\.set\([^,]+,\s*[^,]+,\s*([-\d.]+)\)/);
+  assert.ok(scaleMatch && posMatch, 'pillowBody scale/position must be defined');
+  const frontZ = Number(posMatch[1]) + 1.58 * Number(scaleMatch[1]);
+  assert.ok(frontZ < -0.05, `pillowBody front Z (${frontZ.toFixed(3)}) must stay behind -0.05`);
+
+  // Verify beforeAfterImage does not unconditionally force crossOrigin='anonymous'
+  const baCode = stripComments(fs.readFileSync('src/lib/beforeAfterImage.ts', 'utf8'));
+  assert.ok(!/function loadImage[\s\S]{0,200}img\.crossOrigin\s*=\s*'anonymous'/.test(baCode), 'beforeAfterImage must try no-crossOrigin first for same-origin URLs');
+  assert.ok(baCode.includes('naturalWidth > 0'), 'beforeAfterImage must validate naturalWidth > 0');
+
+  // Verify GameStage calls setCharacterStyle before setCharacter during mount
+  const stageSrc = fs.readFileSync('src/components/GameStage.tsx', 'utf8');
+  const mountIdx = stageSrc.indexOf('rig.setCharacterStyle(state.characterStyle)');
+  const charIdx = stageSrc.indexOf('rig.setCharacter(characterRef.current');
+  assert.ok(mountIdx !== -1 && charIdx !== -1 && mountIdx < charIdx, 'GameStage must call setCharacterStyle before setCharacter on mount');
+});

@@ -17,18 +17,40 @@ export interface BeforeAfterExportInput {
   afterSrc: string | null;
 }
 
-function loadImage(src: string): Promise<HTMLImageElement | null> {
+function loadImageAttempt(
+  src: string,
+  crossOriginMode: 'none' | 'anonymous'
+): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
-    if (!src) {
-      resolve(null);
-      return;
-    }
     const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => resolve(img);
+    img.referrerPolicy = 'no-referrer';
+    if (crossOriginMode === 'anonymous') {
+      img.crossOrigin = 'anonymous';
+    }
+    img.onload = () => resolve(img.naturalWidth > 0 ? img : null);
     img.onerror = () => resolve(null);
     img.src = src;
   });
+}
+
+function loadImage(src: string): Promise<HTMLImageElement | null> {
+  if (!src) return Promise.resolve(null);
+  let sameOrigin = true;
+  if (!src.startsWith('data:') && !src.startsWith('blob:') && typeof window !== 'undefined') {
+    try {
+      sameOrigin = new URL(src, window.location.href).origin === window.location.origin;
+    } catch {
+      sameOrigin = true;
+    }
+  }
+  if (sameOrigin) {
+    return loadImageAttempt(src, 'none').then(
+      (img) => img || loadImageAttempt(src, 'anonymous')
+    );
+  }
+  return loadImageAttempt(src, 'anonymous').then(
+    (img) => img || loadImageAttempt(src, 'none')
+  );
 }
 
 function drawRoundedRect(

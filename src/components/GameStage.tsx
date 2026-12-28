@@ -277,12 +277,6 @@ export const GameStage: React.FC<GameStageProps> = ({
   }, [state.equipped.head, state.equipped.decor, state.equipped.skin]);
 
   useEffect(() => {
-    if (rigRef.current) {
-      rigRef.current.setCharacterStyle(state.characterStyle);
-    }
-  }, [state.characterStyle]);
-
-  useEffect(() => {
     isRainOnRef.current = isRainOn;
     if (rainPointsRef.current) {
       rainPointsRef.current.visible = isRainOn;
@@ -431,13 +425,28 @@ export const GameStage: React.FC<GameStageProps> = ({
   }, []);
 
   useEffect(() => {
+    if (rigRef.current) {
+      rigRef.current.setCharacterStyle(state.characterStyle);
+      if (!completedRef.current && relaxRef.current < 5) {
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            beforeSnapRef.current = captureSnapshot();
+          });
+        });
+      }
+    }
+  }, [captureSnapshot, state.characterStyle]);
+
+  useEffect(() => {
     characterRef.current = character;
     if (rigRef.current) {
       rigRef.current.setCharacter(character, () => {
         if (!completedRef.current && relaxRef.current < 5) {
-          window.setTimeout(() => {
-            beforeSnapRef.current = captureSnapshot();
-          }, 60);
+          window.requestAnimationFrame(() => {
+            window.requestAnimationFrame(() => {
+              beforeSnapRef.current = captureSnapshot();
+            });
+          });
         }
       });
     }
@@ -689,12 +698,14 @@ export const GameStage: React.FC<GameStageProps> = ({
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
     const textures = createProceduralTextures(maxAniso);
     const rig = buildSpaScene(textures, maxAniso);
-    rig.setCharacter(characterRef.current, () => {
-      window.setTimeout(() => {
-        beforeSnapRef.current = captureSnapshot();
-      }, 100);
-    });
     rig.setCharacterStyle(state.characterStyle);
+    rig.setCharacter(characterRef.current, () => {
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          beforeSnapRef.current = captureSnapshot();
+        });
+      });
+    });
     rig.setEquipped(state.equipped.head, state.equipped.decor);
     rig.setLightingColors(initLighting);
     scene.add(rig.root);

@@ -2,12 +2,18 @@ import * as THREE from 'three';
 import { CharacterData, MoodId, ToolId } from '../types/game';
 import { getBlemishUVsForLook, getFaceLandmarksForLook } from '../lib/faceLandmarks';
 import { BlemishSpot } from './spaSceneBuilder';
+import {
+  createFeatheredPortraitAlpha,
+  createPortraitPlaceholderTexture,
+  loadSafePortraitTexture,
+  PORTRAIT_RENDER_ORDER,
+} from './portraitTextureUtils';
 
 export interface Anime2DCharacterRig {
   group: THREE.Group;
   hitMesh: THREE.Mesh;
   blemishes: BlemishSpot[];
-  setCharacter: (char: CharacterData) => void;
+  setCharacter: (char: CharacterData, onLoaded?: () => void) => void;
   setEquipped: (head: string | null) => void;
   setMoodVisual: (mood: MoodId, glowFactor: number) => void;
   paintStroke: (uv: THREE.Vector2 | undefined, tool: ToolId) => void;
@@ -58,65 +64,7 @@ function uvToLocal(u: number, v: number, zOffset = 0): THREE.Vector3 {
   );
 }
 
-/**
- * Soft organic feathered alpha mask so the character melts seamlessly into
- * the 3D spa pillow behind and soft blanket in front — no rectangular frame look.
- */
-function createFeatheredPortraitAlpha(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 512;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#000000';
-  ctx.fillRect(0, 0, 512, 512);
 
-  // Soft pillow-shaped oval core (100% opaque across all face landmarks)
-  const g = ctx.createRadialGradient(256, 240, 128, 256, 256, 242);
-  g.addColorStop(0, 'rgba(255,255,255,1)');
-  g.addColorStop(0.76, 'rgba(255,255,255,1)');
-  g.addColorStop(0.92, 'rgba(255,255,255,0.6)');
-  g.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 512, 512);
-
-  // Gentle extra shoulder width down into the draped blanket
-  const bodyG = ctx.createRadialGradient(256, 390, 90, 256, 405, 220);
-  bodyG.addColorStop(0, 'rgba(255,255,255,0.95)');
-  bodyG.addColorStop(0.78, 'rgba(255,255,255,0.65)');
-  bodyG.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = bodyG;
-  ctx.fillRect(0, 240, 512, 272);
-
-  // Clean outer fade on all 4 edges so zero hard border ever shows
-  ctx.globalCompositeOperation = 'destination-in';
-  const fadeTop = ctx.createLinearGradient(0, 0, 0, 62);
-  fadeTop.addColorStop(0, 'rgba(0,0,0,0)');
-  fadeTop.addColorStop(1, 'rgba(0,0,0,1)');
-  ctx.fillStyle = fadeTop;
-  ctx.fillRect(0, 0, 512, 62);
-  ctx.fillStyle = '#000000';
-  ctx.fillRect(0, 62, 512, 450);
-
-  const fadeL = ctx.createLinearGradient(0, 0, 48, 0);
-  fadeL.addColorStop(0, 'rgba(0,0,0,0)');
-  fadeL.addColorStop(1, 'rgba(0,0,0,1)');
-  ctx.fillStyle = fadeL;
-  ctx.fillRect(0, 0, 48, 512);
-  ctx.fillStyle = '#000000';
-  ctx.fillRect(48, 0, 464, 512);
-
-  const fadeR = ctx.createLinearGradient(464, 0, 512, 0);
-  fadeR.addColorStop(0, 'rgba(0,0,0,1)');
-  fadeR.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = fadeR;
-  ctx.fillRect(464, 0, 48, 512);
-  ctx.fillStyle = '#000000';
-  ctx.fillRect(0, 0, 464, 512);
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.needsUpdate = true;
-  return tex;
-}
 
 function createSoftGlowTexture(r: number, g: number, b: number): THREE.CanvasTexture {
   const c = document.createElement('canvas');
@@ -156,24 +104,29 @@ export function buildAnime2DCharacter(
   _woodMat: THREE.MeshStandardMaterial
 ): Anime2DCharacterRig {
   const group = new THREE.Group();
-  const textureLoader = new THREE.TextureLoader();
   const portraitCache = new Map<string, THREE.Texture>();
   let activeToken = 0;
+  let isDisposed = false;
 
-  // Soft feathered alpha mask — NO wooden picture frame or bezel
-  const softAlpha = createFeatheredPortraitAlpha();
+  // Soft feathered RGB alpha mask — NO wooden picture frame or bezel
+  const softAlpha = createFeatheredPortraitAlpha(10, 46);
+  const placeholderTex = createPortraitPlaceholderTexture();
 
   // Main Curved 2D Anime Portrait nestled directly on the 3D spa pillow
   const portraitGeo = buildCurvedGeometry(PORTRAIT_SIZE, 48, 0);
   const portraitMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
+    map: placeholderTex,
     alphaMap: softAlpha,
     transparent: true,
+    opacity: 0,
     roughness: 0.92,
     metalness: 0.0,
     envMapIntensity: 0.08,
+    depthWrite: true,
   });
   const portraitMesh = new THREE.Mesh(portraitGeo, portraitMat);
+  portraitMesh.renderOrder = PORTRAIT_RENDER_ORDER.portrait;
   group.add(portraitMesh);
 
   // Interactive Skincare Painting Layer (foam/mask/mist/blush/gloss)
@@ -194,7 +147,9 @@ export function buildAnime2DCharacter(
     envMapIntensity: 0.16,
     depthWrite: false,
   });
-  group.add(new THREE.Mesh(paintGeo, paintMat));
+  const paintMesh = new THREE.Mesh(paintGeo, paintMat);
+  paintMesh.renderOrder = PORTRAIT_RENDER_ORDER.paint;
+  group.add(paintMesh);
 
   // Rosy Cheek Glow (repositioned accurately per character in setCharacter)
   const cheekGlowTex = createSoftGlowTexture(251, 113, 133);
@@ -207,8 +162,10 @@ export function buildAnime2DCharacter(
   const initLandmarks = getFaceLandmarksForLook('mai', 'anime2d');
   const cheekL = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.4), cheekGlowMat);
   cheekL.position.copy(uvToLocal(initLandmarks.cheekLeft[0], initLandmarks.cheekLeft[1], 0.025));
+  cheekL.renderOrder = PORTRAIT_RENDER_ORDER.cheek;
   const cheekR = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.4), cheekGlowMat);
   cheekR.position.copy(uvToLocal(initLandmarks.cheekRight[0], initLandmarks.cheekRight[1], 0.025));
+  cheekR.renderOrder = PORTRAIT_RENDER_ORDER.cheek;
   group.add(cheekL, cheekR);
 
   // Soft Mood Tint Veil (non-occluding ambient tint around character aura)
@@ -219,7 +176,9 @@ export function buildAnime2DCharacter(
     opacity: 0,
     depthWrite: false,
   });
-  group.add(new THREE.Mesh(buildCurvedGeometry(PORTRAIT_SIZE, 24, 0.028), moodVeilMat));
+  const moodVeilMesh = new THREE.Mesh(buildCurvedGeometry(PORTRAIT_SIZE, 24, 0.028), moodVeilMat);
+  moodVeilMesh.renderOrder = PORTRAIT_RENDER_ORDER.moodVeil;
+  group.add(moodVeilMesh);
 
   // 3D Mood Effects
   const loveHeartsGroup = new THREE.Group();
@@ -431,11 +390,13 @@ export function buildAnime2DCharacter(
       metalness: 0.03,
       transparent: true,
       opacity: 0.9,
+      depthWrite: false,
     });
     const baseScale = id === 6 ? 0.026 : 0.032 + (id % 3) * 0.004;
     const mesh = new THREE.Mesh(new THREE.SphereGeometry(baseScale, 12, 10), mat);
     mesh.scale.set(1.0, 1.0, 0.46);
     mesh.position.copy(uvToLocal(u, v, 0.024));
+    mesh.renderOrder = PORTRAIT_RENDER_ORDER.blemish;
     mesh.userData.blemishId = id;
     group.add(mesh);
     return { id, mesh, baseScale, cleared: false, clearAnim: 0 };
@@ -571,7 +532,7 @@ export function buildAnime2DCharacter(
     cheekGlowMat.opacity = Math.min(0.44, baseBlush + glowFactor * 0.2);
   };
 
-  const setCharacter = (char: CharacterData) => {
+  const setCharacter = (char: CharacterData, onLoaded?: () => void) => {
     repositionForChar(char.id);
     const token = ++activeToken;
     portraitMat.color.set(char.animePortraitTint || '#ffffff');
@@ -579,17 +540,27 @@ export function buildAnime2DCharacter(
     const cached = portraitCache.get(char.animePortraitUrl);
     if (cached) {
       portraitMat.map = cached;
+      portraitMat.opacity = 1;
       portraitMat.needsUpdate = true;
+      onLoaded?.();
       return;
     }
 
-    textureLoader.load(char.animePortraitUrl, (tex) => {
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.needsUpdate = true;
-      portraitCache.set(char.animePortraitUrl, tex);
+    loadSafePortraitTexture(char.animePortraitUrl, 4, (tex) => {
+      if (isDisposed) {
+        tex?.dispose();
+        return;
+      }
+      if (tex) {
+        portraitCache.set(char.animePortraitUrl, tex);
+        if (token === activeToken) {
+          portraitMat.map = tex;
+          portraitMat.opacity = 1;
+          portraitMat.needsUpdate = true;
+        }
+      }
       if (token === activeToken) {
-        portraitMat.map = tex;
-        portraitMat.needsUpdate = true;
+        onLoaded?.();
       }
     });
   };
@@ -673,8 +644,10 @@ export function buildAnime2DCharacter(
   };
 
   const dispose = () => {
+    isDisposed = true;
     portraitCache.forEach((tex) => tex.dispose());
     portraitCache.clear();
+    placeholderTex.dispose();
     softAlpha.dispose();
     paintTex.dispose();
     cheekGlowTex.dispose();
