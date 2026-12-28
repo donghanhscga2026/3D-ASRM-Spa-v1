@@ -58,6 +58,64 @@ export function sanitizeTimestamp(val: unknown): number {
   return Math.round(n);
 }
 
+/**
+ * Pure time-up guard: returns true the exact instant nowMs reaches or passes endsAtMs.
+ */
+export function isMatchClockExpired(endsAtMs: number | undefined | null, nowMs: number): boolean {
+  if (typeof endsAtMs !== 'number' || !Number.isFinite(endsAtMs) || endsAtMs <= 0) return false;
+  return nowMs >= endsAtMs;
+}
+
+/**
+ * Pure input lock guard shared by solo GameStage and MultiplayerScreen.
+ * Locks stroke, pop, skill, and progress changes immediately at/after endsAtMs,
+ * after match end, after final results exist, or outside 'playing' status.
+ */
+export function isMatchInputLocked(params: {
+  status?: RoomDoc['status'] | null;
+  endsAtMs?: number | null;
+  nowMs: number;
+  matchEnded?: boolean;
+  hasFinalResults?: boolean;
+  isLateJoinSpectator?: boolean;
+}): boolean {
+  if (params.isLateJoinSpectator) return true;
+  if (params.matchEnded) return true;
+  if (params.hasFinalResults) return true;
+  if (params.status !== undefined && params.status !== null && params.status !== 'playing') {
+    return true;
+  }
+  return isMatchClockExpired(params.endsAtMs, params.nowMs);
+}
+
+/**
+ * Guarantees own final score/progress/challenge flush is awaited before finalize reads state.
+ * Normal mode respects retry throttle and returns ok=false when not yet flushed (so finalize waits).
+ * Timeout mode (force=true) bypasses throttle to make a final best-effort flush before DNF freeze.
+ */
+export async function ensureOwnFlushedBeforeFinalize(params: {
+  matchKey: string;
+  getFlushedMatchKey: () => string | null;
+  flushNow: () => Promise<boolean>;
+  force?: boolean;
+  lastAttemptMs: number;
+  retryMs: number;
+  nowMs: number;
+}): Promise<{ ok: boolean; lastAttemptMs: number; skippedForThrottle: boolean }> {
+  if (params.matchKey && params.getFlushedMatchKey() === params.matchKey) {
+    return { ok: true, lastAttemptMs: params.lastAttemptMs, skippedForThrottle: false };
+  }
+  if (!params.force && params.lastAttemptMs > 0 && params.nowMs - params.lastAttemptMs < params.retryMs) {
+    return { ok: false, lastAttemptMs: params.lastAttemptMs, skippedForThrottle: true };
+  }
+  try {
+    const ok = await params.flushNow();
+    return { ok: Boolean(ok), lastAttemptMs: params.nowMs, skippedForThrottle: false };
+  } catch {
+    return { ok: false, lastAttemptMs: params.nowMs, skippedForThrottle: false };
+  }
+}
+
 export function makeMatchKey(roomCode: string, startedAtMs: number): string {
   const cleanCode = (roomCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
   const safeStarted = sanitizeTimestamp(startedAtMs);
@@ -353,6 +411,48 @@ export function isCompleteFinalResults(
   }
 
   return true;
+}
+
+/**
+ * Single-source ranking panel selector after finalize.
+ * Takes ONLY frozenResults (never live members) so live score/progress values
+ * (e.g. live 1655/78%) can NEVER leak into the panel after finalize (e.g. frozen 1602/74%).
+ */
+export function resolveFrozenPanelMembers(
+  frozenResults: FinalMatchResults | null | undefined,
+  expectedMatchKey?: string
+): Array<RoomMember & { syncedForMatch: boolean; isMissingDoc: boolean }> | null {
+  if (!frozenResults) return null;
+  const checkKey = expectedMatchKey || frozenResults.matchKey;
+  if (!isCompleteFinalResults(frozenResults, checkKey)) return null;
+  return frozenResults.rankedMembers.map((fm) => ({
+    memberId: fm.memberId,
+    displayName: fm.displayName,
+    avatarUrl: fm.avatarUrl,
+    charId: fm.charId,
+    charStyle: normalizeCharacterStyle(fm.charStyle),
+    viewAngle: normalizeViewAngle(fm.viewAngle),
+    isBot: false,
+    ready: true,
+    matchKey: frozenResults.matchKey,
+    progress: fm.progress,
+    score: fm.score,
+    combo: fm.combo,
+    spotsCleared: fm.spotsCleared,
+    challengeCount: fm.challengeCount,
+    challengeDone: fm.challengeDone,
+    flushedForMatchKey: frozenResults.matchKey,
+    flushedAtMs: frozenResults.finalizedAtMs,
+    mood: 'happy',
+    activeTool: 'foam',
+    slowedUntilMs: 0,
+    lastHeartbeatMs: frozenResults.finalizedAtMs,
+    finishedAtMs: fm.finishedAtMs,
+    rank: fm.rank,
+    rematchVote: 'none',
+    syncedForMatch: !fm.dnf,
+    isMissingDoc: Boolean(fm.dnf),
+  }));
 }
 
 /**

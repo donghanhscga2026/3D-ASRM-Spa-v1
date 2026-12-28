@@ -13,6 +13,8 @@ import {
   getStyleShortLabel,
   normalizeCharacterStyle,
   normalizeViewAngle,
+  resolveCharacterFilter,
+  resolveCharacterPortraitUrl,
 } from '../lib/characterStyles';
 import { CharacterAvatar } from './CharacterAvatar';
 
@@ -30,11 +32,6 @@ interface BeforeAfterCardProps {
   compact?: boolean;
 }
 
-function resolvePortraitSrc(ch: CharacterData, style: CharacterStyle): string {
-  if (style === 'anime2d') return ch.animePortraitUrl || ch.portraitUrl;
-  if (style === 'pixar3d') return ch.pixarPortraitUrl || ch.portraitUrl;
-  return ch.portraitUrl;
-}
 
 /**
  * Privacy-safe Before/After card shown on single-player and multiplayer result screens.
@@ -60,13 +57,15 @@ export const BeforeAfterCard: React.FC<BeforeAfterCardProps> = ({
 
   const safeStyle = normalizeCharacterStyle(characterStyle);
   const safeAngle = normalizeViewAngle(viewAngle);
-  const portraitSrc = resolvePortraitSrc(character, safeStyle);
+  const portraitSrc = resolveCharacterPortraitUrl(character, safeStyle);
+  const styleFilter = resolveCharacterFilter(character, safeStyle);
   const effectiveBefore = beforeSnapshot || portraitSrc;
   const effectiveAfter = afterSnapshot || portraitSrc;
 
   const buildInput = () => ({
     characterName: character.name,
     styleLabel: `${getStyleShortLabel(safeStyle)} (${getAngleShortLabel(safeAngle)})`,
+    styleFilter,
     viewAngle: safeAngle,
     modeLabel,
     score,
@@ -168,7 +167,7 @@ export const BeforeAfterCard: React.FC<BeforeAfterCardProps> = ({
         <div className="grid grid-cols-2 gap-2.5 mb-2.5">
           <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 aspect-[4/3]">
             <div className="h-full w-full opacity-80 grayscale-[0.28] contrast-95">
-              <CharacterAvatar character={character} style={safeStyle} angle={safeAngle} />
+              <CharacterAvatar character={character} style={safeStyle} angle={safeAngle} size="full" />
             </div>
             <span className="absolute top-1.5 left-1.5 rounded-full bg-slate-900/70 px-2 py-0.5 text-[10px] font-bold text-white">
               Trước
@@ -176,7 +175,7 @@ export const BeforeAfterCard: React.FC<BeforeAfterCardProps> = ({
           </div>
           <div className="relative overflow-hidden rounded-2xl border-2 border-pink-300 bg-pink-50 aspect-[4/3] shadow-sm">
             <div className="h-full w-full brightness-105 saturate-110">
-              <CharacterAvatar character={character} style={safeStyle} angle={safeAngle} />
+              <CharacterAvatar character={character} style={safeStyle} angle={safeAngle} size="full" />
             </div>
             <span className="absolute top-1.5 left-1.5 rounded-full bg-pink-600/90 px-2 py-0.5 text-[10px] font-bold text-white">
               Sau

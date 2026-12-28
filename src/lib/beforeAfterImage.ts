@@ -4,6 +4,7 @@ import { CharacterViewAngle } from '../types/game';
 export interface BeforeAfterExportInput {
   characterName: string;
   styleLabel?: string;
+  styleFilter?: string;
   viewAngle?: CharacterViewAngle;
   modeLabel: string;
   score: number;
@@ -62,7 +63,7 @@ function drawCoverImage(
     ctx.filter = filter;
   }
   const zoom =
-    viewAngle === 'closeup' ? 1.24 : viewAngle === 'left' || viewAngle === 'right' ? 1.16 : 1.08;
+    viewAngle === 'closeup' ? 1.34 : viewAngle === 'left' || viewAngle === 'right' ? 1.3 : 1.12;
   const imgRatio = img.width / Math.max(1, img.height);
   const boxRatio = w / Math.max(1, h);
   let dw = w;
@@ -74,8 +75,14 @@ function drawCoverImage(
     dw = w * zoom;
     dh = dw / imgRatio;
   }
-  const biasX = viewAngle === 'left' ? 0.25 : viewAngle === 'right' ? 0.75 : 0.5;
-  const biasY = viewAngle === 'closeup' ? 0.2 : 0.28;
+  const biasX = viewAngle === 'left' ? 0.2 : viewAngle === 'right' ? 0.8 : 0.5;
+  const biasY = viewAngle === 'closeup' ? 0.2 : 0.3;
+  const rotDeg = viewAngle === 'left' ? -3 : viewAngle === 'right' ? 3 : 0;
+  if (rotDeg !== 0) {
+    ctx.translate(x + w / 2, y + h / 2);
+    ctx.rotate((rotDeg * Math.PI) / 180);
+    ctx.translate(-(x + w / 2), -(y + h / 2));
+  }
   const dx = x - (dw - w) * biasX;
   const dy = y - (dh - h) * biasY;
   ctx.drawImage(img, dx, dy, dw, dh);
@@ -191,6 +198,9 @@ export async function generateBeforeAfterCardBlob(
 
     const targetImg = bx === leftX ? beforeImg : afterImg;
     if (targetImg) {
+      const baseFilter =
+        bx === leftX ? 'saturate(0.72) contrast(0.92)' : 'saturate(1.08) brightness(1.03)';
+      const combinedFilter = input.styleFilter ? `${input.styleFilter} ${baseFilter}` : baseFilter;
       drawCoverImage(
         ctx,
         targetImg,
@@ -198,7 +208,7 @@ export async function generateBeforeAfterCardBlob(
         imgY,
         boxW,
         boxH,
-        bx === leftX ? 'saturate(0.72) contrast(0.92)' : 'saturate(1.08) brightness(1.03)',
+        combinedFilter,
         input.viewAngle || 'front'
       );
     } else {

@@ -6,6 +6,8 @@ import {
   getStyleLabel,
   normalizeCharacterStyle,
   normalizeViewAngle,
+  resolveCharacterFilter,
+  resolveCharacterPortraitUrl,
 } from '../lib/characterStyles';
 
 interface CharacterAvatarProps {
@@ -25,12 +27,7 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
   const safeStyle = normalizeCharacterStyle(style);
   const safeAngle = normalizeViewAngle(angle);
 
-  const fullUrl =
-    safeStyle === 'anime2d'
-      ? character.animePortraitUrl
-      : safeStyle === 'pixar3d'
-        ? character.pixarPortraitUrl
-        : character.portraitUrl;
+  const fullUrl = resolveCharacterPortraitUrl(character, safeStyle);
 
   const thumbUrl =
     size === 'thumb' && fullUrl.startsWith('/src/assets/images/') && !fullUrl.includes('/thumbs/')
@@ -38,13 +35,7 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
       : fullUrl;
 
   const activeUrl = failedUrls[thumbUrl] ? fullUrl : thumbUrl;
-
-  const targetFilter =
-    safeStyle === 'anime2d'
-      ? character.animePortraitCssFilter
-      : safeStyle === 'pixar3d'
-        ? character.pixarPortraitCssFilter
-        : character.portraitCssFilter;
+  const targetFilter = resolveCharacterFilter(character, safeStyle);
 
   const imgClass = getAvatarImageClass(safeStyle, safeAngle);
   const altText = `${getStyleLabel(safeStyle)} · ${character.name} (${getAngleLabel(safeAngle)})`;
@@ -65,9 +56,10 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#f7eef2]">
       <img
+        key={`${character.id}_${safeStyle}_${safeAngle}_${activeUrl}`}
         src={activeUrl}
         alt={altText}
-        loading="lazy"
+        loading={size === 'full' ? 'eager' : 'lazy'}
         decoding="async"
         referrerPolicy="no-referrer"
         onError={() => setFailedUrls((prev) => (prev[activeUrl] ? prev : { ...prev, [activeUrl]: true }))}

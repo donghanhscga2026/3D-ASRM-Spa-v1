@@ -26,6 +26,7 @@ import {
 } from '../data/gameData';
 import { STEP_TIPS } from '../data/education';
 import { audioEngine } from '../lib/audioEngine';
+import { isMatchInputLocked } from '../lib/multiplayerRewards';
 import {
   CameraPresetId,
   CharacterData,
@@ -74,6 +75,8 @@ interface GameStageProps {
     usedFavTool: boolean
   ) => SessionReward;
   onNavigate: (screen: ScreenId) => void;
+  endsAtMs?: number;
+  isLocked?: boolean;
 }
 
 const CAMERA_TARGETS: Record<
@@ -131,6 +134,8 @@ export const GameStage: React.FC<GameStageProps> = ({
   onTouchIncrement,
   onCompleteSession,
   onNavigate,
+  endsAtMs,
+  isLocked = false,
 }) => {
   const [activeTool, setActiveTool] = useState<ToolId>('foam');
   const [activeStep, setActiveStep] = useState<SpaStepId>('cleanse');
@@ -210,11 +215,54 @@ export const GameStage: React.FC<GameStageProps> = ({
   const noticeTimerRef = useRef<number | null>(null);
   const beforeSnapRef = useRef<string | null>(null);
   const headWiggleRef = useRef(0);
+  const endsAtMsRef = useRef<number | undefined>(endsAtMs);
+  const lockedPropRef = useRef<boolean>(isLocked);
+  const [timeLocked, setTimeLocked] = useState(() =>
+    Boolean(isLocked || isMatchInputLocked({ endsAtMs, nowMs: Date.now() }))
+  );
+
+  const isSoloInputLocked = useCallback(
+    () =>
+      isMatchInputLocked({
+        endsAtMs: endsAtMsRef.current,
+        nowMs: Date.now(),
+        matchEnded: completedRef.current,
+        hasFinalResults: lockedPropRef.current,
+      }),
+    []
+  );
 
   // Sync props to refs
   useEffect(() => {
     activeToolRef.current = activeTool;
   }, [activeTool]);
+
+  useEffect(() => {
+    endsAtMsRef.current = endsAtMs;
+    lockedPropRef.current = isLocked;
+    const lockedNow = Boolean(
+      isLocked || completedRef.current || isMatchInputLocked({ endsAtMs, nowMs: Date.now() })
+    );
+    setTimeLocked(lockedNow);
+    if (lockedNow) {
+      isStrokingRef.current = false;
+      if (controlsRef.current) controlsRef.current.enabled = true;
+      return;
+    }
+    if (typeof endsAtMs === 'number' && Number.isFinite(endsAtMs) && endsAtMs > 0) {
+      const waitMs = Math.max(0, endsAtMs - Date.now());
+      const timerId = window.setTimeout(() => {
+        isStrokingRef.current = false;
+        completedRef.current = true;
+        setTimeLocked(true);
+        if (controlsRef.current) controlsRef.current.enabled = true;
+        if (comboTimerRef.current !== null) window.clearTimeout(comboTimerRef.current);
+        if (idleTimerRef.current !== null) window.clearTimeout(idleTimerRef.current);
+      }, waitMs);
+      return () => window.clearTimeout(timerId);
+    }
+    return undefined;
+  }, [endsAtMs, isLocked]);
 
   useEffect(() => {
     freeRelaxModeRef.current = freeRelaxMode;
@@ -403,8 +451,10 @@ export const GameStage: React.FC<GameStageProps> = ({
     }, 220);
   }, []);
 
-  const bumpCombo = useCallback((hitPoint: THREE.Vector3, nowMs: number) => {
-    const elapsed = lastStrokeAtRef.current > 0 ? nowMs - lastStrokeAtRef.current : 0;
+  const bumpCombo = useCallback(
+    (hitPoint: THREE.Vector3, nowMs: number) => {
+      if (isSoloInputLocked()) return;
+      const elapsed = lastStrokeAtRef.current > 0 ? nowMs - lastStrokeAtRef.current : 0;
     const movedDist = lastStrokePtRef.current
       ? lastStrokePtRef.current.distanceTo(hitPoint)
       : 0.08;
@@ -427,13 +477,17 @@ export const GameStage: React.FC<GameStageProps> = ({
       comboRef.current = 1;
       setCombo(1);
       setShowCombo(false);
-    }, 1700);
-  }, []);
+      }, 1700);
+    },
+    [isSoloInputLocked]
+  );
 
   const handleFinishSession = useCallback(() => {
     if (completedRef.current) return;
     completedRef.current = true;
     isStrokingRef.current = false;
+    setTimeLocked(true);
+    if (controlsRef.current) controlsRef.current.enabled = true;
     clearTimers();
     glowFactorRef.current = 1;
     if (rigRef.current) {
@@ -457,8 +511,12 @@ export const GameStage: React.FC<GameStageProps> = ({
   }, [captureSnapshot, clearTimers, onCompleteSession, triggerMood]);
 
   const handleResetSession = useCallback(() => {
+    if (lockedPropRef.current || isMatchInputLocked({ endsAtMs: endsAtMsRef.current, nowMs: Date.now() })) {
+      return;
+    }
     clearTimers();
     completedRef.current = false;
+    setTimeLocked(false);
     isStrokingRef.current = false;
     relaxRef.current = 0;
     scoreRef.current = 0;
@@ -511,6 +569,7 @@ export const GameStage: React.FC<GameStageProps> = ({
 
   // Click step shortcut (enforces sequential order in guided mode)
   const handleSelectStep = (stepId: SpaStepId) => {
+    if (isSoloInputLocked()) return;
     if (!isStepUnlocked(stepId, stepProgressRef.current)) {
       const order: SpaStepId[] = ['cleanse', 'extract', 'mask', 'glow'];
       const needIdx = order.findIndex((id) => stepProgressRef.current[id] < 100);
@@ -705,7 +764,11 @@ export const GameStage: React.FC<GameStageProps> = ({
       clientX: number,
       clientY: number
     ) => {
-      if (completedRef.current || relaxRef.current >= 100) return;
+      if (isSoloInputLocked() || relaxRef.current >= 100) {
+        isStrokingRef.current = false;
+        controls.enabled = true;
+        return;
+      }
 
       const tool = activeToolRef.current;
       const char = characterRef.current;
@@ -875,7 +938,7 @@ export const GameStage: React.FC<GameStageProps> = ({
     const onPointerDown = (e: PointerEvent) => {
       audioEngine.init();
       const hit = updatePointerAndTool(e.clientX, e.clientY);
-      if (hit && !completedRef.current) {
+      if (hit && !isSoloInputLocked()) {
         isStrokingRef.current = true;
         controls.enabled = false;
         applyStrokeAction(hit, e.clientX, e.clientY);
@@ -884,8 +947,11 @@ export const GameStage: React.FC<GameStageProps> = ({
 
     const onPointerMove = (e: PointerEvent) => {
       const hit = updatePointerAndTool(e.clientX, e.clientY);
-      if (isStrokingRef.current && hit && !completedRef.current) {
+      if (isStrokingRef.current && hit && !isSoloInputLocked()) {
         applyStrokeAction(hit, e.clientX, e.clientY);
+      } else if (isSoloInputLocked() && isStrokingRef.current) {
+        isStrokingRef.current = false;
+        controls.enabled = true;
       }
     };
 
@@ -1161,11 +1227,12 @@ export const GameStage: React.FC<GameStageProps> = ({
           key={step.id}
           type="button"
           onClick={() => handleSelectStep(step.id)}
-          aria-disabled={!unlocked}
-          className={`inline-flex items-center gap-1 rounded-xl border font-bold transition-all min-w-0 ${
+          disabled={timeLocked}
+          aria-disabled={!unlocked || timeLocked}
+          className={`inline-flex items-center gap-1 rounded-xl border font-bold transition-all min-w-0 disabled:opacity-55 disabled:cursor-not-allowed ${
             vertical
-              ? 'w-full min-h-[40px] justify-between px-2 text-[11px] shrink-0'
-              : 'w-full min-h-[38px] justify-center px-1 text-[10px]'
+              ? 'w-full min-h-[38px] justify-between px-2 text-[11px] shrink-0'
+              : 'w-full min-h-[30px] justify-center px-1 text-[10px]'
           } ${
             !unlocked
               ? isDarkTheme
@@ -1351,19 +1418,21 @@ export const GameStage: React.FC<GameStageProps> = ({
 
         {/* ================= RIGHT VERTICAL COLUMN (Landscape) / BOTTOM 1/3 DOCK (Portrait) ================= */}
         <aside
-          className={`play-area-right border-t flex flex-col gap-1.5 p-1.5 md:p-2 ${panelSurface}`}
+          className={`play-area-right border-t flex flex-col gap-1 p-1.5 md:p-2 ${
+            dockCollapsed ? 'play-dock-collapsed' : ''
+          } ${panelSurface}`}
           aria-label="Bảng dụng cụ và góc nhìn"
         >
           {/* Dock Header: Tab Switch + Portrait Secondary Env Icons + Collapse Handle */}
           <div className="flex items-center justify-between gap-1 shrink-0 min-w-0">
-            <div className="flex flex-wrap items-center gap-1 min-w-0">
+            <div className="flex items-center gap-1 min-w-0 flex-1 overflow-hidden">
               <button
                 type="button"
                 onClick={() => {
                   setDockCollapsed(false);
                   setDockTab('tools');
                 }}
-                className={`inline-flex items-center justify-center gap-1 rounded-xl px-2 min-h-[38px] text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center justify-center gap-1 rounded-xl px-2 min-h-[34px] text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                   dockTab === 'tools' && !dockCollapsed ? 'bg-violet-600 text-white' : subtleBtn
                 }`}
               >
@@ -1376,14 +1445,14 @@ export const GameStage: React.FC<GameStageProps> = ({
                   setDockCollapsed(false);
                   setDockTab('scene');
                 }}
-                className={`inline-flex items-center justify-center gap-1 rounded-xl px-2 min-h-[38px] text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center justify-center gap-1 rounded-xl px-2 min-h-[34px] text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                   dockTab === 'scene' && !dockCollapsed ? 'bg-violet-600 text-white' : subtleBtn
                 }`}
               >
                 <Camera className="h-3.5 w-3.5 shrink-0" />
                 <span>Góc</span>
               </button>
-              <div className="portrait-play-only flex-wrap items-center gap-1 shrink-0">
+              <div className="portrait-play-only items-center gap-0.5 shrink-0 min-w-0">
                 {renderEnvButtons(true)}
               </div>
             </div>
@@ -1392,7 +1461,7 @@ export const GameStage: React.FC<GameStageProps> = ({
               onClick={() => setDockCollapsed((c) => !c)}
               aria-label={dockCollapsed ? 'Mở bảng dụng cụ' : 'Thu gọn bảng dụng cụ'}
               title={dockCollapsed ? 'Mở bảng' : 'Thu gọn'}
-              className={`inline-flex items-center justify-center rounded-xl border min-h-[38px] min-w-[36px] px-1.5 text-[11px] font-bold cursor-pointer shrink-0 ${subtleBtn}`}
+              className={`inline-flex items-center justify-center rounded-xl border min-h-[34px] min-w-[34px] px-1 text-[11px] font-bold cursor-pointer shrink-0 ${subtleBtn}`}
             >
               {dockCollapsed ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
             </button>
@@ -1406,7 +1475,7 @@ export const GameStage: React.FC<GameStageProps> = ({
               </div>
 
               {dockTab === 'tools' ? (
-                <div className="flex flex-col gap-1.5 min-w-0">
+                <div className="flex flex-col gap-1 min-w-0">
                   {/* Compact 3-col x 2-row grid on portrait (no horizontal swipe); 2-col grid on landscape */}
                   <div className="portrait-play-grid grid-cols-3 gap-1 min-w-0">
                     {TOOLS.map((tool) => {
@@ -1417,12 +1486,14 @@ export const GameStage: React.FC<GameStageProps> = ({
                         <button
                           key={tool.id}
                           type="button"
+                          disabled={timeLocked}
                           onClick={() => {
+                            if (isSoloInputLocked()) return;
                             audioEngine.playChime('click');
                             setActiveTool(tool.id);
                           }}
                           title={isFav ? `Sở thích của ${character.name}` : tool.label}
-                          className={`flex flex-col items-center justify-center rounded-xl border-2 min-w-0 min-h-[44px] px-1 py-1 text-[10px] font-bold leading-tight text-center transition-all cursor-pointer ${
+                          className={`flex flex-col items-center justify-center rounded-xl border-2 min-w-0 min-h-[42px] px-1 py-0.5 text-[10px] font-bold leading-tight text-center transition-all cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed ${
                             active
                               ? 'bg-pink-50 border-pink-400 text-pink-900 shadow-sm'
                               : recommended
@@ -1434,7 +1505,7 @@ export const GameStage: React.FC<GameStageProps> = ({
                                   : 'bg-purple-50 border-transparent text-violet-900'
                           }`}
                         >
-                          <span className="text-base leading-none">
+                          <span className="text-sm leading-none">
                             {tool.icon}
                             {isFav ? <span className="text-[9px] text-rose-500 ml-0.5">♥</span> : null}
                           </span>
@@ -1454,7 +1525,9 @@ export const GameStage: React.FC<GameStageProps> = ({
                         <button
                           key={tool.id}
                           type="button"
+                          disabled={timeLocked}
                           onClick={() => {
+                            if (isSoloInputLocked()) return;
                             audioEngine.playChime('click');
                             setActiveTool(tool.id);
                           }}
@@ -1485,36 +1558,36 @@ export const GameStage: React.FC<GameStageProps> = ({
                   <button
                     type="button"
                     onClick={() => setGuideExpanded((v) => !v)}
-                    className={`w-full rounded-xl border px-2.5 py-1.5 min-h-[36px] text-left text-[11px] font-semibold cursor-pointer transition-colors ${
+                    className={`w-full rounded-xl border px-2 py-1 min-h-[28px] text-left text-[10px] font-semibold cursor-pointer transition-colors ${
                       isDarkTheme
                         ? 'bg-sky-900/45 border-sky-700/50 text-sky-100'
                         : 'bg-sky-50 border-sky-200/80 text-sky-900'
                     }`}
                   >
-                    <div className="flex items-center gap-1.5 min-w-0">
+                    <div className="flex items-center gap-1 min-w-0">
                       <span className="shrink-0">{STEP_TIPS[activeStep].icon}</span>
                       <span className={guideExpanded ? 'leading-snug' : 'truncate'}>
                         {guideExpanded
                           ? `B${currentStepCfg.index}: ${currentStepCfg.hint} — ${STEP_TIPS[activeStep].text}`
                           : `B${currentStepCfg.index}: ${currentStepCfg.hint}`}
                       </span>
-                      <span className="ml-auto shrink-0 text-[10px] opacity-70">
+                      <span className="ml-auto shrink-0 text-[9px] opacity-70">
                         {guideExpanded ? '▲' : '▼'}
                       </span>
                     </div>
                   </button>
                 </div>
               ) : (
-                <div className="flex flex-col gap-2 text-[10px]">
-                  <div>
-                    <div className="font-bold opacity-60 mb-1">Góc máy</div>
+                <div className="grid grid-cols-2 gap-1 text-[9.5px] min-w-0">
+                  <div className="min-w-0">
+                    <div className="font-bold opacity-60 mb-0.5 truncate">Góc máy</div>
                     <div className="grid grid-cols-2 gap-1">
                       {CAMERA_PRESETS.map((cam) => (
                         <button
                           key={cam.id}
                           type="button"
                           onClick={() => handleSelectCamera(cam.id)}
-                          className={`min-h-[38px] rounded-xl px-1.5 font-bold cursor-pointer truncate ${
+                          className={`min-h-[28px] rounded-lg px-1 font-bold cursor-pointer truncate ${
                             cameraPreset === cam.id ? 'bg-pink-500 text-white' : subtleBtn
                           }`}
                         >
@@ -1524,8 +1597,8 @@ export const GameStage: React.FC<GameStageProps> = ({
                     </div>
                   </div>
 
-                  <div>
-                    <div className="font-bold opacity-60 mb-1">Ánh sáng</div>
+                  <div className="min-w-0">
+                    <div className="font-bold opacity-60 mb-0.5 truncate">Ánh sáng</div>
                     <div className="grid grid-cols-2 gap-1">
                       {(Object.keys(LIGHTING_PRESETS) as LightingPresetId[]).map((lid) => {
                         const p = LIGHTING_PRESETS[lid];
@@ -1538,7 +1611,7 @@ export const GameStage: React.FC<GameStageProps> = ({
                               audioEngine.playChime('click');
                               onChangeLighting(lid);
                             }}
-                            className={`min-h-[38px] rounded-xl px-1.5 font-bold cursor-pointer truncate ${
+                            className={`min-h-[28px] rounded-lg px-1 font-bold cursor-pointer truncate ${
                               active ? 'bg-amber-400 text-amber-950' : subtleBtn
                             }`}
                           >
@@ -1549,8 +1622,8 @@ export const GameStage: React.FC<GameStageProps> = ({
                     </div>
                   </div>
 
-                  <div>
-                    <div className="font-bold opacity-60 mb-1">Phong cách</div>
+                  <div className="col-span-2 min-w-0">
+                    <div className="font-bold opacity-60 mb-0.5 truncate">Phong cách</div>
                     <div className="grid grid-cols-3 gap-1">
                       {(
                         [
@@ -1566,7 +1639,7 @@ export const GameStage: React.FC<GameStageProps> = ({
                             audioEngine.playChime('click');
                             onChangeCharacterStyle(st.id);
                           }}
-                          className={`min-h-[38px] rounded-xl px-1 font-bold cursor-pointer truncate ${
+                          className={`min-h-[28px] rounded-lg px-1 font-bold cursor-pointer truncate ${
                             state.characterStyle === st.id ? 'bg-emerald-500 text-white' : subtleBtn
                           }`}
                         >
@@ -1576,21 +1649,23 @@ export const GameStage: React.FC<GameStageProps> = ({
                     </div>
                   </div>
 
-                  <div>
-                    <div className="font-bold opacity-60 mb-1">Biểu cảm</div>
-                    <div className="flex flex-wrap gap-1">
-                      {MOOD_PRESETS.map((preset) => (
+                  <div className="col-span-2 min-w-0">
+                    <div className="font-bold opacity-60 mb-0.5 truncate">Biểu cảm</div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {MOOD_PRESETS.slice(0, 6).map((preset) => (
                         <button
                           key={preset.id}
                           type="button"
+                          disabled={timeLocked}
                           onClick={() => {
+                            if (isSoloInputLocked()) return;
                             if (idleTimerRef.current !== null) {
                               window.clearTimeout(idleTimerRef.current);
                             }
                             triggerMood(preset.id, preset.pillText);
                             scheduleSadMood();
                           }}
-                          className={`min-h-[36px] rounded-xl px-2 font-bold cursor-pointer whitespace-nowrap ${
+                          className={`min-h-[26px] rounded-lg px-1 font-bold cursor-pointer truncate disabled:opacity-55 ${
                             mood === preset.id ? 'bg-rose-500 text-white' : subtleBtn
                           }`}
                         >

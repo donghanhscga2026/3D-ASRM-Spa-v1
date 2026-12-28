@@ -29,11 +29,14 @@ import {
 import {
   buildFinalResultsSnapshot,
   computeMatchRewardBreakdown,
+  ensureOwnFlushedBeforeFinalize,
   extractRejoinMemberState,
   isCompleteFinalResults,
+  isMatchInputLocked,
   makeIdempotentMatchTxId,
   makeMatchKey,
   mergeParticipantsForLivePanel,
+  resolveFrozenPanelMembers,
 } from '../src/lib/multiplayerRewards.ts';
 import {
   computeBuyShopItemMutation,
@@ -288,7 +291,7 @@ test('B5B character styles keep 3 safe styles & 4 angles with random look helper
 });
 
 test('B5.3.1 version, per-character safety metadata, snapshot name filter, and no auto testConnection', () => {
-  assert.equal(BUILD_VERSION, 'B5.3.3-2026.12.28');
+  assert.equal(BUILD_VERSION, 'B5.3.4-2026.12.28');
   assert.equal(CHARACTERS.length, 10);
   for (const ch of CHARACTERS) {
     assert.ok(ch.ageBand && ch.ageBand.length > 0, `${ch.id} missing ageBand`);
@@ -431,4 +434,148 @@ test('B5.3.3 Addendum 2: all 3 styles x 4 angles map safely, public avatars neve
   assert.ok(!tbSrc.includes('userDisplayName.charAt(0)'));
 });
 
+test('B5.3.4 frozen rankedMembers single-source (live 1655/78 vs frozen 1602/74), input lock, and ensureOwnFlushed', async () => {
+  const room = makeRoom({ roomCode: 'FRZ101', startedAtMs: 1735350000000, endsAtMs: 1735350075000 });
+  const mk = makeMatchKey(room.roomCode, room.startedAtMs);
 
+  // Build canonical frozen snapshot where u_peer is 1602 / 74%
+  const frozenHost = makeMember({
+    memberId: 'u_host',
+    displayName: 'Thỏ Bông',
+    score: 1844,
+    progress: 98,
+    matchKey: mk,
+    flushedForMatchKey: mk,
+  });
+  const frozenPeer = makeMember({
+    memberId: 'u_peer',
+    displayName: 'Mây Nhỏ',
+    score: 1602,
+    progress: 74,
+    challengeDone: false,
+    mood: 'tickle',
+    activeTool: 'gloss',
+    matchKey: mk,
+    flushedForMatchKey: mk,
+  });
+  const frozen = buildFinalResultsSnapshot(room, [frozenHost, frozenPeer], 'u_host', 1735350076000);
+  assert.equal(isCompleteFinalResults(frozen, mk), true);
+
+  // Even if live member doc later jumped to 1655 / 78%, resolveFrozenPanelMembers takes ONLY frozenResults
+  const panel = resolveFrozenPanelMembers(frozen, mk);
+  assert.ok(panel);
+  assert.equal(panel!.length, 2);
+  const peerRow = panel!.find((m) => m.memberId === 'u_peer')!;
+  assert.equal(peerRow.score, 1602);
+  assert.equal(peerRow.progress, 74);
+  assert.equal(peerRow.rank, 2);
+  assert.notEqual(peerRow.score, 1655);
+  assert.notEqual(peerRow.progress, 78);
+  assert.equal(peerRow.mood, 'happy');
+  assert.equal(peerRow.activeTool, 'foam');
+
+  // Invalid/mismatched matchKey returns null (never serves stale match snapshot)
+  assert.equal(resolveFrozenPanelMembers(frozen, makeMatchKey('FRZ101', 1735350999000)), null);
+
+  // Input lock guard: locks immediately at/after endsAtMs, after final state, or outside 'playing'
+  const endsAtMs = 1735350075000;
+  assert.equal(isMatchInputLocked({ status: 'playing', endsAtMs, nowMs: endsAtMs - 1 }), false);
+  assert.equal(isMatchInputLocked({ status: 'playing', endsAtMs, nowMs: endsAtMs }), true);
+  assert.equal(isMatchInputLocked({ status: 'playing', endsAtMs, nowMs: endsAtMs + 500 }), true);
+  assert.equal(isMatchInputLocked({ status: 'finished', endsAtMs, nowMs: endsAtMs - 5000 }), true);
+  assert.equal(
+    isMatchInputLocked({ status: 'playing', endsAtMs, nowMs: endsAtMs - 5000, matchEnded: true }),
+    true
+  );
+  assert.equal(
+    isMatchInputLocked({ status: 'playing', endsAtMs, nowMs: endsAtMs - 5000, hasFinalResults: true }),
+    true
+  );
+  assert.equal(
+    isMatchInputLocked({ status: 'playing', endsAtMs, nowMs: endsAtMs - 5000, isLateJoinSpectator: true }),
+    true
+  );
+
+  // ensureOwnFlushedBeforeFinalize: awaits flush, blocks premature finalize on failure/throttle, forces on timeout
+  let flushedKey: string | null = null;
+  let flushCalls = 0;
+
+  // 1) Failed flush returns ok=false so finalize does not proceed
+  const failRes = await ensureOwnFlushedBeforeFinalize({
+    matchKey: mk,
+    getFlushedMatchKey: () => flushedKey,
+    flushNow: async () => {
+      flushCalls += 1;
+      return false;
+    },
+    lastAttemptMs: 0,
+    retryMs: 1500,
+    nowMs: 10000,
+  });
+  assert.equal(failRes.ok, false);
+  assert.equal(failRes.skippedForThrottle, false);
+  assert.equal(flushCalls, 1);
+
+  // 2) Inside retry window without force -> throttled, returns ok=false
+  const throttledRes = await ensureOwnFlushedBeforeFinalize({
+    matchKey: mk,
+    getFlushedMatchKey: () => flushedKey,
+    flushNow: async () => {
+      flushCalls += 1;
+      return true;
+    },
+    lastAttemptMs: failRes.lastAttemptMs,
+    retryMs: 1500,
+    nowMs: 10500,
+  });
+  assert.equal(throttledRes.ok, false);
+  assert.equal(throttledRes.skippedForThrottle, true);
+  assert.equal(flushCalls, 1);
+
+  // 3) Forced flush on timeout bypasses throttle and succeeds
+  const forcedRes = await ensureOwnFlushedBeforeFinalize({
+    matchKey: mk,
+    getFlushedMatchKey: () => flushedKey,
+    flushNow: async () => {
+      flushCalls += 1;
+      flushedKey = mk;
+      return true;
+    },
+    force: true,
+    lastAttemptMs: failRes.lastAttemptMs,
+    retryMs: 1500,
+    nowMs: 10600,
+  });
+  assert.equal(forcedRes.ok, true);
+  assert.equal(forcedRes.skippedForThrottle, false);
+  assert.equal(flushCalls, 2);
+
+  // 4) Already flushed for matchKey -> returns ok=true immediately without duplicate write
+  const cachedRes = await ensureOwnFlushedBeforeFinalize({
+    matchKey: mk,
+    getFlushedMatchKey: () => flushedKey,
+    flushNow: async () => {
+      flushCalls += 1;
+      return true;
+    },
+    lastAttemptMs: forcedRes.lastAttemptMs,
+    retryMs: 1500,
+    nowMs: 12000,
+  });
+  assert.equal(cachedRes.ok, true);
+  assert.equal(flushCalls, 2);
+
+  // 5) Rejected promise from flushNow never throws and returns ok=false
+  flushedKey = null;
+  const rejectedRes = await ensureOwnFlushedBeforeFinalize({
+    matchKey: mk,
+    getFlushedMatchKey: () => flushedKey,
+    flushNow: async () => {
+      throw new Error('network down');
+    },
+    lastAttemptMs: 0,
+    retryMs: 1500,
+    nowMs: 20000,
+  });
+  assert.equal(rejectedRes.ok, false);
+});

@@ -351,7 +351,12 @@ export const CharsScreen: React.FC<CharsScreenProps> = ({
           <div className="flex flex-col md:flex-row gap-5 items-start">
             <div className="flex flex-col items-center shrink-0 mx-auto md:mx-0">
               <div className="h-28 w-28 md:h-32 md:w-32 overflow-hidden rounded-3xl border-4 border-pink-100 shadow-md mb-2.5">
-                <CharacterAvatar character={inspectedChar} style={state.characterStyle} angle={currentAngle} />
+                <CharacterAvatar
+                  character={inspectedChar}
+                  style={state.characterStyle}
+                  angle={currentAngle}
+                  size="full"
+                />
               </div>
               <button
                 type="button"

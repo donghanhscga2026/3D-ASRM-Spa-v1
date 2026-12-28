@@ -102,11 +102,11 @@ export function getAvatarImageClass(
   if (safeStyle === 'realistic') {
     switch (safeAngle) {
       case 'left':
-        return 'h-full w-full object-cover object-[36%_38%] scale-[1.2] -rotate-[2deg] transition-transform duration-200';
+        return 'h-full w-full object-cover object-[28%_38%] scale-[1.32] translate-x-[5%] -rotate-[3deg] transition-transform duration-200';
       case 'right':
-        return 'h-full w-full object-cover object-[64%_38%] scale-[1.2] rotate-[2deg] transition-transform duration-200';
+        return 'h-full w-full object-cover object-[72%_38%] scale-[1.32] -translate-x-[5%] rotate-[3deg] transition-transform duration-200';
       case 'closeup':
-        return 'h-full w-full object-cover object-[50%_34%] scale-[1.3] transition-transform duration-200';
+        return 'h-full w-full object-cover object-[50%_32%] scale-[1.36] transition-transform duration-200';
       default:
         return 'h-full w-full object-cover object-[50%_40%] scale-[1.14] transition-transform duration-200';
     }
@@ -115,11 +115,11 @@ export function getAvatarImageClass(
   // anime2d & pixar3d portraits already fill edge-to-edge with head centered slightly above middle
   switch (safeAngle) {
     case 'left':
-      return 'h-full w-full object-cover object-[34%_36%] scale-[1.18] -rotate-[2deg] transition-transform duration-200';
+      return 'h-full w-full object-cover object-[28%_36%] scale-[1.28] translate-x-[5%] -rotate-[3deg] transition-transform duration-200';
     case 'right':
-      return 'h-full w-full object-cover object-[66%_36%] scale-[1.18] rotate-[2deg] transition-transform duration-200';
+      return 'h-full w-full object-cover object-[72%_36%] scale-[1.28] -translate-x-[5%] rotate-[3deg] transition-transform duration-200';
     case 'closeup':
-      return 'h-full w-full object-cover object-[50%_33%] scale-[1.28] transition-transform duration-200';
+      return 'h-full w-full object-cover object-[50%_31%] scale-[1.34] transition-transform duration-200';
     default:
       return 'h-full w-full object-cover object-[50%_38%] scale-[1.1] transition-transform duration-200';
   }
@@ -204,5 +204,23 @@ export function resolveCharacterPortraitUrl(
   if (safeStyle === 'anime2d') return ch.animePortraitUrl || ch.portraitUrl;
   if (safeStyle === 'pixar3d') return ch.pixarPortraitUrl || ch.portraitUrl;
   return ch.portraitUrl;
+}
+
+/**
+ * Resolves the matching optional CSS filter for a character and style so avatars,
+ * large arena renders, Before/After cards, and PNG exports stay visually identical.
+ */
+export function resolveCharacterFilter(
+  ch: {
+    portraitCssFilter?: string;
+    animePortraitCssFilter?: string;
+    pixarPortraitCssFilter?: string;
+  },
+  style: unknown
+): string | undefined {
+  const safeStyle = normalizeCharacterStyle(style);
+  if (safeStyle === 'anime2d') return ch.animePortraitCssFilter;
+  if (safeStyle === 'pixar3d') return ch.pixarPortraitCssFilter;
+  return ch.portraitCssFilter;
 }
 

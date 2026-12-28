@@ -1,7 +1,7 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.3.3-2026.12.28';
+export const BUILD_VERSION = 'B5.3.4-2026.12.28';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
 
 export interface BuildChangelogEntry {
@@ -12,6 +12,17 @@ export interface BuildChangelogEntry {
 }
 
 export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.3.4-2026.12.28',
+    date: '28/12/2026',
+    title: 'Khóa kết quả một nguồn, chờ gửi điểm cuối, khóa thao tác hết giờ & gọn giao diện',
+    items: [
+      'Sau khi chốt kết quả, bảng xếp hạng chỉ đọc trực tiếp từ finalResults.rankedMembers đã khóa — không bao giờ dùng số tạm trực tiếp để tránh lệch điểm.',
+      'Chờ hoàn tất việc gửi điểm, tiến độ và thử thách của chính bạn (ensureOwnFlushed) trước khi đọc trạng thái chốt kết quả.',
+      'Khóa ngay thao tác chạm/quét, bấm nốt, dùng thẻ hỗ trợ và cập nhật tiến độ ngay khi đến giờ kết thúc (endsAt) hoặc đã có kết quả chung.',
+      'Thu gọn 2 cột bên trên máy tính, cố định thanh công cụ 34dvh không tràn trên điện thoại dọc (xếp tab/lưới) và tối ưu hộp kết quả vừa gọn một màn hình.',
+    ],
+  },
   {
     version: 'B5.3.3-2026.12.28',
     date: '28/12/2026',

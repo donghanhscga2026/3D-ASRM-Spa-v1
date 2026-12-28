@@ -177,6 +177,8 @@ export default function App() {
   );
 
   const [user, setUser] = useState<User | null>(null);
+  const [authResolved, setAuthResolved] = useState(false);
+  const [initialProfileReady, setInitialProfileReady] = useState(false);
   const [authTick, setAuthTick] = useState(0);
   const [initialJoinCode, setInitialJoinCode] = useState<string | null>(null);
   const [initialRoomCodeError, setInitialRoomCodeError] = useState<string | null>(null);
@@ -284,10 +286,18 @@ export default function App() {
       seenRemoteSaveRef.current = false;
     };
 
+    // Safety net: if network/auth callback hangs completely offline, unblock UI after 8s
+    const authBootTimer = window.setTimeout(() => {
+      setAuthResolved(true);
+      setInitialProfileReady(true);
+    }, 8000);
+
     const unsubscribe = onIdTokenChanged(auth, async (nextUser) => {
+      window.clearTimeout(authBootTimer);
       const gen = ++authGenRef.current;
       detachListeners();
       setUser(nextUser);
+      setAuthResolved(true);
       setAuthTick((n) => n + 1);
       userRef.current = nextUser;
       setEmailVerifiedFlag(Boolean(nextUser?.emailVerified));
@@ -298,6 +308,7 @@ export default function App() {
         stateRef.current = guestSave;
         setState(guestSave);
         setTransactions(loadLocalTransactions(null));
+        setInitialProfileReady(true);
         return;
       }
 
@@ -365,11 +376,13 @@ export default function App() {
       } finally {
         if (authGenRef.current === gen) {
           setIsCloudBusy(false);
+          setInitialProfileReady(true);
         }
       }
     });
 
     return () => {
+      window.clearTimeout(authBootTimer);
       unsubscribe();
       detachListeners();
       if (touchesFlushTimerRef.current !== null) {
@@ -1808,6 +1821,30 @@ export default function App() {
   const displayNameForUI = user
     ? filterSafeDisplayName(state.displayName || '', 'Bạn Nhỏ Spa').name
     : null;
+
+  // Neutral loading state while auth & initial cloud profile resolve — NEVER flash stale guest Coin/XP/character or login prompt!
+  if (!authResolved || !initialProfileReady) {
+    return (
+      <div className="min-h-[100dvh] w-full max-w-[100vw] overflow-x-clip flex items-center justify-center p-4 bg-gradient-to-br from-[#fdf2f8] via-[#f5f3ff] to-[#e0f2fe]">
+        <div
+          role="status"
+          aria-live="polite"
+          className="w-full max-w-sm rounded-3xl bg-white/95 border border-purple-100 px-6 py-8 text-center shadow-[0_18px_48px_rgba(76,29,149,0.12)] space-y-3"
+        >
+          <div className="mx-auto h-10 w-10 rounded-full border-4 border-purple-200 border-t-pink-500 animate-spin" />
+          <div
+            className="text-lg font-extrabold text-violet-950"
+            style={{ fontFamily: 'var(--font-display)' }}
+          >
+            ASMR: Thư Giãn • Spa
+          </div>
+          <p className="text-xs font-semibold text-slate-500">
+            Đang tải hồ sơ an toàn của bạn...
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-[100dvh] w-full max-w-[100vw] overflow-x-clip flex items-center justify-center p-0 sm:p-3 md:p-4">

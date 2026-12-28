@@ -194,8 +194,11 @@ export async function joinRoom(
         room.status === 'finished' &&
           room.finalResults?.rankedMembers?.some((m) => m.memberId === uid)
       );
+      const expectedKey = room.startedAtMs > 0 ? makeMatchKey(room.roomCode, room.startedAtMs) : '';
       const legacyRejoin =
-        !hasParticipantsList && memberSnap.exists();
+        !hasParticipantsList &&
+        memberSnap.exists() &&
+        (!expectedKey || (memberSnap.data() as Record<string, unknown>)?.matchKey === expectedKey);
 
       if (!isParticipant && !inFinalResults && !legacyRejoin) {
         throw new Error(
@@ -938,8 +941,14 @@ export async function finishRoomMatch(roomCode: string): Promise<void> {
 export async function triggerRematch(
   roomCode: string,
   prevRematchCount: number,
-  _members: RoomMember[]
+  members: RoomMember[]
 ): Promise<void> {
+  const humanCount = members.filter((m) => !m.isBot).length;
+  if (humanCount < 2) {
+    throw new Error(
+      'Cần ít nhất 2 người chơi để đấu lại — đang chờ bạn bè quay lại hoặc hãy tạo phòng mới nhé!'
+    );
+  }
   const now = Date.now();
   await updateDoc(doc(db, ROOMS_COL, roomCode), {
     status: 'lobby',
