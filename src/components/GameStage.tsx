@@ -80,7 +80,7 @@ interface GameStageProps {
 }
 
 const CAMERA_TARGETS: Record<CameraPresetId, { pos: THREE.Vector3; target: THREE.Vector3 }> = {
-  front: { pos: new THREE.Vector3(0, 0.55, 4.15), target: new THREE.Vector3(0, -0.12, -0.05) },
+  front: { pos: new THREE.Vector3(0, 0.85, 3.25), target: new THREE.Vector3(0, 0.18, -0.05) },
   angle: { pos: new THREE.Vector3(1.25, 1.05, 3.85), target: new THREE.Vector3(0, -0.12, -0.05) },
 };
 
@@ -1573,7 +1573,7 @@ export const GameStage: React.FC<GameStageProps> = ({
                   </button>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-1 text-[9px] min-w-0">
+                <div className="grid grid-cols-1 gap-1 text-[9px] min-w-0">
                   <div className="min-w-0">
                     <div className="font-bold opacity-65 mb-0.5 leading-tight">Góc máy</div>
                     <div className="grid grid-cols-2 gap-0.5">

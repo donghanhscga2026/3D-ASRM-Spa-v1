@@ -300,7 +300,7 @@ test('B5B character styles keep 3 safe styles & 2 closeup angles with random loo
 });
 
 test('B5.3.1 version, per-character safety metadata, snapshot name filter, and no auto testConnection', () => {
-  assert.equal(BUILD_VERSION, 'B5.4.6-2026.12.29');
+  assert.equal(BUILD_VERSION, 'B5.4.7-2026.12.29');
   assert.equal(CHARACTERS.length, 10);
   for (const ch of CHARACTERS) {
     assert.ok(ch.ageBand && ch.ageBand.length > 0, `${ch.id} missing ageBand`);
@@ -872,7 +872,7 @@ test('B5.3.7 solo reclining spa composition and corrected default landmarks', ()
   assert.ok(spaSrc.includes('headGroup.rotation.x = -0.38'), 'portrait must recline back onto pillow');
   assert.ok(spaSrc.includes('mattress.scale.set(2.45, 0.28, 1.85)'), 'mattress must extend horizontally toward viewer');
   assert.ok(!spaSrc.includes('new THREE.BoxGeometry(4.65, 3.6, 0.72)'), 'vertical mattress picture-frame backing must be gone');
-  assert.ok(stageSrc.includes('pos: new THREE.Vector3(0, 0.55, 4.15)'), 'front camera must look down at reclining bed');
+  assert.ok(stageSrc.includes('pos: new THREE.Vector3(0, 0.85, 3.25)'), 'front camera must look down at reclining bed');
   assert.ok(alphaSrc.includes('organicHeadShoulderMask'), 'alpha must use organic head/shoulder silhouette');
   const pixar = getBlemishUVsForLook('minhanh', 'pixar3d');
   const anime = getBlemishUVsForLook('minhanh', 'anime2d');
