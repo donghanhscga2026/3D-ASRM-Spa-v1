@@ -2062,6 +2062,7 @@ export default function App() {
             onTogglePad={handleTogglePad}
             onChangeLighting={handleChangeLighting}
             onChangeCharacterStyle={handleChangeCharacterStyle}
+            onChangeCharacter={(id) => handleApplyLook(id, stateRef.current.characterStyle, 'front')}
             onChangeViewAngle={handleChangeViewAngle}
             onTouchIncrement={handleTouchIncrement}
             onCompleteSession={handleCompleteSession}

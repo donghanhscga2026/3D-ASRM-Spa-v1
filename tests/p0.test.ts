@@ -304,7 +304,7 @@ test('B5B character styles keep 3 safe styles & 2 closeup angles with random loo
 });
 
 test('B5.3.1 version, per-character safety metadata, snapshot name filter, and no auto testConnection', () => {
-  assert.equal(BUILD_VERSION, 'B5.5.0-2026.12.29');
+  assert.equal(BUILD_VERSION, 'B5.5.1-2026.12.29');
   assert.equal(CHARACTERS.length, 10);
   for (const ch of CHARACTERS) {
     assert.ok(ch.ageBand && ch.ageBand.length > 0, `${ch.id} missing ageBand`);
@@ -954,7 +954,7 @@ test('B5.4.13 Minh Anh full-scene framing covers every edge in 3 styles x 2 angl
     for (const angle of ['front', 'left'] as const) {
       const url = resolveCharacterPortraitUrl(minhAnh, style, angle);
       assert.ok(
-        url.includes('_topdown_b544.svg'),
+        url.includes('_front_std_b551.svg'),
         `${style}/${angle} must resolve to its full-scene image, got ${url}`
       );
       for (const aspect of aspects) {
@@ -1047,7 +1047,7 @@ test('B5.4.16 MAI and LINH use full-scene framing in 3 styles x 2 angles', () =>
     const urls = [ch.portraitUrl, ch.topdownPortraitUrl, ch.animePortraitUrl,
       ch.topdownAnimePortraitUrl, ch.pixarPortraitUrl, ch.topdownPixarPortraitUrl];
     for (const url of urls) {
-      assert.ok(url && (url.includes('_spa_scene_b540') || url.includes('_topdown_b544')), `${id} ${url}`);
+      assert.ok(url && (url.includes('_spa_scene_b540') || url.includes('_topdown_b544') || url.includes('_front_std_b551')), `${id} ${url}`);
       assert.ok(fs.existsSync(`src/assets/images/${url!.split('/').pop()}`), `${id} missing ${url}`);
     }
   }
@@ -1124,4 +1124,13 @@ test('B5.5.0 single front angle and shared dot layout for all characters', () =>
   assert.ok(styles.includes("export function normalizeViewAngle(_raw?: unknown): CharacterViewAngle {\n  return 'front';"));
   assert.ok(landmarks.includes('STANDARD_FACE_LANDMARKS'));
   assert.ok(landmarks.includes('return STANDARD_FACE_LANDMARKS;'));
+});
+
+
+test('B5.5.1 standardized front art for all characters and in-spa character switch', () => {
+  const data = fs.readFileSync('src/data/gameData.ts', 'utf8');
+  assert.equal((data.match(/front_std_b551/g) || []).length, 30);
+  const stage = fs.readFileSync('src/components/GameStage.tsx', 'utf8');
+  assert.ok(stage.includes('onChangeCharacter'));
+  assert.ok(stage.includes('khóa trong trận'));
 });

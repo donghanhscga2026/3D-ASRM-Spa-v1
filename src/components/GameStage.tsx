@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import {
   CAMERA_PRESETS,
+  CHARACTERS,
   LIGHTING_PRESETS,
   MOOD_PRESETS,
   SPA_STEPS,
@@ -74,6 +75,7 @@ interface GameStageProps {
   onTogglePad: () => void;
   onChangeLighting: (preset: LightingPresetId) => void;
   onChangeCharacterStyle: (style: CharacterStyle) => void;
+  onChangeCharacter?: (charId: string) => void;
   onChangeViewAngle: (angle: CharacterViewAngle) => void;
   onTouchIncrement: () => void;
   onCompleteSession: (
@@ -128,6 +130,7 @@ export const GameStage: React.FC<GameStageProps> = ({
   onTogglePad,
   onChangeLighting,
   onChangeCharacterStyle,
+  onChangeCharacter,
   onChangeViewAngle,
   onTouchIncrement,
   onCompleteSession,
@@ -1659,6 +1662,23 @@ export const GameStage: React.FC<GameStageProps> = ({
                           </button>
                         );
                       })}
+                    </div>
+                  </div>
+
+                  <div className="col-span-2 min-w-0">
+                    <div className="font-bold opacity-65 mb-0.5 leading-tight">Nhân vật{isLocked ? ' (khóa trong trận)' : ''}</div>
+                    <div className="grid grid-cols-5 gap-1">
+                      {CHARACTERS.filter((c) => state.unlockedChars.includes(c.id)).map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          disabled={isLocked || !onChangeCharacter}
+                          onClick={() => { audioEngine.playChime('click'); onChangeCharacter?.(c.id); }}
+                          className={`min-h-[24px] rounded-lg px-0.5 font-bold leading-tight cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${character.id === c.id ? 'bg-pink-500 text-white' : subtleBtn}`}
+                        >
+                          {c.name}
+                        </button>
+                      ))}
                     </div>
                   </div>
 
