@@ -304,7 +304,7 @@ test('B5B character styles keep 3 safe styles & 2 closeup angles with random loo
 });
 
 test('B5.3.1 version, per-character safety metadata, snapshot name filter, and no auto testConnection', () => {
-  assert.equal(BUILD_VERSION, 'B5.4.15-2026.12.29');
+  assert.equal(BUILD_VERSION, 'B5.4.16-2026.12.29');
   assert.equal(CHARACTERS.length, 10);
   for (const ch of CHARACTERS) {
     assert.ok(ch.ageBand && ch.ageBand.length > 0, `${ch.id} missing ageBand`);
@@ -994,7 +994,7 @@ test('B5.4.13 Minh Anh full-scene framing covers every edge in 3 styles x 2 angl
   assert.ok(stage.includes('baseRotationX'), 'render loop must preserve framed rotation');
 
   // Characters without a full-scene set keep their normal portrait fallback.
-  const mai = CHARACTERS.find((ch) => ch.id === 'mai');
+  const mai = CHARACTERS.find((ch) => ch.id === 'char4');
   assert.ok(mai);
   for (const style of CHARACTER_STYLE_LIST) {
     assert.ok(!resolveCharacterPortraitUrl(mai, style, 'front').includes('_topdown_b544'));
@@ -1038,4 +1038,17 @@ test('B5.4.15 one stroke one step, leaderboard spa sessions, quest claim pending
   const home = fs.readFileSync('src/components/HomeScreen.tsx', 'utf8');
   assert.ok(app.includes('claimingQuestRef.current'), 'claim handler must guard double clicks');
   assert.ok(home.includes('Đang nhận…'), 'claim buttons must show pending state immediately');
+});
+
+
+test('B5.4.16 MAI and LINH use full-scene framing in 3 styles x 2 angles', () => {
+  for (const id of ['mai', 'linh']) {
+    const ch = CHARACTERS.find((c) => c.id === id)!;
+    const urls = [ch.portraitUrl, ch.topdownPortraitUrl, ch.animePortraitUrl,
+      ch.topdownAnimePortraitUrl, ch.pixarPortraitUrl, ch.topdownPixarPortraitUrl];
+    for (const url of urls) {
+      assert.ok(url && (url.includes('_spa_scene_b540') || url.includes('_topdown_b544')), `${id} ${url}`);
+      assert.ok(fs.existsSync(`src/assets/images/${url!.split('/').pop()}`), `${id} missing ${url}`);
+    }
+  }
 });
