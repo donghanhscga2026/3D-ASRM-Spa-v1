@@ -28,7 +28,7 @@ export const CHARACTER_STYLE_META: Record<CharacterStyle, CharacterStyleMeta> = 
     label: 'Người thật',
     shortLabel: 'Người thật',
     badgeClass: 'bg-rose-100 text-rose-900 border-rose-200',
-    desc: 'Minh họa hư cấu tả thực nhẹ nhàng (không phải ảnh người thật)',
+    desc: 'Ảnh tả thực hư cấu phong cách người thật, nhân vật không có thật ngoài đời',
   },
   anime2d: {
     id: 'anime2d',

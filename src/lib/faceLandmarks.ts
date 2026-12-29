@@ -345,15 +345,15 @@ const ANGLED_ANIME_PIXAR: Record<string, CharacterFaceLandmarks> = {
 
 export const STANDARD_FACE_LANDMARKS: CharacterFaceLandmarks = {
   faceCenter: [0.5, 0.62],
-  cheekLeft: [0.4, 0.6],
-  cheekRight: [0.6, 0.6],
+  cheekLeft: [0.43, 0.6],
+  cheekRight: [0.57, 0.6],
   faceBounds: { minU: 0.34, maxU: 0.66, minV: 0.44, maxV: 0.8 },
   blemishes: [
-    [0.44, 0.52],
-    [0.56, 0.52],
-    [0.4, 0.6],
+    [0.45, 0.55],
+    [0.55, 0.55],
+    [0.43, 0.6],
     [0.435, 0.63],
-    [0.6, 0.6],
+    [0.57, 0.6],
     [0.565, 0.63],
     [0.49, 0.595],
     [0.5, 0.69],
