@@ -304,7 +304,7 @@ test('B5B character styles keep 3 safe styles & 2 closeup angles with random loo
 });
 
 test('B5.3.1 version, per-character safety metadata, snapshot name filter, and no auto testConnection', () => {
-  assert.equal(BUILD_VERSION, 'B5.4.13-2026.12.29');
+  assert.equal(BUILD_VERSION, 'B5.4.14-2026.12.29');
   assert.equal(CHARACTERS.length, 10);
   for (const ch of CHARACTERS) {
     assert.ok(ch.ageBand && ch.ageBand.length > 0, `${ch.id} missing ageBand`);
@@ -999,4 +999,23 @@ test('B5.4.13 Minh Anh full-scene framing covers every edge in 3 styles x 2 angl
   for (const style of CHARACTER_STYLE_LIST) {
     assert.ok(!resolveCharacterPortraitUrl(mai, style, 'front').includes('_topdown_b544'));
   }
+});
+
+
+test('B5.4.14 angled full scene projects past every edge and angle persists', () => {
+  for (const aspect of [840 / 687, 390 / 482.546875, 460 / 360, 1.8, 2.2]) {
+    for (const angle of ['front', 'left'] as const) {
+      const spec = getFullSceneFrameSpec(angle, aspect);
+      assert.ok(spec.projectedEdges.left <= -1.02, `${angle}/${aspect} left ${spec.projectedEdges.left}`);
+      assert.ok(spec.projectedEdges.right >= 1.02, `${angle}/${aspect} right ${spec.projectedEdges.right}`);
+      assert.ok(spec.projectedEdges.top >= 1.02, `${angle}/${aspect} top ${spec.projectedEdges.top}`);
+      assert.ok(spec.projectedEdges.bottom <= -1.02, `${angle}/${aspect} bottom ${spec.projectedEdges.bottom}`);
+      assert.ok(spec.hairTopOffset < 0.92, `${angle}/${aspect} hair ${spec.hairTopOffset}`);
+    }
+  }
+  const stage = fs.readFileSync('src/components/GameStage.tsx', 'utf8');
+  const app = fs.readFileSync('src/App.tsx', 'utf8');
+  assert.ok(stage.includes("onChangeViewAngle(preset === 'front' ? 'front' : 'left')"),
+    'in-game angle switch must persist through App state');
+  assert.ok(app.includes('onChangeViewAngle={handleChangeViewAngle}'));
 });

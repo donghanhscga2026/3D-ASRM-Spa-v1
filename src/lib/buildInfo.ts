@@ -1,7 +1,7 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.4.13-2026.12.29';
+export const BUILD_VERSION = 'B5.4.14-2026.12.29';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
 
 export interface BuildChangelogEntry {
@@ -12,6 +12,11 @@ export interface BuildChangelogEntry {
 }
 
 export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.4.14-2026.12.29', date: '29/12/2026',
+    title: 'Góc Nghiêng được lưu đúng và lấp kín mép phải',
+    items: ['Đổi góc ngay trong màn chơi nay lưu vào hồ sơ/đám mây và hiện đúng nhãn ở màn kết quả; chuẩn khung tính theo cạnh ảnh chiếu thật qua camera nên góc Nghiêng không còn dải hồng ở mép phải.'],
+  },
   {
     version: 'B5.4.13-2026.12.29', date: '29/12/2026',
     title: 'MINH ANH lấp sát mép khung chơi ở cả 3 phong cách và 2 góc',

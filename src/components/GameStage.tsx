@@ -37,6 +37,7 @@ import {
   CameraPresetId,
   CharacterData,
   CharacterStyle,
+  CharacterViewAngle,
   GameState,
   LightingPresetId,
   MoodId,
@@ -73,6 +74,7 @@ interface GameStageProps {
   onTogglePad: () => void;
   onChangeLighting: (preset: LightingPresetId) => void;
   onChangeCharacterStyle: (style: CharacterStyle) => void;
+  onChangeViewAngle: (angle: CharacterViewAngle) => void;
   onTouchIncrement: () => void;
   onCompleteSession: (
     score: number,
@@ -126,6 +128,7 @@ export const GameStage: React.FC<GameStageProps> = ({
   onTogglePad,
   onChangeLighting,
   onChangeCharacterStyle,
+  onChangeViewAngle,
   onTouchIncrement,
   onCompleteSession,
   onNavigate,
@@ -555,8 +558,10 @@ export const GameStage: React.FC<GameStageProps> = ({
 
   // Move camera smoothly on preset click
   const handleSelectCamera = (preset: CameraPresetId) => {
-    audioEngine.playChime('click');
     setCameraPreset(preset);
+    // Persist through App state (local + cloud + result label), not just the
+    // local rig, so Nghiêng survives reload and is named correctly.
+    onChangeViewAngle(preset === 'front' ? 'front' : 'left');
     rigRef.current?.setCameraAngle(preset === 'front' ? 'front' : 'left');
     const goal = CAMERA_TARGETS[preset];
     _camGoalPos.copy(goal.pos);

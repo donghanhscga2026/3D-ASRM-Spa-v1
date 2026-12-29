@@ -2041,6 +2041,7 @@ export default function App() {
             onTogglePad={handleTogglePad}
             onChangeLighting={handleChangeLighting}
             onChangeCharacterStyle={handleChangeCharacterStyle}
+            onChangeViewAngle={handleChangeViewAngle}
             onTouchIncrement={handleTouchIncrement}
             onCompleteSession={handleCompleteSession}
             onNavigate={handleNavigate}
