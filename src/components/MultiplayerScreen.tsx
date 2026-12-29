@@ -1032,6 +1032,26 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     };
   }, [room?.roomCode, room?.startedAtMs, room?.endsAtMs, room?.status, roomCode, userUid, flushOwnFinalProgress]);
 
+  // End early once every participant reaches 100% so nobody farms post-finish strokes.
+  useEffect(() => {
+    if (!room || room.status !== 'playing' || !roomCode || !userUid || !isHost) return;
+    if (Date.now() < room.startedAtMs || matchEndedRef.current) return;
+    const ids = room.participantIds?.length ? room.participantIds : members.map((m) => m.memberId);
+    if (ids.length < 2) return;
+    const matchKey = makeMatchKey(room.roomCode, room.startedAtMs);
+    const allDone = ids.every((id) =>
+      id === userUid
+        ? myProgress >= 100
+        : members.some((m) => m.memberId === id && m.matchKey === matchKey && m.progress >= 100)
+    );
+    if (!allDone) return;
+    matchEndedRef.current = true;
+    setFinalizingStatus('Mọi người đã hoàn thành 100% — đang chốt kết quả…');
+    void flushOwnFinalProgress(roomCode, matchKey, true).finally(() => {
+      void finishRoomMatch(roomCode);
+    });
+  }, [room, roomCode, userUid, isHost, members, myProgress, flushOwnFinalProgress]);
+
   // Helper: check whether a human member is currently connected
   const isMemberConnected = useCallback(
     (m: RoomMember): boolean => {

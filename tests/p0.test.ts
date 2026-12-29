@@ -304,7 +304,7 @@ test('B5B character styles keep 3 safe styles & 2 closeup angles with random loo
 });
 
 test('B5.3.1 version, per-character safety metadata, snapshot name filter, and no auto testConnection', () => {
-  assert.equal(BUILD_VERSION, 'B5.4.19-2026.12.29');
+  assert.equal(BUILD_VERSION, 'B5.4.20-2026.12.29');
   assert.equal(CHARACTERS.length, 10);
   for (const ch of CHARACTERS) {
     assert.ok(ch.ageBand && ch.ageBand.length > 0, `${ch.id} missing ageBand`);
@@ -1081,4 +1081,11 @@ test('B5.4.19 finalize calls time out and combo scoring is mild', () => {
   assert.ok(screen.includes('withTimeout(finalizeRoomResults'));
   assert.ok(screen.includes('42 * (1 + (Math.min(8, nextCombo) - 1) * 0.06)'));
   assert.ok(screen.includes('Chuẩn bị…'));
+});
+
+
+test('B5.4.20 multiplayer ends early when everyone reaches 100%', () => {
+  const screen = fs.readFileSync('src/components/MultiplayerScreen.tsx', 'utf8');
+  assert.ok(screen.includes('End early once every participant reaches 100%'));
+  assert.ok(screen.includes('Mọi người đã hoàn thành 100%'));
 });

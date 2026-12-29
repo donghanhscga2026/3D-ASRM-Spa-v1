@@ -1,7 +1,7 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.4.19-2026.12.29';
+export const BUILD_VERSION = 'B5.4.20-2026.12.29';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
 
 export interface BuildChangelogEntry {
@@ -12,6 +12,11 @@ export interface BuildChangelogEntry {
 }
 
 export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.4.20-2026.12.29', date: '29/12/2026',
+    title: 'Ván multiplayer kết thúc sớm khi mọi người đạt 100%',
+    items: ['Khi tất cả người chơi đạt 100%, ván chốt ngay thay vì chờ hết giờ, tránh farm điểm sau khi hoàn thành và giữ nhịp chơi gọn.'],
+  },
   {
     version: 'B5.4.19-2026.12.29', date: '29/12/2026',
     title: 'Chống kẹt chốt kết quả và cân bằng điểm multiplayer',
