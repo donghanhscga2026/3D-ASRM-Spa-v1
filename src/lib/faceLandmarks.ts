@@ -343,11 +343,32 @@ const ANGLED_ANIME_PIXAR: Record<string, CharacterFaceLandmarks> = {
   'linh-pixar3d': { faceCenter:[0.41,0.73], cheekLeft:[0.35,0.71], cheekRight:[0.47,0.74], faceBounds:{minU:0.3,maxU:0.52,minV:0.61,maxV:0.85}, blemishes:[[0.37,0.65],[0.45,0.66],[0.35,0.71],[0.38,0.75],[0.47,0.74],[0.45,0.78],[0.405,0.72],[0.415,0.81]] },
 };
 
+export const STANDARD_FACE_LANDMARKS: CharacterFaceLandmarks = {
+  faceCenter: [0.5, 0.62],
+  cheekLeft: [0.4, 0.6],
+  cheekRight: [0.6, 0.6],
+  faceBounds: { minU: 0.34, maxU: 0.66, minV: 0.44, maxV: 0.8 },
+  blemishes: [
+    [0.44, 0.52],
+    [0.56, 0.52],
+    [0.4, 0.6],
+    [0.435, 0.65],
+    [0.6, 0.6],
+    [0.565, 0.65],
+    [0.49, 0.595],
+    [0.5, 0.72],
+  ],
+};
+
 export function getFaceLandmarksForLook(
   charId: string,
   style: CharacterStyle,
-  angle: CharacterViewAngle = 'left'
+  angle: CharacterViewAngle = 'front'
 ): CharacterFaceLandmarks {
+  // B5.5.0: one standardized front composition for all 10 characters and
+  // all styles, so dots are identical everywhere and cannot drift per angle.
+  void charId; void style; void angle;
+  return STANDARD_FACE_LANDMARKS;
   const safeStyle = normalizeCharacterStyle(style);
   if (charId === 'minhanh' && normalizeViewAngle(angle) === 'front') return MINHANH_TOPDOWN[safeStyle];
   if (safeStyle === 'realistic' && normalizeViewAngle(angle) === 'front' && TOPDOWN_REALISTIC[charId]) {

@@ -46,15 +46,16 @@ export const CHARACTER_STYLE_META: Record<CharacterStyle, CharacterStyleMeta> = 
   },
 };
 
+// Single standardized front view for every character (B5.5.0): one face
+// position, one shared dot layout, no per-angle artwork drift.
 export const CHARACTER_VIEW_ANGLES: CharacterAngleMeta[] = [
   { id: 'front', label: 'Cận cảnh thẳng đứng', shortLabel: 'Thẳng đứng' },
-  { id: 'left', label: 'Cận cảnh nghiêng', shortLabel: 'Nghiêng' },
 ];
 
 export const CHARACTER_VIEW_ANGLE_MAP: Record<CharacterViewAngle, CharacterAngleMeta> = {
   front: CHARACTER_VIEW_ANGLES[0],
-  left: CHARACTER_VIEW_ANGLES[1],
-  right: CHARACTER_VIEW_ANGLES[1],
+  left: CHARACTER_VIEW_ANGLES[0],
+  right: CHARACTER_VIEW_ANGLES[0],
   closeup: CHARACTER_VIEW_ANGLES[0],
 };
 
@@ -64,8 +65,7 @@ export function normalizeCharacterStyle(raw: unknown): CharacterStyle {
   return 'realistic';
 }
 
-export function normalizeViewAngle(raw: unknown): CharacterViewAngle {
-  if (raw === 'left' || raw === 'right') return 'left';
+export function normalizeViewAngle(_raw?: unknown): CharacterViewAngle {
   return 'front';
 }
 
@@ -164,7 +164,7 @@ export function pickRandomCharacterLook(
   }
 ): { charId: string; charStyle: CharacterStyle; viewAngle: CharacterViewAngle } {
   const pool = availableCharIds.length > 0 ? availableCharIds : ['mai', 'minhanh'];
-  const angles: CharacterViewAngle[] = ['front', 'left'];
+  const angles: CharacterViewAngle[] = ['front'];
   const takenSet = new Set(
     (options?.takenCombos || []).map(
       (t) => `${t.charId}|${normalizeCharacterStyle(t.charStyle)}|${normalizeViewAngle(t.viewAngle)}`

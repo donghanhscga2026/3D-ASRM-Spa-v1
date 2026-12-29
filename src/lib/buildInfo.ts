@@ -1,7 +1,7 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.4.28-2026.12.29';
+export const BUILD_VERSION = 'B5.5.0-2026.12.29';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
 
 export interface BuildChangelogEntry {
@@ -12,6 +12,11 @@ export interface BuildChangelogEntry {
 }
 
 export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.5.0-2026.12.29', date: '29/12/2026',
+    title: 'Một góc thẳng đứng chuẩn cho cả 10 nhân vật',
+    items: ['Bỏ góc nghiêng: mọi nhân vật, mọi phong cách dùng một góc thẳng đứng thấy đầy đủ khuôn mặt, một vị trí mặt chuẩn và một bộ chấm dùng chung nên chấm không còn lệch theo góc/nhân vật.'],
+  },
   {
     version: 'B5.4.28-2026.12.29', date: '29/12/2026',
     title: 'Chấm LINH Pixar góc nghiêng về đúng mặt',

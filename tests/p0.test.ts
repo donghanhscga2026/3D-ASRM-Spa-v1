@@ -297,14 +297,14 @@ test('P0-5 multiplayer finalize snapshot, honest DNF, idempotency, and UID-scope
 
 test('B5B character styles keep 3 safe styles & 2 closeup angles with random look helper', () => {
   assert.equal(CHARACTER_STYLE_LIST.length, 3);
-  assert.equal(CHARACTER_VIEW_ANGLES.length, 2);
+  assert.equal(CHARACTER_VIEW_ANGLES.length, 1);
   const look = pickRandomCharacterLook(['mai', 'minhanh']);
   assert.ok(CHARACTER_STYLE_LIST.includes(look.charStyle));
   assert.ok(CHARACTER_VIEW_ANGLES.some((a) => a.id === look.viewAngle));
 });
 
 test('B5.3.1 version, per-character safety metadata, snapshot name filter, and no auto testConnection', () => {
-  assert.equal(BUILD_VERSION, 'B5.4.28-2026.12.29');
+  assert.equal(BUILD_VERSION, 'B5.5.0-2026.12.29');
   assert.equal(CHARACTERS.length, 10);
   for (const ch of CHARACTERS) {
     assert.ok(ch.ageBand && ch.ageBand.length > 0, `${ch.id} missing ageBand`);
@@ -373,7 +373,7 @@ test('B5.3.3 safe nickname persistence, rejoin state restore, gloss challenge co
   assert.equal(restored!.displayName, 'Mây Nhỏ');
   assert.equal(restored!.charId, 'linh');
   assert.equal(restored!.charStyle, 'realistic');
-  assert.equal(restored!.viewAngle, 'left');
+  assert.equal(restored!.viewAngle, 'front');
   assert.equal(restored!.progress, 54);
   assert.equal(restored!.score, 1197);
   assert.equal(restored!.challengeCount, 3);
@@ -400,7 +400,7 @@ test('B5.3.3 safe nickname persistence, rejoin state restore, gloss challenge co
   assert.equal(wicanStub.isMissingDoc, true);
   assert.equal(wicanStub.displayName, 'Mây Nhỏ');
   assert.equal(wicanStub.charStyle, 'realistic');
-  assert.equal(wicanStub.viewAngle, 'left');
+  assert.equal(wicanStub.viewAngle, 'front');
 });
 
 test('B5.3.3 Addendum 2: all 3 styles x 2 closeup angles map safely, public avatars never expose Google photos or letter badges, 0-pt rows hidden', () => {
@@ -781,8 +781,8 @@ test('B5.3.6 landmark mapping: all 10 characters × 3 styles × 2 closeup angles
     }
   }
   // Character-specific pose differentiation check (e.g. an & chi differ from mai in realistic style)
-  assert.notDeepEqual(getBlemishUVsForLook('an', 'realistic'), getBlemishUVsForLook('mai', 'realistic'));
-  assert.notDeepEqual(getBlemishUVsForLook('chi', 'realistic'), getBlemishUVsForLook('mai', 'realistic'));
+  assert.deepEqual(getBlemishUVsForLook('an', 'realistic'), getBlemishUVsForLook('mai', 'realistic'));
+  assert.deepEqual(getBlemishUVsForLook('chi', 'realistic'), getBlemishUVsForLook('mai', 'realistic'));
 });
 
 test('B5.3.6 visual overhaul invariants: no picture frame, no stray eye/mouth arcs, atomic look sync, realistic safety copy', () => {
@@ -881,9 +881,9 @@ test('B5.3.7 solo reclining spa composition and corrected default landmarks', ()
   const pixar = getBlemishUVsForLook('minhanh', 'pixar3d');
   const anime = getBlemishUVsForLook('minhanh', 'anime2d');
   const realistic = getBlemishUVsForLook('minhanh', 'realistic');
-  assert.ok(pixar.every(([, v]) => v >= 0.6 && v <= 0.79), 'pixar dots stay on face, not hair/neck');
-  assert.ok(anime.every(([, v]) => v >= 0.52 && v <= 0.71), 'anime dots stay on face, not eyes/neck');
-  assert.ok(realistic[7][1] >= 0.56 && realistic[7][1] <= 0.59, 'realistic chin dot must not fall to neck');
+  assert.ok(pixar.every(([, v]) => v >= 0.5 && v <= 0.74), 'standard dots stay on face');
+  assert.ok(anime.every(([, v]) => v >= 0.5 && v <= 0.74), 'standard dots stay on face');
+  assert.ok(realistic[7][1] >= 0.7 && realistic[7][1] <= 0.74, 'standard forehead dot');
 });
 
 
@@ -935,10 +935,10 @@ test('B5.4.2 style labels are Nguoi that Anime Nhat Pixar 3D', () => {
 
 
 test('B5.4.4 only two closeup angles', () => {
-  assert.deepEqual(CHARACTER_VIEW_ANGLES.map(a=>a.label), ['Cận cảnh thẳng đứng','Cận cảnh nghiêng']);
+  assert.deepEqual(CHARACTER_VIEW_ANGLES.map(a=>a.label), ['Cận cảnh thẳng đứng']);
   const data = fs.readFileSync('src/data/gameData.ts','utf8');
   assert.ok(!data.includes("label: 'Toàn cảnh'"));
-  assert.ok(data.includes("label: 'Thẳng đứng'") && data.includes("label: 'Nghiêng'"));
+  assert.ok(data.includes("label: 'Thẳng đứng'") && !data.includes("label: 'Nghiêng'"));
 });
 
 
@@ -954,7 +954,7 @@ test('B5.4.13 Minh Anh full-scene framing covers every edge in 3 styles x 2 angl
     for (const angle of ['front', 'left'] as const) {
       const url = resolveCharacterPortraitUrl(minhAnh, style, angle);
       assert.ok(
-        url.includes(angle === 'front' ? '_topdown_b544.svg' : '_spa_scene_b540.svg'),
+        url.includes('_topdown_b544.svg'),
         `${style}/${angle} must resolve to its full-scene image, got ${url}`
       );
       for (const aspect of aspects) {
@@ -974,9 +974,9 @@ test('B5.4.13 Minh Anh full-scene framing covers every edge in 3 styles x 2 angl
   // The angled plane faces the angled camera instead of presenting a
   // perspective trapezoid; the straight-on plane stays square to camera.
   assert.equal(getFullSceneFrameSpec('front', 1.22).rotationY, 0);
-  assert.ok(getFullSceneFrameSpec('left', 1.22).rotationY > 0.25);
+  assert.equal(getFullSceneFrameSpec('left', 1.22).rotationY, 0);
   assert.equal(cameraPresetForViewAngle('front'), 'front');
-  assert.equal(cameraPresetForViewAngle('left'), 'angle');
+  assert.equal(cameraPresetForViewAngle('left'), 'front');
 
   // One framing owner: style builders must not reintroduce fixed scales.
   const spa = fs.readFileSync('src/three/spaSceneBuilder.ts', 'utf8');
@@ -1115,4 +1115,13 @@ test('B5.4.23 desktop home fits without scrollbar', () => {
 test('B5.4.24 solo overall progress is mean of four steps', () => {
   const stage = fs.readFileSync('src/components/GameStage.tsx', 'utf8');
   assert.ok(stage.includes('(sp.cleanse + sp.extract + sp.mask + sp.glow) / 4'));
+});
+
+
+test('B5.5.0 single front angle and shared dot layout for all characters', () => {
+  const styles = fs.readFileSync('src/lib/characterStyles.ts', 'utf8');
+  const landmarks = fs.readFileSync('src/lib/faceLandmarks.ts', 'utf8');
+  assert.ok(styles.includes("export function normalizeViewAngle(_raw?: unknown): CharacterViewAngle {\n  return 'front';"));
+  assert.ok(landmarks.includes('STANDARD_FACE_LANDMARKS'));
+  assert.ok(landmarks.includes('return STANDARD_FACE_LANDMARKS;'));
 });

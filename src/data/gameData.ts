@@ -954,7 +954,6 @@ export const LIGHTING_PRESETS: Record<LightingPresetId, LightingPreset> = {
 
 export const CAMERA_PRESETS: { id: CameraPresetId; label: string }[] = [
   { id: 'front', label: 'Thẳng đứng' },
-  { id: 'angle', label: 'Nghiêng' },
 ];
 
 export const DAILY_REWARDS = [60, 90, 120, 160, 220];
