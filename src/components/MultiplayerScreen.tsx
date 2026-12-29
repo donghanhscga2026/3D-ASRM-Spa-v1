@@ -158,6 +158,13 @@ const PROGRESS_SYNC_THROTTLE_MS = 900;
 const FINALIZE_POLL_MS = 1500;
 const FLUSH_RETRY_MS = 1500;
 const FINALIZE_TIMEOUT_MS = 25000;
+const FINALIZE_CALL_TIMEOUT_MS = 8000;
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) => window.setTimeout(() => reject(new Error('finalize-call-timeout')), ms)),
+  ]);
+}
 
 type DisplayRoomMember = RoomMember & {
   syncedForMatch: boolean;
@@ -1110,11 +1117,11 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         stopPolling();
         finalizeInFlightRef.current = true;
         try {
-          await ensureOwnFlushed(true);
+          await withTimeout(ensureOwnFlushed(true), FINALIZE_CALL_TIMEOUT_MS).catch(() => false);
           // Finalize honestly with DNF (0 score / 0 Coin / 0 XP) for disconnected players!
-          const dnfRes = await finalizeRoomResults(roomCode, room.startedAtMs, userUid, {
+          const dnfRes = await withTimeout(finalizeRoomResults(roomCode, room.startedAtMs, userUid, {
             allowTimeoutDnf: true,
-          });
+          }), FINALIZE_CALL_TIMEOUT_MS).catch(() => ({ status: 'error' as const }));
           if (!stopped && dnfRes.status === 'finalized' && isCompleteFinalResults(dnfRes.canonical, matchKey)) {
             applyCanonicalFrozen(dnfRes.canonical, room.hostId, {
               hostLeft: Boolean(lastRoomRef.current?.hostLeft),
@@ -1137,14 +1144,14 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       finalizeInFlightRef.current = true;
       try {
         // Always await and confirm own final score/progress/challenge flush FIRST before reading finalize state!
-        const ownFlushed = await ensureOwnFlushed(false);
+        const ownFlushed = await withTimeout(ensureOwnFlushed(false), FINALIZE_CALL_TIMEOUT_MS).catch(() => false);
         if (stopped) return;
         if (!ownFlushed) {
           setFinalizingStatus('Đang chốt kết quả… (đang gửi dữ liệu cuối của bạn)');
           return;
         }
 
-        const res = await finalizeRoomResults(roomCode, room.startedAtMs, userUid);
+        const res = await withTimeout(finalizeRoomResults(roomCode, room.startedAtMs, userUid), FINALIZE_CALL_TIMEOUT_MS).catch(() => ({ status: 'error' as const }));
         if (stopped) return;
 
         if (res.status === 'finalized') {
@@ -1846,9 +1853,9 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     const ctx = canvas.getContext('2d');
     if (ctx) {
       if (activeTool === 'foam') {
-        ctx.fillStyle = 'rgba(255,255,255,0.68)';
+        ctx.fillStyle = 'rgba(255,255,255,0.35)';
         ctx.beginPath();
-        ctx.arc(px, py, 14, 0, Math.PI * 2);
+        ctx.arc(px, py, 10, 0, Math.PI * 2);
         ctx.fill();
       } else if (activeTool === 'mist' || activeTool === 'roller') {
         ctx.globalCompositeOperation = 'destination-out';
@@ -1900,7 +1907,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     const crossedFinish = myProgress < 100 && nextProg >= 100;
     const strokePoints = myProgress >= 100
       ? Math.round(6 * comboMul)
-      : Math.round(14 * Math.min(8, nextCombo) * comboMul * distFactor);
+      : Math.round(42 * (1 + (Math.min(8, nextCombo) - 1) * 0.06) * comboMul * distFactor);
     const nextScore = sanitizeScore(
       Math.max(myScore, myScore + strokePoints + (crossedFinish ? COMPLETION_BONUS_POINTS : 0))
     );
@@ -3002,6 +3009,15 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         </div>
       )}
 
+      {room?.status === 'playing' && timeLeft > 75 && (
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center">
+          <div className="rounded-3xl bg-violet-950/85 px-8 py-5 text-center text-white shadow-2xl">
+            <div className="text-sm font-bold">Chuẩn bị…</div>
+            <div className="text-6xl font-black tabular-nums">{timeLeft - 75}</div>
+          </div>
+        </div>
+      )}
+
       {buildMismatchVersion && (
         <div className="flex flex-wrap items-center justify-between gap-2 bg-rose-50 border-b border-rose-300 px-3 py-1 text-[11px] font-bold text-rose-900 shrink-0">
           <span className="truncate">
@@ -3014,6 +3030,15 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
           >
             Tải lại
           </button>
+        </div>
+      )}
+
+      {room?.status === 'playing' && timeLeft > 75 && (
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center">
+          <div className="rounded-3xl bg-violet-950/85 px-8 py-5 text-center text-white shadow-2xl">
+            <div className="text-sm font-bold">Chuẩn bị…</div>
+            <div className="text-6xl font-black tabular-nums">{timeLeft - 75}</div>
+          </div>
         </div>
       )}
 

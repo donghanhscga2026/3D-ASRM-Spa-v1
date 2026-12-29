@@ -1,7 +1,7 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.4.18-2026.12.29';
+export const BUILD_VERSION = 'B5.4.19-2026.12.29';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
 
 export interface BuildChangelogEntry {
@@ -12,6 +12,15 @@ export interface BuildChangelogEntry {
 }
 
 export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.4.19-2026.12.29', date: '29/12/2026',
+    title: 'Chống kẹt chốt kết quả và cân bằng điểm multiplayer',
+    items: [
+      'Mỗi lần gọi chốt kết quả có giới hạn 8 giây và tự thử lại, tránh kẹt Đang chốt khi một người mất kết nối.',
+      'Combo chỉ còn là thưởng nhẹ thay vì nhân điểm gấp nhiều lần, điểm phản ánh tiến độ công bằng hơn.',
+      'Đếm ngược hiện lớn giữa màn hình; bọt xốp trong suốt hơn, không che mặt.',
+    ],
+  },
   {
     version: 'B5.4.18-2026.12.29', date: '29/12/2026',
     title: 'Multiplayer công bằng hơn: đếm ngược và thưởng hoàn thành',
