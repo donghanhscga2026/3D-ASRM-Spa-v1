@@ -1,7 +1,7 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.4.27-2026.12.29';
+export const BUILD_VERSION = 'B5.4.28-2026.12.29';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
 
 export interface BuildChangelogEntry {
@@ -12,6 +12,11 @@ export interface BuildChangelogEntry {
 }
 
 export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.4.28-2026.12.29', date: '29/12/2026',
+    title: 'Chấm LINH Pixar góc nghiêng về đúng mặt',
+    items: ['Tọa độ chấm riêng cho LINH Pixar góc nghiêng vì mặt trong ảnh nằm lệch phải/trên so với Anime.'],
+  },
   {
     version: 'B5.4.27-2026.12.29', date: '29/12/2026',
     title: 'Chấm mụn góc nghiêng Anime/Pixar bám đúng mặt MAI/LINH',
