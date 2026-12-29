@@ -337,6 +337,11 @@ const TOPDOWN_REALISTIC: Record<string, CharacterFaceLandmarks> = {
   linh: { faceCenter:[0.5,0.68], cheekLeft:[0.43,0.67], cheekRight:[0.57,0.67], faceBounds:{minU:0.4,maxU:0.6,minV:0.58,maxV:0.8}, blemishes:[[0.4,0.66],[0.48,0.66],[0.37,0.72],[0.395,0.76],[0.51,0.72],[0.485,0.76],[0.43,0.715],[0.44,0.8]] },
 };
 
+const ANGLED_ANIME_PIXAR: Record<string, CharacterFaceLandmarks> = {
+  mai: { faceCenter:[0.31,0.7], cheekLeft:[0.25,0.68], cheekRight:[0.37,0.71], faceBounds:{minU:0.2,maxU:0.42,minV:0.58,maxV:0.82}, blemishes:[[0.27,0.62],[0.35,0.63],[0.25,0.68],[0.28,0.72],[0.37,0.71],[0.35,0.75],[0.305,0.69],[0.315,0.78]] },
+  linh: { faceCenter:[0.32,0.7], cheekLeft:[0.26,0.68], cheekRight:[0.38,0.71], faceBounds:{minU:0.21,maxU:0.43,minV:0.58,maxV:0.82}, blemishes:[[0.28,0.62],[0.36,0.63],[0.26,0.68],[0.29,0.72],[0.38,0.71],[0.36,0.75],[0.315,0.69],[0.325,0.78]] },
+};
+
 export function getFaceLandmarksForLook(
   charId: string,
   style: CharacterStyle,
@@ -346,6 +351,9 @@ export function getFaceLandmarksForLook(
   if (charId === 'minhanh' && normalizeViewAngle(angle) === 'front') return MINHANH_TOPDOWN[safeStyle];
   if (safeStyle === 'realistic' && normalizeViewAngle(angle) === 'front' && TOPDOWN_REALISTIC[charId]) {
     return TOPDOWN_REALISTIC[charId];
+  }
+  if (safeStyle !== 'realistic' && normalizeViewAngle(angle) === 'left' && ANGLED_ANIME_PIXAR[charId]) {
+    return ANGLED_ANIME_PIXAR[charId];
   }
   const entry = FACE_LANDMARKS_BY_LOOK[charId];
   if (entry && entry[safeStyle]) return entry[safeStyle];
