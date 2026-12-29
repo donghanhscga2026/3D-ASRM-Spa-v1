@@ -1873,9 +1873,9 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
     const ctx = canvas.getContext('2d');
     if (ctx) {
       if (activeTool === 'foam') {
-        ctx.fillStyle = 'rgba(255,255,255,0.35)';
+        ctx.fillStyle = 'rgba(255,255,255,0.16)';
         ctx.beginPath();
-        ctx.arc(px, py, 10, 0, Math.PI * 2);
+        ctx.arc(px, py, 8, 0, Math.PI * 2);
         ctx.fill();
       } else if (activeTool === 'mist' || activeTool === 'roller') {
         ctx.globalCompositeOperation = 'destination-out';
@@ -1896,7 +1896,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       } else if (activeTool === 'gloss') {
         ctx.fillStyle = 'rgba(255,190,210,0.45)';
         ctx.beginPath();
-        ctx.arc(px, py, 10, 0, Math.PI * 2);
+        ctx.arc(px, py, 8, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -3110,9 +3110,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
               />
             </div>
             <span className="text-[10px] font-black text-pink-700 tabular-nums shrink-0">
-              {isClockUpUnfrozen
-                ? 'Đang chốt…'
-                : `${shownMyScore.toLocaleString('vi-VN')}đ · ${Math.round(shownMyProgress)}% ×${myFinalEntry ? myFinalEntry.combo : myCombo}`}
+              {`${shownMyScore.toLocaleString('vi-VN')}đ · ${Math.round(shownMyProgress)}% ×${myFinalEntry ? myFinalEntry.combo : myCombo}${isClockUpUnfrozen ? ' · đang chốt…' : ''}`}
             </span>
           </div>
         </div>
@@ -3147,11 +3145,9 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                 />
               </div>
               <div className="flex items-center justify-between text-[9.5px] font-black text-pink-700 tabular-nums">
-                <span>{isClockUpUnfrozen ? 'Đang chốt…' : `${shownMyScore.toLocaleString('vi-VN')}đ`}</span>
+                <span>{`${shownMyScore.toLocaleString('vi-VN')}đ${isClockUpUnfrozen ? ' · đang chốt…' : ''}`}</span>
                 <span>
-                  {isClockUpUnfrozen
-                    ? '…'
-                    : `${Math.round(shownMyProgress)}% · ×${myFinalEntry ? myFinalEntry.combo : myCombo}`}
+                  {`${Math.round(shownMyProgress)}% · ×${myFinalEntry ? myFinalEntry.combo : myCombo}`}
                 </span>
               </div>
             </div>
