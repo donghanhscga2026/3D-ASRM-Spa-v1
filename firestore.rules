@@ -102,6 +102,7 @@ service cloud.firestore {
         && incoming().totalTingles is int && incoming().totalTingles >= 0 && incoming().totalTingles <= 100000000
         && incoming().wins is int && incoming().wins >= 0 && incoming().wins <= 100000
         && incoming().matchesPlayed is int && incoming().matchesPlayed >= 0 && incoming().matchesPlayed <= 100000
+        && (!('sessionsCompleted' in incoming()) || (incoming().sessionsCompleted is int && incoming().sessionsCompleted >= 0 && incoming().sessionsCompleted <= 100000))
         && incoming().weeklyScore is int && incoming().weeklyScore >= 0 && incoming().weeklyScore <= 100000000;
 
       allow delete: if isValidId(userId) && isOwner(userId);

@@ -199,6 +199,7 @@ export const GameStage: React.FC<GameStageProps> = ({
   });
   const completedRef = useRef(false);
   const isStrokingRef = useRef(false);
+  const strokeStepRef = useRef<SpaStepId | null>(null);
   const pointerOverFaceRef = useRef(false);
   const lastFxRef = useRef(0);
   const lastHudSyncRef = useRef(0);
@@ -244,6 +245,7 @@ export const GameStage: React.FC<GameStageProps> = ({
     setTimeLocked(lockedNow);
     if (lockedNow) {
       isStrokingRef.current = false;
+        strokeStepRef.current = null;
       if (controlsRef.current) controlsRef.current.enabled = true;
       return;
     }
@@ -251,6 +253,7 @@ export const GameStage: React.FC<GameStageProps> = ({
       const waitMs = Math.max(0, endsAtMs - Date.now());
       const timerId = window.setTimeout(() => {
         isStrokingRef.current = false;
+        strokeStepRef.current = null;
         completedRef.current = true;
         setTimeLocked(true);
         if (controlsRef.current) controlsRef.current.enabled = true;
@@ -493,6 +496,7 @@ export const GameStage: React.FC<GameStageProps> = ({
     if (completedRef.current) return;
     completedRef.current = true;
     isStrokingRef.current = false;
+        strokeStepRef.current = null;
     setTimeLocked(true);
     if (controlsRef.current) controlsRef.current.enabled = true;
     clearTimers();
@@ -525,6 +529,7 @@ export const GameStage: React.FC<GameStageProps> = ({
     completedRef.current = false;
     setTimeLocked(false);
     isStrokingRef.current = false;
+        strokeStepRef.current = null;
     relaxRef.current = 0;
     scoreRef.current = 0;
     comboRef.current = 1;
@@ -781,11 +786,20 @@ export const GameStage: React.FC<GameStageProps> = ({
     ) => {
       if (isSoloInputLocked() || relaxRef.current >= 100) {
         isStrokingRef.current = false;
+        strokeStepRef.current = null;
         controls.enabled = true;
         return;
       }
 
       const tool = activeToolRef.current;
+      const toolStepEarly = TOOL_MAP[tool].step;
+      // One continuous stroke advances only the step it started on. When
+      // that step completes and the tool auto-switches mid-stroke, further
+      // movement must not spill into the next step until pointer-up.
+      if (!freeRelaxModeRef.current && strokeStepRef.current && strokeStepRef.current !== toolStepEarly) {
+        return;
+      }
+      if (!strokeStepRef.current) strokeStepRef.current = toolStepEarly;
       const char = characterRef.current;
       if (tool === char.favTool) usedFavToolRef.current = true;
 
@@ -966,6 +980,7 @@ export const GameStage: React.FC<GameStageProps> = ({
         applyStrokeAction(hit, e.clientX, e.clientY);
       } else if (isSoloInputLocked() && isStrokingRef.current) {
         isStrokingRef.current = false;
+        strokeStepRef.current = null;
         controls.enabled = true;
       }
     };
@@ -973,6 +988,7 @@ export const GameStage: React.FC<GameStageProps> = ({
     const onPointerUp = () => {
       if (isStrokingRef.current) {
         isStrokingRef.current = false;
+        strokeStepRef.current = null;
         controls.enabled = true;
         if (!completedRef.current && relaxRef.current < 100) {
           scheduleSadMood();
@@ -982,6 +998,7 @@ export const GameStage: React.FC<GameStageProps> = ({
 
     const onPointerLeave = () => {
       isStrokingRef.current = false;
+        strokeStepRef.current = null;
       controls.enabled = true;
       pointerOverFaceRef.current = false;
       Object.values(toolModels).forEach((m) => (m.visible = false));

@@ -183,6 +183,8 @@ export default function App() {
   const [initialJoinCode, setInitialJoinCode] = useState<string | null>(null);
   const [initialRoomCodeError, setInitialRoomCodeError] = useState<string | null>(null);
   const [isCloudBusy, setIsCloudBusy] = useState(false);
+  const [claimingQuestKey, setClaimingQuestKey] = useState<string | null>(null);
+  const claimingQuestRef = useRef<string | null>(null);
   const stateRef = useRef(state);
   const userRef = useRef<User | null>(null);
   const authGenRef = useRef(0);
@@ -1073,6 +1075,11 @@ export default function App() {
 
   const handleClaimQuest = useCallback(
     async (idx: number, reward: number) => {
+      const claimKey = `quest_${idx}`;
+      if (claimingQuestRef.current) return;
+      claimingQuestRef.current = claimKey;
+      setClaimingQuestKey(claimKey);
+      try {
       const q = quests.find((item) => item.idx === idx);
       if (!q) return;
       const activeUser = userRef.current;
@@ -1122,6 +1129,10 @@ export default function App() {
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Chưa thể nhận Coin.');
       }
+      } finally {
+        claimingQuestRef.current = null;
+        setClaimingQuestKey(null);
+      }
     },
     [quests, flushTouchesDelta, recordLocalOnlyTx, showToast]
   );
@@ -1165,6 +1176,11 @@ export default function App() {
 
   const handleClaimDailyMission = useCallback(
     async (missionId: DailyMissionId) => {
+      const claimKey = `daily_${missionId}`;
+      if (claimingQuestRef.current) return;
+      claimingQuestRef.current = claimKey;
+      setClaimingQuestKey(claimKey);
+      try {
       const todayKey = getTodayKey();
       const activeUser = userRef.current;
 
@@ -1204,6 +1220,10 @@ export default function App() {
         showToast(`Tuyệt vời! Nhận +${result.meta?.coinsDelta ?? 0} Coin nhiệm vụ hôm nay!`);
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Chưa thể nhận Coin nhiệm vụ.');
+      }
+      } finally {
+        claimingQuestRef.current = null;
+        setClaimingQuestKey(null);
       }
     },
     [recordLocalOnlyTx, showToast]
@@ -1940,6 +1960,7 @@ export default function App() {
             onStartQuick={handleStartGame}
             onClaimDaily={handleClaimDaily}
             onClaimQuest={handleClaimQuest}
+            claimingQuestKey={claimingQuestKey}
             onCompleteLearnMission={() => void handleCompleteLearnMission()}
             onClaimDailyMission={(id) => void handleClaimDailyMission(id)}
             onPiggyDeposit={(amount) => void handlePiggyDeposit(amount)}

@@ -197,7 +197,7 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
               {(
                 [
                   { id: 'totalTingles', label: 'Điểm thư giãn', icon: Sparkles },
-                  { id: 'wins', label: 'Số lần thắng', icon: Heart },
+                  { id: 'wins', label: 'Thắng online', icon: Heart },
                   { id: 'level', label: 'Mức độ chăm chỉ', icon: Flame },
                 ] as const
               ).map((s) => {
@@ -231,7 +231,7 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
             <span className="tabular-nums">
               {mode === 'weekly'
                 ? `${rows[myIndex].weeklyScore.toLocaleString('vi-VN')} điểm tuần`
-                : `${rows[myIndex].totalTingles.toLocaleString('vi-VN')} điểm · ${rows[myIndex].wins} thắng · Cấp ${rows[myIndex].level}`}
+                : `${rows[myIndex].totalTingles.toLocaleString('vi-VN')} điểm · ${rows[myIndex].sessionsCompleted ?? 0} buổi Spa · ${rows[myIndex].wins} thắng online · Cấp ${rows[myIndex].level}`}
             </span>
           </div>
         ) : isPermanentAccount && !loading ? (
@@ -302,7 +302,7 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
                           )}
                         </div>
                         <div className="text-xs text-slate-500 tabular-nums">
-                          Cấp {entry.level} · {entry.wins} thắng · {entry.matchesPlayed} trận
+                          Cấp {entry.level} · {entry.sessionsCompleted ?? 0} buổi Spa · {entry.wins} thắng online · {entry.matchesPlayed} trận online
                         </div>
                       </div>
                     </div>
@@ -312,7 +312,7 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
                         {mode === 'weekly'
                           ? entry.weeklyScore.toLocaleString('vi-VN')
                           : sortBy === 'wins'
-                            ? `${entry.wins} thắng`
+                            ? `${entry.wins} thắng online`
                             : sortBy === 'level'
                               ? `Cấp ${entry.level}`
                               : entry.totalTingles.toLocaleString('vi-VN')}
@@ -323,7 +323,7 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
                           : sortBy === 'totalTingles'
                             ? 'điểm thư giãn'
                             : sortBy === 'wins'
-                              ? `${entry.matchesPlayed} trận`
+                              ? `${entry.matchesPlayed} trận online`
                               : `${entry.totalTingles.toLocaleString('vi-VN')} điểm`}
                       </div>
                     </div>
@@ -378,7 +378,7 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
                         {entry.displayName}
                       </div>
                       <div className="text-[11px] text-amber-900/75 tabular-nums">
-                        Cấp {entry.level} · {entry.wins} thắng · {entry.matchesPlayed} trận
+                        Cấp {entry.level} · {entry.sessionsCompleted ?? 0} buổi Spa · {entry.wins} thắng online · {entry.matchesPlayed} trận online
                       </div>
                     </div>
                   </div>
@@ -386,7 +386,7 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
                     {mode === 'weekly'
                       ? `${entry.weeklyScore.toLocaleString('vi-VN')} điểm tuần`
                       : sortBy === 'wins'
-                        ? `${entry.wins} thắng`
+                        ? `${entry.wins} thắng online`
                         : sortBy === 'level'
                           ? `Cấp ${entry.level}`
                           : `${entry.totalTingles.toLocaleString('vi-VN')} điểm`}

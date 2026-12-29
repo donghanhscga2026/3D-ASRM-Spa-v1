@@ -285,6 +285,7 @@ export interface LeaderboardEntry {
   totalTingles: number;
   wins: number;
   matchesPlayed: number;
+  sessionsCompleted?: number;
   weeklyScore: number;
   weeklyKey: string;
   accountType?: 'official' | 'guest' | 'legacy';

@@ -48,6 +48,7 @@ interface HomeScreenProps {
   onStartQuick: () => void;
   onClaimDaily: () => void;
   onClaimQuest: (idx: number, reward: number) => void;
+  claimingQuestKey?: string | null;
   onCompleteLearnMission: () => void;
   onClaimDailyMission: (id: DailyMissionId) => void;
   onPiggyDeposit: (amount: number) => void;
@@ -69,6 +70,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onStartQuick,
   onClaimDaily,
   onClaimQuest,
+  claimingQuestKey,
   onCompleteLearnMission,
   onClaimDailyMission,
   onPiggyDeposit,
@@ -420,10 +422,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       ) : readyToClaim ? (
                         <button
                           type="button"
+                          disabled={claimingQuestKey === `daily_${m.id}`}
                           onClick={() => onClaimDailyMission(m.id)}
-                          className="rounded-full bg-gradient-to-r from-amber-400 to-amber-500 px-3 py-1.5 text-[11px] font-bold text-amber-950 shadow-sm hover:-translate-y-0.5 cursor-pointer shrink-0"
+                          className="rounded-full bg-gradient-to-r from-amber-400 to-amber-500 px-3 py-1.5 text-[11px] font-bold text-amber-950 shadow-sm hover:-translate-y-0.5 cursor-pointer shrink-0 disabled:opacity-60 disabled:cursor-wait"
                         >
-                          Nhận +{m.reward}
+                          {claimingQuestKey === `daily_${m.id}` ? 'Đang nhận…' : `Nhận +${m.reward}`}
                         </button>
                       ) : m.id === 'play' ? (
                         <button
@@ -650,7 +653,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         </div>
                         <button
                           type="button"
-                          disabled={!ready}
+                          disabled={!ready || claimingQuestKey === `quest_${q.idx}`}
                           onClick={() => onClaimQuest(q.idx, q.reward)}
                           className={`rounded-full px-3 py-1 text-[10px] font-bold whitespace-nowrap shrink-0 cursor-pointer ${
                             claimed
@@ -660,7 +663,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                                 : 'bg-slate-100 text-slate-400 cursor-not-allowed'
                           }`}
                         >
-                          {claimed ? 'Đã xong' : ready ? 'Nhận Coin' : 'Đang làm'}
+                          {claimed ? 'Đã xong' : claimingQuestKey === `quest_${q.idx}` ? 'Đang nhận…' : ready ? 'Nhận Coin' : 'Đang làm'}
                         </button>
                       </div>
                     );

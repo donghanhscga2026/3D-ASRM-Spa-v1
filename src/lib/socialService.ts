@@ -55,6 +55,7 @@ export const SAMPLE_LEADERBOARD: LeaderboardEntry[] = [
     totalTingles: 18450,
     wins: 14,
     matchesPlayed: 19,
+    sessionsCompleted: 42,
     weeklyScore: 4250,
     weeklyKey: getCurrentWeekKey(),
     isSample: true,
@@ -70,6 +71,7 @@ export const SAMPLE_LEADERBOARD: LeaderboardEntry[] = [
     totalTingles: 12300,
     wins: 8,
     matchesPlayed: 14,
+    sessionsCompleted: 31,
     weeklyScore: 3100,
     weeklyKey: getCurrentWeekKey(),
     isSample: true,
@@ -85,6 +87,7 @@ export const SAMPLE_LEADERBOARD: LeaderboardEntry[] = [
     totalTingles: 8920,
     wins: 5,
     matchesPlayed: 11,
+    sessionsCompleted: 24,
     weeklyScore: 2150,
     weeklyKey: getCurrentWeekKey(),
     isSample: true,
@@ -264,6 +267,7 @@ function mergeTwoEntries(primary: LeaderboardEntry, secondary: LeaderboardEntry)
     totalTingles: Math.max(primary.totalTingles, secondary.totalTingles),
     wins: Math.max(primary.wins, secondary.wins),
     matchesPlayed: Math.max(primary.matchesPlayed, secondary.matchesPlayed),
+    sessionsCompleted: Math.max(primary.sessionsCompleted ?? 0, secondary.sessionsCompleted ?? 0),
     weeklyScore:
       primary.weeklyKey === secondary.weeklyKey
         ? Math.max(primary.weeklyScore, secondary.weeklyScore)
@@ -314,6 +318,7 @@ export async function syncLeaderboardEntry(
         totalTingles: Math.max(0, Math.round(state.totalTingles)),
         wins: Math.max(0, Math.round(state.wins)),
         matchesPlayed: Math.max(0, Math.round(state.matchesPlayed)),
+        sessionsCompleted: Math.max(0, Math.round(state.sessionsCompleted)),
         weeklyScore: safeWeeklyScore,
         weeklyKey: currentWeek,
         accountType: 'official',
@@ -369,6 +374,7 @@ export async function fetchLeaderboardWithMeta(
         totalTingles: typeof data.totalTingles === 'number' && Number.isFinite(data.totalTingles) ? Math.max(0, data.totalTingles) : 0,
         wins: typeof data.wins === 'number' && Number.isFinite(data.wins) ? Math.max(0, data.wins) : 0,
         matchesPlayed: typeof data.matchesPlayed === 'number' && Number.isFinite(data.matchesPlayed) ? Math.max(0, data.matchesPlayed) : 0,
+        sessionsCompleted: typeof data.sessionsCompleted === 'number' && Number.isFinite(data.sessionsCompleted) ? Math.max(0, data.sessionsCompleted) : 0,
         weeklyScore:
           data.weeklyKey === currentWeek && typeof data.weeklyScore === 'number' && Number.isFinite(data.weeklyScore)
             ? Math.max(0, data.weeklyScore)

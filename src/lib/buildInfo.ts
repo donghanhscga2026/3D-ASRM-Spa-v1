@@ -1,7 +1,7 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.4.14-2026.12.29';
+export const BUILD_VERSION = 'B5.4.15-2026.12.29';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
 
 export interface BuildChangelogEntry {
@@ -12,6 +12,11 @@ export interface BuildChangelogEntry {
 }
 
 export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.4.15-2026.12.29', date: '29/12/2026',
+    title: 'Nhịp vuốt rõ bước, bảng vinh danh rõ buổi Spa, nhận thưởng chống bấm đúp',
+    items: ['Một lượt vuốt liên tục chỉ tính cho một bước chăm sóc, nhấc tay mới sang bước tiếp theo. Bảng vinh danh hiện số buổi Spa và ghi rõ thắng/trận online. Nút nhận thưởng nhiệm vụ khóa lại và hiện Đang nhận… trong lúc đồng bộ.'],
+  },
   {
     version: 'B5.4.14-2026.12.29', date: '29/12/2026',
     title: 'Góc Nghiêng được lưu đúng và lấp kín mép phải',

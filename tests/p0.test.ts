@@ -304,7 +304,7 @@ test('B5B character styles keep 3 safe styles & 2 closeup angles with random loo
 });
 
 test('B5.3.1 version, per-character safety metadata, snapshot name filter, and no auto testConnection', () => {
-  assert.equal(BUILD_VERSION, 'B5.4.14-2026.12.29');
+  assert.equal(BUILD_VERSION, 'B5.4.15-2026.12.29');
   assert.equal(CHARACTERS.length, 10);
   for (const ch of CHARACTERS) {
     assert.ok(ch.ageBand && ch.ageBand.length > 0, `${ch.id} missing ageBand`);
@@ -1018,4 +1018,24 @@ test('B5.4.14 angled full scene projects past every edge and angle persists', ()
   assert.ok(stage.includes("onChangeViewAngle(preset === 'front' ? 'front' : 'left')"),
     'in-game angle switch must persist through App state');
   assert.ok(app.includes('onChangeViewAngle={handleChangeViewAngle}'));
+});
+
+
+test('B5.4.15 one stroke one step, leaderboard spa sessions, quest claim pending', () => {
+  const stage = fs.readFileSync('src/components/GameStage.tsx', 'utf8');
+  assert.ok(stage.includes('strokeStepRef'), 'stroke must remember its starting step');
+  assert.ok(stage.includes('strokeStepRef.current !== toolStepEarly'),
+    'mid-stroke tool auto-switch must not spill progress into the next step');
+
+  const social = fs.readFileSync('src/lib/socialService.ts', 'utf8');
+  const board = fs.readFileSync('src/components/LeaderboardScreen.tsx', 'utf8');
+  assert.ok(social.includes('sessionsCompleted: Math.max(0, Math.round(state.sessionsCompleted))'),
+    'leaderboard sync must publish solo Spa sessions');
+  assert.ok(board.includes('buổi Spa') && board.includes('thắng online') && board.includes('trận online'),
+    'leaderboard labels must distinguish solo sessions from online matches');
+
+  const app = fs.readFileSync('src/App.tsx', 'utf8');
+  const home = fs.readFileSync('src/components/HomeScreen.tsx', 'utf8');
+  assert.ok(app.includes('claimingQuestRef.current'), 'claim handler must guard double clicks');
+  assert.ok(home.includes('Đang nhận…'), 'claim buttons must show pending state immediately');
 });
