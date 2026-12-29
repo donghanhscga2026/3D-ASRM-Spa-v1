@@ -71,7 +71,11 @@ export function isMatchClockExpired(endsAtMs: number | undefined | null, nowMs: 
  * Locks stroke, pop, skill, and progress changes immediately at/after endsAtMs,
  * after match end, after final results exist, or outside 'playing' status.
  */
+export const MATCH_COUNTDOWN_MS = 3000;
+export const COMPLETION_BONUS_POINTS = 350;
+
 export function isMatchInputLocked(params: {
+  startedAtMs?: number | null;
   status?: RoomDoc['status'] | null;
   endsAtMs?: number | null;
   nowMs: number;
@@ -79,6 +83,7 @@ export function isMatchInputLocked(params: {
   hasFinalResults?: boolean;
   isLateJoinSpectator?: boolean;
 }): boolean {
+  if (params.startedAtMs && params.nowMs < params.startedAtMs) return true;
   if (params.isLateJoinSpectator) return true;
   if (params.matchEnded) return true;
   if (params.hasFinalResults) return true;

@@ -45,6 +45,7 @@ import {
   sanitizeScore,
   sanitizeSpots,
   sanitizeTimestamp,
+  MATCH_COUNTDOWN_MS,
 } from './multiplayerRewards';
 
 const ROOMS_COL = 'rooms';
@@ -572,8 +573,8 @@ export async function startMatch(
       status: 'playing',
       challenge,
       matchDurationSec: durationSec,
-      startedAtMs: now,
-      endsAtMs: now + durationSec * 1000,
+      startedAtMs: now + MATCH_COUNTDOWN_MS,
+      endsAtMs: now + MATCH_COUNTDOWN_MS + durationSec * 1000,
       hostLeft: false,
       hostLeftAtMs: 0,
       closeAfterMs: 0,

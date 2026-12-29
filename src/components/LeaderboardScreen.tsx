@@ -231,7 +231,7 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
             <span className="tabular-nums">
               {mode === 'weekly'
                 ? `${rows[myIndex].weeklyScore.toLocaleString('vi-VN')} điểm tuần`
-                : `${rows[myIndex].totalTingles.toLocaleString('vi-VN')} điểm · ${rows[myIndex].sessionsCompleted ?? 0} buổi Spa · ${rows[myIndex].wins} thắng online · Cấp ${rows[myIndex].level}`}
+                : `${rows[myIndex].totalTingles.toLocaleString('vi-VN')} điểm · ${rows[myIndex].sessionsCompleted ?? 0} buổi Spa đơn · ${rows[myIndex].wins} thắng online · Cấp ${rows[myIndex].level}`}
             </span>
           </div>
         ) : isPermanentAccount && !loading ? (
@@ -302,7 +302,7 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
                           )}
                         </div>
                         <div className="text-xs text-slate-500 tabular-nums">
-                          Cấp {entry.level} · {entry.sessionsCompleted ?? 0} buổi Spa · {entry.wins} thắng online · {entry.matchesPlayed} trận online
+                          Cấp {entry.level} · {entry.sessionsCompleted ?? 0} buổi Spa đơn · {entry.wins} thắng online · {entry.matchesPlayed} trận online
                         </div>
                       </div>
                     </div>
@@ -378,7 +378,7 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
                         {entry.displayName}
                       </div>
                       <div className="text-[11px] text-amber-900/75 tabular-nums">
-                        Cấp {entry.level} · {entry.sessionsCompleted ?? 0} buổi Spa · {entry.wins} thắng online · {entry.matchesPlayed} trận online
+                        Cấp {entry.level} · {entry.sessionsCompleted ?? 0} buổi Spa đơn · {entry.wins} thắng online · {entry.matchesPlayed} trận online
                       </div>
                     </div>
                   </div>

@@ -72,6 +72,7 @@ import {
   sanitizeProgressFloat,
   sanitizeScore,
   sortMembersByScoreThenProgress,
+  COMPLETION_BONUS_POINTS,
 } from '../lib/multiplayerRewards';
 import { audioEngine } from '../lib/audioEngine';
 import { copyTextFallback } from '../lib/beforeAfterImage';
@@ -1721,6 +1722,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         !matchKey ||
         isMatchInputLocked({
           status: lastRoomRef.current?.status ?? null,
+          startedAtMs: lastRoomRef.current?.startedAtMs ?? null,
           endsAtMs: lastRoomRef.current?.endsAtMs ?? null,
           nowMs: Date.now(),
           matchEnded: matchEndedRef.current,
@@ -1734,7 +1736,8 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         if (
           isMatchInputLocked({
             status: lastRoomRef.current?.status ?? null,
-            endsAtMs: lastRoomRef.current?.endsAtMs ?? null,
+            startedAtMs: lastRoomRef.current?.startedAtMs ?? null,
+          endsAtMs: lastRoomRef.current?.endsAtMs ?? null,
             nowMs: Date.now(),
             matchEnded: matchEndedRef.current,
             hasFinalResults: Boolean(frozenResultsRef.current || lastRoomRef.current?.finalResults),
@@ -1821,13 +1824,13 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       !room ||
       isMatchInputLocked({
         status: room.status,
+        startedAtMs: room.startedAtMs,
         endsAtMs: room.endsAtMs,
         nowMs: nowLock,
         matchEnded: matchEndedRef.current,
         hasFinalResults: Boolean(frozenResultsRef.current || room.finalResults),
         isLateJoinSpectator,
-      }) ||
-      myProgress >= 100
+      })
     ) {
       if (room && isMatchClockExpired(room.endsAtMs, nowLock)) {
         matchEndedRef.current = true;
@@ -1894,9 +1897,17 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
         : dtMs > 1400
           ? 1
           : myCombo;
+    const crossedFinish = myProgress < 100 && nextProg >= 100;
+    const strokePoints = myProgress >= 100
+      ? Math.round(6 * comboMul)
+      : Math.round(14 * Math.min(8, nextCombo) * comboMul * distFactor);
     const nextScore = sanitizeScore(
-      Math.max(myScore, myScore + Math.round(14 * Math.min(8, nextCombo) * comboMul * distFactor))
+      Math.max(myScore, myScore + strokePoints + (crossedFinish ? COMPLETION_BONUS_POINTS : 0))
     );
+    if (crossedFinish) {
+      setEffectToast(`🏁 Hoàn thành 100%! +${COMPLETION_BONUS_POINTS} điểm thưởng`);
+      window.setTimeout(() => setEffectToast(null), 2600);
+    }
     const nextMood: MoodId =
       activeTool === 'tweezer'
         ? 'tickle'
@@ -1993,6 +2004,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       !room ||
       isMatchInputLocked({
         status: room.status,
+        startedAtMs: room.startedAtMs,
         endsAtMs: room.endsAtMs,
         nowMs: nowLock,
         matchEnded: matchEndedRef.current,
@@ -2090,6 +2102,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
       !userUid ||
       isMatchInputLocked({
         status: room.status,
+        startedAtMs: room.startedAtMs,
         endsAtMs: room.endsAtMs,
         nowMs: nowLock,
         matchEnded: matchEndedRef.current,
@@ -3021,7 +3034,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                   timeLeft <= 15 && isPlayingLive ? 'text-rose-600 animate-pulse' : 'text-violet-900'
                 }`}
               >
-                ⏱{isResultsVisible ? '0s' : `${timeLeft}s`}
+                ⏱{isResultsVisible ? '0s' : timeLeft > 75 ? `Bắt đầu sau ${timeLeft - 75}s` : `${timeLeft}s`}
               </span>
             </div>
             <div className="flex items-center gap-1 shrink-0">
@@ -3074,7 +3087,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
                   timeLeft <= 15 && isPlayingLive ? 'text-rose-600 animate-pulse' : 'text-violet-900'
                 }`}
               >
-                ⏱ {isResultsVisible ? '0s' : `${timeLeft}s`}
+                ⏱ {isResultsVisible ? '0s' : timeLeft > 75 ? `Bắt đầu sau ${timeLeft - 75}s` : `${timeLeft}s`}
               </span>
             </div>
             <div className="text-[9.5px] font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-1.5 py-1 leading-tight break-words">

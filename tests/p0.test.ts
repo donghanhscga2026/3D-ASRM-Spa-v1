@@ -304,7 +304,7 @@ test('B5B character styles keep 3 safe styles & 2 closeup angles with random loo
 });
 
 test('B5.3.1 version, per-character safety metadata, snapshot name filter, and no auto testConnection', () => {
-  assert.equal(BUILD_VERSION, 'B5.4.17-2026.12.29');
+  assert.equal(BUILD_VERSION, 'B5.4.18-2026.12.29');
   assert.equal(CHARACTERS.length, 10);
   for (const ch of CHARACTERS) {
     assert.ok(ch.ageBand && ch.ageBand.length > 0, `${ch.id} missing ageBand`);
@@ -1059,4 +1059,17 @@ test('B5.4.17 vendor chunks split React and Firebase from entry', () => {
   assert.ok(vite.includes("name: 'vendor-react'"));
   assert.ok(vite.includes("name: 'vendor-firebase'"));
   assert.ok(vite.includes('codeSplitting'));
+});
+
+
+test('B5.4.18 multiplayer countdown lock and completion bonus', () => {
+  const rewards = fs.readFileSync('src/lib/multiplayerRewards.ts', 'utf8');
+  const service = fs.readFileSync('src/lib/multiplayerService.ts', 'utf8');
+  const screen = fs.readFileSync('src/components/MultiplayerScreen.tsx', 'utf8');
+  assert.ok(rewards.includes('MATCH_COUNTDOWN_MS = 3000'));
+  assert.ok(rewards.includes('COMPLETION_BONUS_POINTS = 350'));
+  assert.ok(rewards.includes('params.nowMs < params.startedAtMs'));
+  assert.ok(service.includes('startedAtMs: now + MATCH_COUNTDOWN_MS'));
+  assert.ok(screen.includes('crossedFinish ? COMPLETION_BONUS_POINTS : 0'));
+  assert.ok(!screen.includes('myProgress >= 100\n    ) {'));
 });
