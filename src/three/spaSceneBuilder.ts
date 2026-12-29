@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { CharacterData, CharacterStyle, CharacterViewAngle, LightingPreset, MoodId, ToolId } from '../types/game';
 import { ProceduralTextureSet } from './proceduralTextures';
 import { getBlemishUVsForLook, getFaceLandmarksForLook } from '../lib/faceLandmarks';
+import { resolveCharacterPortraitUrl } from '../lib/characterStyles';
+import { FULL_SCENE_PLANE_SIZE, getFullSceneFrameSpec } from '../lib/sceneFraming';
 import { buildAnime2DCharacter } from './anime2dCharacterBuilder';
 import { buildPixar3DCharacter } from './pixar3dCharacterBuilder';
 import {
@@ -38,6 +40,7 @@ export interface SpaSceneRig {
   setMoodVisual: (mood: MoodId, glowFactor: number) => void;
   setCharacter: (char: CharacterData, onLoaded?: () => void) => void;
   setCameraAngle: (angle: CharacterViewAngle) => void;
+  setViewportAspect: (aspect: number) => void;
   setEquipped: (head: string | null, decor: string[]) => void;
   setLightingColors: (preset: LightingPreset) => void;
   paintStroke: (uv: THREE.Vector2 | undefined, tool: ToolId) => void;
@@ -48,7 +51,7 @@ export interface SpaSceneRig {
   dispose: () => void;
 }
 
-const PORTRAIT_SIZE = 3.65;
+const PORTRAIT_SIZE = FULL_SCENE_PLANE_SIZE;
 const PAINT_RES = 512;
 
 /**
@@ -494,6 +497,9 @@ export function buildSpaScene(
   headGroup.position.set(0, 0.22, -0.18);
   headGroup.rotation.x = -0.38;
   headGroup.scale.setScalar(0.97);
+  headGroup.userData.baseY = headGroup.position.y;
+  headGroup.userData.baseRotationX = headGroup.rotation.x;
+  headGroup.userData.baseRotationY = 0;
   root.add(headGroup);
 
   // Wrapper for realistic portrait style
@@ -511,6 +517,44 @@ export function buildSpaScene(
   headGroup.add(pixarRig.group);
 
   let currentStyle: CharacterStyle = 'realistic';
+  let viewportAspect = 1;
+
+  /**
+   * One framing owner for all three styles. Style builders only choose the
+   * texture/alpha; scale, center and camera-facing rotation come from the
+   * shared full-scene standard so MINH ANH (and future full-scene sets)
+   * cannot drift between Người thật / Anime Nhật / Pixar 3D.
+   */
+  const applySceneFrame = (): boolean => {
+    if (!currentChar) return false;
+    const portraitUrl = resolveCharacterPortraitUrl(currentChar, currentStyle, currentAngle);
+    const fullScene = isFullSpaSceneUrl(portraitUrl);
+    envGroup.visible = !fullScene;
+    realisticGroup.scale.setScalar(1);
+    animeRig.group.scale.setScalar(1);
+    pixarRig.group.scale.setScalar(1);
+
+    if (fullScene) {
+      const spec = getFullSceneFrameSpec(currentAngle, viewportAspect);
+      headGroup.position.set(spec.centerX, spec.centerY, spec.centerZ);
+      headGroup.scale.setScalar(spec.scale);
+      headGroup.rotation.set(spec.rotationX, spec.rotationY, 0);
+    } else {
+      headGroup.position.set(0, 0.22, -0.18);
+      headGroup.scale.setScalar(0.97);
+      headGroup.rotation.set(-0.38, 0, 0);
+    }
+    headGroup.userData.baseY = headGroup.position.y;
+    headGroup.userData.baseRotationX = headGroup.rotation.x;
+    headGroup.userData.baseRotationY = headGroup.rotation.y;
+    return fullScene;
+  };
+
+  const setViewportAspect = (aspect: number) => {
+    if (!Number.isFinite(aspect) || aspect <= 0) return;
+    viewportAspect = aspect;
+    applySceneFrame();
+  };
 
   // Soft feathered RGB alpha mask — NO wooden picture frame or bezel
   const softAlpha = createFeatheredPortraitAlpha(20, 46);
@@ -1016,14 +1060,9 @@ export function buildSpaScene(
     pixarRig.setCharacter(char, currentStyle === 'pixar3d' ? onLoaded : undefined);
     const token = ++activePortraitToken;
     portraitMat.color.set(char.portraitTint || '#ffffff');
-    const fullScene = isFullSpaSceneUrl(portraitUrl);
-    envGroup.visible = !fullScene;
-    headGroup.rotation.x = fullScene ? 0 : -0.38;
-    headGroup.position.set(0, fullScene ? (char.portraitUrl.includes('_topdown_b544') || currentAngle === 'front' ? -0.88 : -0.42) : 0.22, -0.18);
-    headGroup.userData.baseY = headGroup.position.y;
-    const sceneAlpha = fullScene ? fullSceneAlpha : softAlpha;
+    applySceneFrame();
+    const sceneAlpha = isFullSpaSceneUrl(portraitUrl) ? fullSceneAlpha : softAlpha;
     portraitMat.alphaMap = sceneAlpha; paintMat.alphaMap = sceneAlpha; moodVeilMat.alphaMap = sceneAlpha;
-    realisticGroup.scale.setScalar(fullScene ? (currentAngle === 'front' ? 1.12 : 1.18) : 1);
 
     const cached = portraitCache.get(portraitUrl);
     if (cached) {
@@ -1063,6 +1102,7 @@ export function buildSpaScene(
     } else if (style === 'pixar3d') {
       pixarRig.setMoodVisual(currentMood, currentGlow);
     }
+    applySceneFrame();
   };
 
   const setEquipped = (head: string | null, decor: string[]) => {
@@ -1224,6 +1264,7 @@ export function buildSpaScene(
     setMoodVisual,
     setCharacter,
     setCameraAngle,
+    setViewportAspect,
     setEquipped,
     setLightingColors,
     paintStroke,

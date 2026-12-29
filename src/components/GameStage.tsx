@@ -27,6 +27,12 @@ import {
 import { STEP_TIPS } from '../data/education';
 import { audioEngine } from '../lib/audioEngine';
 import { isMatchInputLocked } from '../lib/multiplayerRewards';
+import { normalizeViewAngle } from '../lib/characterStyles';
+import {
+  SCENE_CAMERA_FOV_DEG,
+  SCENE_CAMERA_TARGETS,
+  cameraPresetForViewAngle,
+} from '../lib/sceneFraming';
 import {
   CameraPresetId,
   CharacterData,
@@ -80,8 +86,14 @@ interface GameStageProps {
 }
 
 const CAMERA_TARGETS: Record<CameraPresetId, { pos: THREE.Vector3; target: THREE.Vector3 }> = {
-  front: { pos: new THREE.Vector3(0, 0.55, 5.45), target: new THREE.Vector3(0, -0.25, -0.05) },
-  angle: { pos: new THREE.Vector3(1.25, 1.05, 3.85), target: new THREE.Vector3(0, -0.12, -0.05) },
+  front: {
+    pos: new THREE.Vector3(...SCENE_CAMERA_TARGETS.front.pos),
+    target: new THREE.Vector3(...SCENE_CAMERA_TARGETS.front.target),
+  },
+  angle: {
+    pos: new THREE.Vector3(...SCENE_CAMERA_TARGETS.angle.pos),
+    target: new THREE.Vector3(...SCENE_CAMERA_TARGETS.angle.target),
+  },
 };
 
 // Reusable math helpers outside render loop (zero GC)
@@ -140,7 +152,7 @@ export const GameStage: React.FC<GameStageProps> = ({
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [dockTab, setDockTab] = useState<'tools' | 'scene'>('tools');
   const [guideExpanded, setGuideExpanded] = useState(false);
-  const [cameraPreset, setCameraPreset] = useState<CameraPresetId>('angle');
+  const [cameraPreset, setCameraPreset] = useState<CameraPresetId>(() => cameraPresetForViewAngle(state.viewAngle || 'front'));
   const [reward, setReward] = useState<SessionReward | null>(null);
   const [beforeSnap, setBeforeSnap] = useState<string | null>(null);
   const [afterSnap, setAfterSnap] = useState<string | null>(null);
@@ -618,17 +630,18 @@ export const GameStage: React.FC<GameStageProps> = ({
     scene.environment = envRT.texture;
     pmrem.dispose();
 
+    const initialCameraPreset = cameraPresetForViewAngle(state.viewAngle || 'front');
     const camera = new THREE.PerspectiveCamera(
-      40,
+      SCENE_CAMERA_FOV_DEG,
       Math.max(1, mount.clientWidth) / Math.max(1, mount.clientHeight),
       0.1,
       50
     );
-    camera.position.copy(CAMERA_TARGETS.front.pos);
+    camera.position.copy(CAMERA_TARGETS[initialCameraPreset].pos);
     cameraRef.current = camera;
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.copy(CAMERA_TARGETS.front.target);
+    controls.target.copy(CAMERA_TARGETS[initialCameraPreset].target);
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.07;
     controls.enablePan = false;
@@ -682,6 +695,8 @@ export const GameStage: React.FC<GameStageProps> = ({
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
     const textures = createProceduralTextures(maxAniso);
     const rig = buildSpaScene(textures, maxAniso);
+    rig.setViewportAspect(Math.max(1, mount.clientWidth) / Math.max(1, mount.clientHeight));
+    rig.setCameraAngle(normalizeViewAngle(state.viewAngle));
     rig.setCharacterStyle(state.characterStyle);
     rig.setCharacter(characterRef.current, () => {
       window.requestAnimationFrame(() => {
@@ -980,6 +995,7 @@ export const GameStage: React.FC<GameStageProps> = ({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      rig.setViewportAspect(w / h);
     };
     window.addEventListener('resize', onResize);
     const resizeObserver =
@@ -1031,7 +1047,9 @@ export const GameStage: React.FC<GameStageProps> = ({
       rig.headGroup.rotation.z =
         Math.sin(elapsed * 22) * 0.028 * headWiggleRef.current +
         Math.sin(elapsed * 0.75) * 0.008;
-      rig.headGroup.rotation.x = Math.sin(elapsed * 1.0) * 0.008;
+      rig.headGroup.rotation.x =
+        (rig.headGroup.userData.baseRotationX ?? 0) + Math.sin(elapsed * 1.0) * 0.008;
+      rig.headGroup.rotation.y = rig.headGroup.userData.baseRotationY ?? 0;
 
       rig.updateMoodExpressions(elapsed, 0);
 

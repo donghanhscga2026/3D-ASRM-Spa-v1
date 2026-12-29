@@ -56,6 +56,10 @@ import {
   computeSoloCompleteMutation,
 } from '../src/lib/saveMutations.ts';
 import { DEFAULT_STATE, scopedSaveKey, scopedTxKey } from '../src/lib/storage.ts';
+import {
+  cameraPresetForViewAngle,
+  getFullSceneFrameSpec,
+} from '../src/lib/sceneFraming.ts';
 import type { GameState, RoomDoc, RoomMember } from '../src/types/game.ts';
 
 function cloneState(overrides: Partial<GameState> = {}): GameState {
@@ -300,7 +304,7 @@ test('B5B character styles keep 3 safe styles & 2 closeup angles with random loo
 });
 
 test('B5.3.1 version, per-character safety metadata, snapshot name filter, and no auto testConnection', () => {
-  assert.equal(BUILD_VERSION, 'B5.4.12-2026.12.29');
+  assert.equal(BUILD_VERSION, 'B5.4.13-2026.12.29');
   assert.equal(CHARACTERS.length, 10);
   for (const ch of CHARACTERS) {
     assert.ok(ch.ageBand && ch.ageBand.length > 0, `${ch.id} missing ageBand`);
@@ -869,10 +873,10 @@ test('B5.3.7 solo reclining spa composition and corrected default landmarks', ()
   const spaSrc = fs.readFileSync('src/three/spaSceneBuilder.ts', 'utf8');
   const stageSrc = fs.readFileSync('src/components/GameStage.tsx', 'utf8');
   const alphaSrc = fs.readFileSync('src/three/portraitTextureUtils.ts', 'utf8');
-  assert.ok(spaSrc.includes('headGroup.rotation.x = -0.38'), 'portrait must recline back onto pillow');
+  assert.ok(spaSrc.includes('headGroup.rotation.set(-0.38, 0, 0)'), 'portrait must recline back onto pillow');
   assert.ok(spaSrc.includes('mattress.scale.set(2.45, 0.28, 1.85)'), 'mattress must extend horizontally toward viewer');
   assert.ok(!spaSrc.includes('new THREE.BoxGeometry(4.65, 3.6, 0.72)'), 'vertical mattress picture-frame backing must be gone');
-  assert.ok(stageSrc.includes('pos: new THREE.Vector3(0, 0.55, 5.45)'), 'front camera must look down at reclining bed');
+  assert.ok(stageSrc.includes('SCENE_CAMERA_TARGETS.front.pos'), 'front camera must use the shared scene camera standard');
   assert.ok(alphaSrc.includes('organicHeadShoulderMask'), 'alpha must use organic head/shoulder silhouette');
   const pixar = getBlemishUVsForLook('minhanh', 'pixar3d');
   const anime = getBlemishUVsForLook('minhanh', 'anime2d');
@@ -935,4 +939,64 @@ test('B5.4.4 only two closeup angles', () => {
   const data = fs.readFileSync('src/data/gameData.ts','utf8');
   assert.ok(!data.includes("label: 'Toàn cảnh'"));
   assert.ok(data.includes("label: 'Thẳng đứng'") && data.includes("label: 'Nghiêng'"));
+});
+
+
+test('B5.4.13 Minh Anh full-scene framing covers every edge in 3 styles x 2 angles', () => {
+  const minhAnh = CHARACTERS.find((ch) => ch.id === 'minhanh');
+  assert.ok(minhAnh, 'MINH ANH must exist');
+
+  // Desktop center stage, phone portrait center stage, phone landscape and
+  // a wider desktop stage. The same spec must cover all four edges while
+  // keeping the face/hair anchors inside the frame.
+  const aspects = [840 / 687, 390 / 482.546875, 460 / 360, 1.8];
+  for (const style of CHARACTER_STYLE_LIST) {
+    for (const angle of ['front', 'left'] as const) {
+      const url = resolveCharacterPortraitUrl(minhAnh, style, angle);
+      assert.ok(
+        url.includes(angle === 'front' ? '_topdown_b544.svg' : '_spa_scene_b540.svg'),
+        `${style}/${angle} must resolve to its full-scene image, got ${url}`
+      );
+      for (const aspect of aspects) {
+        const spec = getFullSceneFrameSpec(angle, aspect);
+        assert.ok(spec.edgeOverscan.left > 0, `${style}/${angle}/${aspect} left edge exposed`);
+        assert.ok(spec.edgeOverscan.right > 0, `${style}/${angle}/${aspect} right edge exposed`);
+        assert.ok(spec.edgeOverscan.top > 0, `${style}/${angle}/${aspect} top edge exposed`);
+        assert.ok(spec.edgeOverscan.bottom > 0, `${style}/${angle}/${aspect} bottom edge exposed`);
+        assert.ok(spec.faceAnchorOffset > -0.45 && spec.faceAnchorOffset < 0.45,
+          `${style}/${angle}/${aspect} face anchor drifted: ${spec.faceAnchorOffset}`);
+        assert.ok(spec.hairTopOffset < 0.92,
+          `${style}/${angle}/${aspect} hair anchor too close to top: ${spec.hairTopOffset}`);
+      }
+    }
+  }
+
+  // The angled plane faces the angled camera instead of presenting a
+  // perspective trapezoid; the straight-on plane stays square to camera.
+  assert.equal(getFullSceneFrameSpec('front', 1.22).rotationY, 0);
+  assert.ok(getFullSceneFrameSpec('left', 1.22).rotationY > 0.25);
+  assert.equal(cameraPresetForViewAngle('front'), 'front');
+  assert.equal(cameraPresetForViewAngle('left'), 'angle');
+
+  // One framing owner: style builders must not reintroduce fixed scales.
+  const spa = fs.readFileSync('src/three/spaSceneBuilder.ts', 'utf8');
+  const anime = fs.readFileSync('src/three/anime2dCharacterBuilder.ts', 'utf8');
+  const pixar = fs.readFileSync('src/three/pixar3dCharacterBuilder.ts', 'utf8');
+  const stage = fs.readFileSync('src/components/GameStage.tsx', 'utf8');
+  assert.ok(spa.includes('getFullSceneFrameSpec(currentAngle, viewportAspect)'));
+  assert.ok(spa.includes('resolveCharacterPortraitUrl(currentChar, currentStyle, currentAngle)'));
+  for (const src of [spa, anime, pixar]) {
+    assert.ok(!src.includes('? 1.12 : 1.18'), 'fixed full-scene scale must stay removed');
+  }
+  assert.ok(stage.includes('rig.setViewportAspect(w / h)'), 'resize must refresh framing');
+  assert.ok(stage.includes('rig.setCameraAngle(normalizeViewAngle(state.viewAngle))'),
+    'saved angle must apply on first mount');
+  assert.ok(stage.includes('baseRotationX'), 'render loop must preserve framed rotation');
+
+  // Characters without a full-scene set keep their normal portrait fallback.
+  const mai = CHARACTERS.find((ch) => ch.id === 'mai');
+  assert.ok(mai);
+  for (const style of CHARACTER_STYLE_LIST) {
+    assert.ok(!resolveCharacterPortraitUrl(mai, style, 'front').includes('_topdown_b544'));
+  }
 });

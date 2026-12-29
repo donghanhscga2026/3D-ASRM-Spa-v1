@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CharacterData, CharacterViewAngle, MoodId, ToolId } from '../types/game';
 import { getBlemishUVsForLook, getFaceLandmarksForLook } from '../lib/faceLandmarks';
+import { FULL_SCENE_PLANE_SIZE } from '../lib/sceneFraming';
 import { BlemishSpot } from './spaSceneBuilder';
 import {
   createFeatheredPortraitAlpha,
@@ -27,7 +28,7 @@ export interface Anime2DCharacterRig {
   dispose: () => void;
 }
 
-const PORTRAIT_SIZE = 3.65;
+const PORTRAIT_SIZE = FULL_SCENE_PLANE_SIZE;
 const PAINT_RES = 512;
 
 /**
@@ -544,9 +545,9 @@ export function buildAnime2DCharacter(
     repositionForChar(char.id);
     const token = ++activeToken;
     portraitMat.color.set(char.animePortraitTint || '#ffffff');
-    const sceneAlpha = (isFullSpaSceneUrl(portraitUrl) || portraitUrl.includes('_topdown_b544')) ? fullSceneAlpha : softAlpha;
+    const sceneAlpha = isFullSpaSceneUrl(portraitUrl) ? fullSceneAlpha : softAlpha;
     portraitMat.alphaMap = sceneAlpha; paintMat.alphaMap = sceneAlpha; moodVeilMat.alphaMap = sceneAlpha;
-    group.scale.setScalar((isFullSpaSceneUrl(portraitUrl) || portraitUrl.includes('_topdown_b544')) ? (portraitUrl.includes('_topdown_b544') ? 1.12 : 1.18) : 1);
+    group.scale.setScalar(1); // Shared framing scale lives on spaSceneBuilder.headGroup.
 
     const cached = portraitCache.get(portraitUrl);
     if (cached) {

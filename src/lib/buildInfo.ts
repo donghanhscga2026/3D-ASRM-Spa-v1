@@ -1,7 +1,7 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.4.12-2026.12.29';
+export const BUILD_VERSION = 'B5.4.13-2026.12.29';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
 
 export interface BuildChangelogEntry {
@@ -12,6 +12,11 @@ export interface BuildChangelogEntry {
 }
 
 export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.4.13-2026.12.29', date: '29/12/2026',
+    title: 'MINH ANH lấp sát mép khung chơi ở cả 3 phong cách và 2 góc',
+    items: ['Gom chuẩn khung cảnh dùng chung theo tỉ lệ khung chơi thật: ảnh cảnh phủ kín bốn mép, mặt phẳng ảnh hướng theo camera để hết cảm giác hình chữ nhật nghiêng, đồng bộ góc đã chọn ngay khi vào Spa và giữ đầu/tóc trong vùng an toàn.'],
+  },
   {
     version: 'B5.4.12-2026.12.29', date: '29/12/2026',
     title: 'Chỉ 2 góc cận cảnh: thẳng đứng và nghiêng',
