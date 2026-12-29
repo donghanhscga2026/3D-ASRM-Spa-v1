@@ -1,7 +1,7 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.5.2-2026.12.29';
+export const BUILD_VERSION = 'B5.5.3-2026.12.29';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
 
 export interface BuildChangelogEntry {
@@ -12,6 +12,11 @@ export interface BuildChangelogEntry {
 }
 
 export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.5.3-2026.12.29', date: '29/12/2026',
+    title: 'Người thật đủ 10 nhân vật, Pixar phân biệt mặt rõ',
+    items: ['Tạo ảnh người thật riêng cho 9 nhân vật còn lại và ảnh Pixar mặt phân biệt cho cả 10 nhân vật, giữ chuẩn một góc thẳng đứng và bộ chấm chung.'],
+  },
   {
     version: 'B5.5.2-2026.12.29', date: '29/12/2026',
     title: 'Hạ chấm trán/má xuống da, tránh tóc mái Anime',
