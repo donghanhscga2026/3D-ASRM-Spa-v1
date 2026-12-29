@@ -304,7 +304,7 @@ test('B5B character styles keep 3 safe styles & 2 closeup angles with random loo
 });
 
 test('B5.3.1 version, per-character safety metadata, snapshot name filter, and no auto testConnection', () => {
-  assert.equal(BUILD_VERSION, 'B5.5.1-2026.12.29');
+  assert.equal(BUILD_VERSION, 'B5.5.2-2026.12.29');
   assert.equal(CHARACTERS.length, 10);
   for (const ch of CHARACTERS) {
     assert.ok(ch.ageBand && ch.ageBand.length > 0, `${ch.id} missing ageBand`);
@@ -883,7 +883,7 @@ test('B5.3.7 solo reclining spa composition and corrected default landmarks', ()
   const realistic = getBlemishUVsForLook('minhanh', 'realistic');
   assert.ok(pixar.every(([, v]) => v >= 0.5 && v <= 0.74), 'standard dots stay on face');
   assert.ok(anime.every(([, v]) => v >= 0.5 && v <= 0.74), 'standard dots stay on face');
-  assert.ok(realistic[7][1] >= 0.7 && realistic[7][1] <= 0.74, 'standard forehead dot');
+  assert.ok(realistic[7][1] >= 0.67 && realistic[7][1] <= 0.71, 'standard forehead dot');
 });
 
 

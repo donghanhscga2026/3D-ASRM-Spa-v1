@@ -1,7 +1,7 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.5.1-2026.12.29';
+export const BUILD_VERSION = 'B5.5.2-2026.12.29';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
 
 export interface BuildChangelogEntry {
@@ -12,6 +12,11 @@ export interface BuildChangelogEntry {
 }
 
 export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.5.2-2026.12.29', date: '29/12/2026',
+    title: 'Hạ chấm trán/má xuống da, tránh tóc mái Anime',
+    items: ['Chấm trán và má trên trong bộ chấm chuẩn hạ nhẹ xuống vùng da để không nằm trên tóc mái phong cách Anime.'],
+  },
   {
     version: 'B5.5.1-2026.12.29', date: '29/12/2026',
     title: 'Chuẩn hóa vị trí/tỷ lệ mặt 10 nhân vật × 3 phong cách, đổi nhân vật trong spa',
