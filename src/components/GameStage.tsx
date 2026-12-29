@@ -880,8 +880,13 @@ export const GameStage: React.FC<GameStageProps> = ({
       };
 
       if (!freeRelaxModeRef.current) {
-        const deltaRelax = (clearedNow ? 3.5 : 1.4) * favBonus;
-        relaxRef.current = Math.min(100, relaxRef.current + deltaRelax);
+        // Overall progress is the mean of the 4 care steps so HUD never shows
+        // all steps at 100% while overall lags behind.
+        const sp = stepProgressRef.current;
+        relaxRef.current = Math.min(
+          100,
+          (sp.cleanse + sp.extract + sp.mask + sp.glow) / 4
+        );
         scoreRef.current += Math.round((clearedNow ? 22 : 12) * comboRef.current * favBonus);
         onTouchIncrement();
         bumpCombo(hit.point, now);

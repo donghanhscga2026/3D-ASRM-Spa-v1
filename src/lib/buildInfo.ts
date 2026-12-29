@@ -1,7 +1,7 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.4.23-2026.12.29';
+export const BUILD_VERSION = 'B5.4.24-2026.12.29';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
 
 export interface BuildChangelogEntry {
@@ -12,6 +12,11 @@ export interface BuildChangelogEntry {
 }
 
 export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.4.24-2026.12.29', date: '29/12/2026',
+    title: 'Tiến độ tổng chơi đơn khớp 4 bước chăm sóc',
+    items: ['Phần trăm tổng là trung bình của 4 bước, không còn cảnh 4 bước 100% mà tổng mới 80% phải vuốt thêm.'],
+  },
   {
     version: 'B5.4.23-2026.12.29', date: '29/12/2026',
     title: 'Trang chủ desktop vừa một màn hình, không thanh cuộn',

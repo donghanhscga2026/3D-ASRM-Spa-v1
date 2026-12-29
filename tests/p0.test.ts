@@ -304,7 +304,7 @@ test('B5B character styles keep 3 safe styles & 2 closeup angles with random loo
 });
 
 test('B5.3.1 version, per-character safety metadata, snapshot name filter, and no auto testConnection', () => {
-  assert.equal(BUILD_VERSION, 'B5.4.23-2026.12.29');
+  assert.equal(BUILD_VERSION, 'B5.4.24-2026.12.29');
   assert.equal(CHARACTERS.length, 10);
   for (const ch of CHARACTERS) {
     assert.ok(ch.ageBand && ch.ageBand.length > 0, `${ch.id} missing ageBand`);
@@ -1109,4 +1109,10 @@ test('B5.4.23 desktop home fits without scrollbar', () => {
   const app = fs.readFileSync('src/App.tsx', 'utf8');
   assert.ok(home.includes('lg:overflow-hidden'));
   assert.ok(app.includes('max-w-[1440px]'));
+});
+
+
+test('B5.4.24 solo overall progress is mean of four steps', () => {
+  const stage = fs.readFileSync('src/components/GameStage.tsx', 'utf8');
+  assert.ok(stage.includes('(sp.cleanse + sp.extract + sp.mask + sp.glow) / 4'));
 });
