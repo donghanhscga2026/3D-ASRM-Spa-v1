@@ -137,8 +137,8 @@ export const FACE_LANDMARKS_BY_LOOK: Record<
       cheekRight: [0.42, 0.61],
       faceBounds: { minU: 0.24, maxU: 0.46, minV: 0.5, maxV: 0.74 },
       blemishes: [
-        [0.27, 0.58],
-        [0.35, 0.59],
+        [0.29, 0.6],
+        [0.36, 0.61],
         [0.25, 0.62],
         [0.28, 0.66],
         [0.37, 0.65],
