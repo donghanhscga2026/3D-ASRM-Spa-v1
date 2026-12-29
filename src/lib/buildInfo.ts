@@ -1,7 +1,7 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.4.16-2026.12.29';
+export const BUILD_VERSION = 'B5.4.17-2026.12.29';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
 
 export interface BuildChangelogEntry {
@@ -12,6 +12,11 @@ export interface BuildChangelogEntry {
 }
 
 export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.4.17-2026.12.29', date: '29/12/2026',
+    title: 'Tách bundle để tải và cập nhật nhanh hơn',
+    items: ['Tách React và Firebase thành chunk vendor riêng để trình duyệt cache lâu hơn; entry ứng dụng giảm từ khoảng 309 KB xuống khoảng 46 KB gzip.'],
+  },
   {
     version: 'B5.4.16-2026.12.29', date: '29/12/2026',
     title: 'MAI và LINH có cảnh Spa lấp đầy khung',

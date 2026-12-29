@@ -304,7 +304,7 @@ test('B5B character styles keep 3 safe styles & 2 closeup angles with random loo
 });
 
 test('B5.3.1 version, per-character safety metadata, snapshot name filter, and no auto testConnection', () => {
-  assert.equal(BUILD_VERSION, 'B5.4.16-2026.12.29');
+  assert.equal(BUILD_VERSION, 'B5.4.17-2026.12.29');
   assert.equal(CHARACTERS.length, 10);
   for (const ch of CHARACTERS) {
     assert.ok(ch.ageBand && ch.ageBand.length > 0, `${ch.id} missing ageBand`);
@@ -1051,4 +1051,12 @@ test('B5.4.16 MAI and LINH use full-scene framing in 3 styles x 2 angles', () =>
       assert.ok(fs.existsSync(`src/assets/images/${url!.split('/').pop()}`), `${id} missing ${url}`);
     }
   }
+});
+
+
+test('B5.4.17 vendor chunks split React and Firebase from entry', () => {
+  const vite = fs.readFileSync('vite.config.ts', 'utf8');
+  assert.ok(vite.includes("name: 'vendor-react'"));
+  assert.ok(vite.includes("name: 'vendor-firebase'"));
+  assert.ok(vite.includes('codeSplitting'));
 });
