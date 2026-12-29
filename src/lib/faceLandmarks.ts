@@ -132,19 +132,19 @@ export const FACE_LANDMARKS_BY_LOOK: Record<
   },
   linh: {
     realistic: {
-      faceCenter: [0.42, 0.49],
-      cheekLeft: [0.34, 0.47],
-      cheekRight: [0.5, 0.5],
-      faceBounds: { minU: 0.28, maxU: 0.56, minV: 0.36, maxV: 0.68 },
+      faceCenter: [0.36, 0.6],
+      cheekLeft: [0.3, 0.58],
+      cheekRight: [0.42, 0.61],
+      faceBounds: { minU: 0.24, maxU: 0.46, minV: 0.5, maxV: 0.74 },
       blemishes: [
-        [0.36, 0.58],
-        [0.47, 0.62],
-        [0.34, 0.47],
-        [0.38, 0.43],
-        [0.5, 0.5],
-        [0.47, 0.45],
-        [0.425, 0.48],
-        [0.445, 0.4],
+        [0.27, 0.58],
+        [0.35, 0.59],
+        [0.25, 0.62],
+        [0.28, 0.66],
+        [0.37, 0.65],
+        [0.35, 0.69],
+        [0.305, 0.63],
+        [0.315, 0.72],
       ],
     },
     pixar3d: DEFAULT_PIXAR_LANDMARKS,
@@ -334,7 +334,7 @@ const MINHANH_TOPDOWN: Record<CharacterStyle, CharacterFaceLandmarks> = {
 };
 const TOPDOWN_REALISTIC: Record<string, CharacterFaceLandmarks> = {
   mai: { faceCenter:[0.5,0.52], cheekLeft:[0.39,0.525], cheekRight:[0.61,0.525], faceBounds:{minU:0.35,maxU:0.65,minV:0.41,maxV:0.69}, blemishes:[[0.445,0.635],[0.555,0.635],[0.39,0.525],[0.42,0.48],[0.61,0.525],[0.58,0.48],[0.485,0.53],[0.505,0.445]] },
-  linh: { faceCenter:[0.5,0.55], cheekLeft:[0.4,0.55], cheekRight:[0.6,0.55], faceBounds:{minU:0.36,maxU:0.64,minV:0.43,maxV:0.73}, blemishes:[[0.45,0.685],[0.55,0.685],[0.4,0.55],[0.435,0.51],[0.6,0.55],[0.565,0.51],[0.485,0.545],[0.502,0.465]] },
+  linh: { faceCenter:[0.5,0.68], cheekLeft:[0.43,0.67], cheekRight:[0.57,0.67], faceBounds:{minU:0.4,maxU:0.6,minV:0.58,maxV:0.8}, blemishes:[[0.4,0.66],[0.48,0.66],[0.37,0.72],[0.395,0.76],[0.51,0.72],[0.485,0.76],[0.43,0.715],[0.44,0.8]] },
 };
 
 export function getFaceLandmarksForLook(

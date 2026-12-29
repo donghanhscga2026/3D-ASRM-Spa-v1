@@ -1,7 +1,7 @@
 /**
  * Visible build version used to confirm all players in a match run the exact same client code.
  */
-export const BUILD_VERSION = 'B5.4.24-2026.12.29';
+export const BUILD_VERSION = 'B5.4.25-2026.12.29';
 export const BUILD_LABEL = `Bản dựng: ${BUILD_VERSION}`;
 
 export interface BuildChangelogEntry {
@@ -12,6 +12,11 @@ export interface BuildChangelogEntry {
 }
 
 export const BUILD_CHANGELOG: BuildChangelogEntry[] = [
+  {
+    version: 'B5.4.25-2026.12.29', date: '29/12/2026',
+    title: 'LINH Người thật riêng, MAI góc nghiêng Anime/Pixar riêng',
+    items: ['LINH phong cách Người thật nay là ảnh người thật riêng cả hai góc, không trùng Anime; MAI góc nghiêng Anime/Pixar có cảnh nghiêng riêng thay vì dùng chung ảnh thẳng.'],
+  },
   {
     version: 'B5.4.24-2026.12.29', date: '29/12/2026',
     title: 'Tiến độ tổng chơi đơn khớp 4 bước chăm sóc',
