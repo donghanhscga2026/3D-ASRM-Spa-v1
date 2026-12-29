@@ -1926,7 +1926,7 @@ export const MultiplayerScreen: React.FC<MultiplayerScreenProps> = ({
           : myCombo;
     const crossedFinish = myProgress < 100 && nextProg >= 100;
     const strokePoints = myProgress >= 100
-      ? Math.round(6 * comboMul)
+      ? 0
       : Math.round(42 * (1 + (Math.min(8, nextCombo) - 1) * 0.06) * comboMul * distFactor);
     const nextScore = sanitizeScore(
       Math.max(myScore, myScore + strokePoints + (crossedFinish ? COMPLETION_BONUS_POINTS : 0))
